@@ -41,7 +41,7 @@ public sealed class ServerHost
                 g1.Start(ct); _stops.Add(g1.Stop);
                 Gate = g1;
                 var g2 = new GateServer(cfg, Store, cfg.LogPort, _plog); g2.Start(ct); _stops.Add(g2.Stop);
-                if (!cfg.UseHosts) new PipeLoginResponder(cfg).Start(ct);
+                new PipeLoginResponder(cfg).Start(ct);
                 Log.Info("オフラインサーバー起動完了。ゲームを起動してください。");
             }
             else

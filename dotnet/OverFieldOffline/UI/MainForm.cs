@@ -11,8 +11,6 @@ public sealed class MainForm : Form
     readonly TextBox _gameDir = new() { Width = 600 };
     readonly TextBox _playerName = new() { Width = 200 };
     readonly CheckBox _logPackets = new() { Text = "全パケットをログに記録", AutoSize = true };
-    readonly RadioButton _modeProxy = new() { Text = "プロキシ方式（推奨：hosts・ゲームファイルを変更しない／管理者権限不要）", AutoSize = true };
-    readonly RadioButton _modeHosts = new() { Text = "hosts 方式（従来：プロキシ方式で接続できない場合）", AutoSize = true };
     readonly Label _stHosts = new() { AutoSize = true }, _stSdk = new() { AutoSize = true }, _stData = new() { AutoSize = true }, _stServer = new() { AutoSize = true };
     readonly Button _btnPlay = Big("▶ オフラインで遊ぶ", Color.FromArgb(46, 125, 50));
     readonly Button _btnCapture = Big("● 記録を開始", Color.FromArgb(198, 40, 40));
@@ -39,9 +37,6 @@ public sealed class MainForm : Form
         _gameDir.Text = _cfg.GameDir;
         _playerName.Text = _cfg.PlayerName;
         _logPackets.Checked = _cfg.LogPackets;
-        _modeProxy.Checked = !_cfg.UseHosts;
-        _modeHosts.Checked = _cfg.UseHosts;
-        _modeProxy.CheckedChanged += (_, _) => { SaveSettings(); RefreshStatus(); };
 
         var browse = new Button { Text = "参照...", AutoSize = true };
         browse.Click += (_, _) =>
@@ -51,9 +46,7 @@ public sealed class MainForm : Form
         };
 
         var settings = Group("設定", Row(new Label { Text = "ゲームフォルダ", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _gameDir, browse),
-                                     Row(new Label { Text = "プレイヤー名（新規時）", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _playerName, _logPackets),
-                                     Row(new Label { Text = "接続方式", AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, _modeProxy),
-                                     Row(new Label { Text = "", Width = 60 }, _modeHosts));
+                                     Row(new Label { Text = "プレイヤー名（新規時）", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _playerName, _logPackets));
         var status = Group("状態", Row(_stHosts), Row(_stSdk), Row(_stData), Row(_stServer));
 
         var play = Group("サービス終了後：オフラインで遊ぶ",
@@ -62,7 +55,7 @@ public sealed class MainForm : Form
             Row(_btnCapture, Hint("実サーバーとの通信を中継しながら記録します。ゲーム内で各メニューを\n一通り開いた後、ゲームを終了して「サーバー停止」を押すと取り込まれます。")));
 
         var btnRestore = new Button { Text = "元に戻す", AutoSize = true, Height = 34 };
-        new ToolTip().SetToolTip(btnRestore, "hosts の転送設定と PCSDKUI.exe を元に戻します");
+        new ToolTip().SetToolTip(btnRestore, "旧バージョンの hosts 方式で変更した hosts と PCSDKUI.exe を元に戻します");
         var btnFolder = new Button { Text = "データフォルダを開く", AutoSize = true, Height = 34 };
         var btnImport = new Button { Text = "記録を取り込み直す", AutoSize = true, Height = 34 };
         var btnGame = new Button { Text = "ゲームのみ起動", AutoSize = true, Height = 34 };
@@ -221,17 +214,14 @@ public sealed class MainForm : Form
         _cfg.GameDir = _gameDir.Text.Trim();
         _cfg.PlayerName = string.IsNullOrWhiteSpace(_playerName.Text) ? "旅人" : _playerName.Text.Trim();
         _cfg.LogPackets = _logPackets.Checked;
-        _cfg.UseHosts = _modeHosts.Checked;
         _cfg.Save();
     }
 
     void RefreshStatus()
     {
         try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.UserId}"; } catch { }
-        _stHosts.Text = _cfg.UseHosts
-            ? $"接続方式: hosts（hosts 転送: {(SystemOps.HostsInstalled() ? "有効" : "未設定")}）"
-            : $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧設定が残っています →「元に戻す」" : "")}";
-        _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}{(_cfg.UseHosts ? "" : "（プロキシ方式では変更しません）")}";
+        _stHosts.Text = $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧バージョンの設定が残っています →「元に戻す」" : "")}";
+        _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}（変更しません）";
         var st = new Store();
         _stData.Text = st.HasCapture
             ? $"アカウントデータ: 記録あり（{st.Replay.Sequences.Count} 種類のリクエスト）"
@@ -252,26 +242,13 @@ public sealed class MainForm : Form
     {
         SaveSettings();
         if (!CheckGameDir()) return;
-        var wantSdk = mode == ServerMode.Offline ? "自動ログイン版" : "オリジナル";
-        if (!_cfg.UseHosts)
+        // leftovers of the old hosts method (removed in 0.3) would make the proxy loop back to itself
+        if (SystemOps.HostsInstalled() || SystemOps.SdkState(_cfg.GameDir) == "自動ログイン版")
         {
-            // proxy mode: nothing to set up, but leftovers of hosts mode would break it
-            if (SystemOps.HostsInstalled() || SystemOps.SdkState(_cfg.GameDir) == "自動ログイン版")
-            {
-                if (MessageBox.Show(this, "hosts 方式の設定が残っています。プロキシ方式で使うために元に戻しますか？（管理者確認が表示されます）",
-                        Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-                await RestoreFlow();
-                if (SystemOps.HostsInstalled()) return;
-            }
-        }
-        else if (!SystemOps.HostsInstalled() || SystemOps.SdkState(_cfg.GameDir) != wantSdk)
-        {
-            Log.Info("hosts / ログインSDK を設定します（管理者権限の確認が表示されます）");
-            var arg = mode == ServerMode.Offline ? "setup offline" : "setup capture";
-            int rc = SystemOps.IsAdmin() ? Program.Setup(_cfg, arg.Split(' ')[1]) : await Task.Run(() => SystemOps.RunElevated(arg));
-            if (rc != 0) { Log.Error(rc == -1 ? "管理者権限の確認がキャンセルされました" : $"設定に失敗しました (code {rc})。logs/server.log を確認してください"); RefreshStatus(); return; }
-            var reloaded = AppConfig.Load(); _cfg.UpstreamDispatchIp = reloaded.UpstreamDispatchIp;
-            Log.Info("設定完了");
+            if (MessageBox.Show(this, "旧バージョンの hosts 方式の設定が残っています。元に戻しますか？（管理者確認が表示されます）",
+                    Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            await RestoreFlow();
+            if (SystemOps.HostsInstalled()) return;
         }
         try { _host.Start(_cfg, mode); }
         catch (Exception e) { MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); RefreshStatus(); return; }
@@ -308,7 +285,7 @@ public sealed class MainForm : Form
     void LaunchGame()
     {
         SaveSettings();
-        try { GameLauncher.Launch(_cfg, viaProxy: !_cfg.UseHosts); }
+        try { GameLauncher.Launch(_cfg, viaProxy: true); }
         catch (Exception e) { Log.Error($"ゲーム起動失敗: {e.Message}"); }
     }
 

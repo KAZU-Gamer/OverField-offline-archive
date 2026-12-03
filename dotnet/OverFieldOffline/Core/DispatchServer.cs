@@ -9,7 +9,7 @@ namespace OverFieldOffline.Core;
 /// <summary>
 /// Dispatch server (port 18881) that is also a small HTTP proxy.
 ///
-///  * hosts mode : the game connects here directly (Host: dsp-global-of.inutan.com, origin-form path).
+///  * direct     : origin-form requests to this port (tests / tools; the hosts method was removed in 0.3).
 ///  * proxy mode : the game is launched with UNITY_PROXYSERVER / http_proxy pointing here, so every
 ///                 request arrives as absolute-form ("GET http://host/path") or CONNECT host:443.
 ///
@@ -193,7 +193,7 @@ public sealed class DispatchServer
             return uri != null
                 ? await Forward(method, target, null, headers, body, record: true)  // proxy mode: real DNS
                 : await Forward(method, $"http://{_cfg.UpstreamDispatchIp}:{_cfg.UpstreamDispatchPort}{target}",
-                                $"{_cfg.DispatchDomain}:{_cfg.DispatchPort}", headers, body, record: true); // hosts mode
+                                $"{_cfg.DispatchDomain}:{_cfg.DispatchPort}", headers, body, record: true); // direct request (origin-form, e.g. tests)
         }
         if (uri == null && Control != null && path.StartsWith("/offline/"))
         {

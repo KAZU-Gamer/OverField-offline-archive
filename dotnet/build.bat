@@ -1,15 +1,10 @@
 @echo off
 rem Build OverFieldOffline.exe (single file, no .NET runtime required on the target PC)
-rem Requirements: Go 1.21+ and .NET SDK 8+
+rem Requirements: .NET SDK 8+
 setlocal
 cd /d "%~dp0"
 
-echo [1/2] fake login SDK (Go) ...
-pushd fake_sdk_go
-go build -trimpath -ldflags "-s -w -H windowsgui" -o PCSDKUI.exe . || goto :err
-popd
-
-echo [2/2] OverFieldOffline.exe (.NET) ...
+echo OverFieldOffline.exe (.NET) ...
 dotnet publish OverFieldOffline\OverFieldOffline.csproj -c Release -o publish || goto :err
 
 if not exist dist mkdir dist

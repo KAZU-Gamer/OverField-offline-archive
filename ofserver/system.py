@@ -1,10 +1,9 @@
-"""Host-system integration: hosts file, PCSDKUI swap, game version detection."""
+"""Host-system integration: cleanup of the old hosts method (removed in 0.3), game version detection."""
 import ctypes
 import glob
 import os
 import re
 import shutil
-import socket
 import sys
 
 from .protocol import ROOT
@@ -13,7 +12,6 @@ HOSTS = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\dri
 MARK_BEGIN = "# >>> OverFieldOffline"
 MARK_END = "# <<< OverFieldOffline"
 SDK_REL = r"launcher_Data\Plugins\Win\PCSDK_release\PCSDKUI.exe"
-FAKE_SDK_BUILD = os.path.join(ROOT, "fake_sdk", "bin", "PCSDKUI.exe")
 
 
 def is_admin():
@@ -55,18 +53,6 @@ def hosts_installed():
     return MARK_BEGIN in text
 
 
-def hosts_add(domains):
-    text, bom = _read_hosts()
-    text = _strip_block(text)
-    nl = "\r\n" if "\r\n" in text else "\n"
-    if text and not text.endswith(("\n", "\r\n")):
-        text += nl
-    block = [MARK_BEGIN] + [f"127.0.0.1 {d}" for d in domains] + [MARK_END]
-    text += nl.join(block) + nl
-    _write_hosts(text, bom)
-    flush_dns()
-
-
 def hosts_remove():
     text, bom = _read_hosts()
     new = _strip_block(text)
@@ -81,17 +67,6 @@ def flush_dns():
     os.system("ipconfig /flushdns >nul 2>&1")
 
 
-def resolve_real(domain):
-    """Resolve before the hosts redirect is active (returns None if it already points to us)."""
-    try:
-        ip = socket.gethostbyname(domain)
-        if ip.startswith("127."):
-            return None
-        return ip
-    except OSError:
-        return None
-
-
 # ---------------- PCSDKUI swap -----------------
 def sdk_path(game_dir):
     return os.path.join(game_dir, SDK_REL)
@@ -102,19 +77,6 @@ def sdk_state(game_dir):
     if os.path.exists(p + ".orig"):
         return "fake"
     return "original" if os.path.exists(p) else "missing"
-
-
-def sdk_install_fake(game_dir, uid, username):
-    p = sdk_path(game_dir)
-    if not os.path.exists(FAKE_SDK_BUILD):
-        raise FileNotFoundError(f"fake PCSDKUI not built: {FAKE_SDK_BUILD} (run fake_sdk\\build.bat)")
-    if not os.path.exists(p + ".orig"):
-        shutil.copy2(p, p + ".orig")
-    shutil.copy2(FAKE_SDK_BUILD, p)
-    cfgp = os.path.join(os.path.dirname(p), "fake_sdk.json")
-    import json
-    with open(cfgp, "w", encoding="utf-8") as f:
-        json.dump({"uid": uid, "username": username}, f)
 
 
 def sdk_restore(game_dir):

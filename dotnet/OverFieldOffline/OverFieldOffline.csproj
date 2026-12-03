@@ -18,6 +18,8 @@
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>
     <NoWarn>CS1591;CA1416</NoWarn>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,7 +36,6 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\msgids.json" LogicalName="msgids.json" />
     <EmbeddedResource Include="Resources\newplayer_seed.json" LogicalName="newplayer_seed.json" />
-    <EmbeddedResource Include="..\fake_sdk_go\PCSDKUI.exe" LogicalName="PCSDKUI.exe" />
     <EmbeddedResource Include="Resources\names_ja.json" LogicalName="names_ja.json" />
     <EmbeddedResource Include="Resources\scene_boxes.json" LogicalName="scene_boxes.json" />
     <EmbeddedResource Include="Resources\tables\*.bytes" LogicalName="tables.%(Filename).bytes" />

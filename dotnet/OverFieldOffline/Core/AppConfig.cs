@@ -20,8 +20,6 @@ public sealed class AppConfig
     public string ServerId { get; set; } = "31000";
     public uint ServerTimeZone { get; set; } = 32400; // seconds (JST)
     public bool LogPackets { get; set; } = false;
-    /// <summary>false (default) = launch the game with proxy environment variables; true = legacy hosts redirect.</summary>
-    public bool UseHosts { get; set; } = false;
     /// <summary>ガーデン・ロータ: channels 1..N are open channels with official decorations.</summary>
     public uint OpenChannelCount { get; set; } = 30;
     /// <summary>Open channel -> RoomDecor ids (official decorations). Empty = n-th official decoration on channel n.</summary>

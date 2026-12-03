@@ -9,8 +9,7 @@ static class Program
 
     /// <summary>
     /// GUI by default. Command line (for scripts / elevated helper):
-    ///   setup offline|capture   hosts redirect (+ fake login SDK)        [admin]
-    ///   restore                 undo hosts + SDK                          [admin]
+    ///   restore                 remove leftovers of the old hosts method (hosts entry, swapped SDK, code patch) [admin]
     ///   run | capture           headless server (Ctrl+C / kill to stop)
     ///   import [dir...]         captures -> data/replay.json
     ///   status
@@ -32,7 +31,6 @@ static class Program
         {
             switch (args[0])
             {
-                case "setup": return Setup(cfg, args.Length > 1 ? args[1] : "offline");
                 case "restore": return Restore(cfg);
                 case "paypatch":
                 {
@@ -43,7 +41,7 @@ static class Program
                     return 0;
                 }
                 case "status": Console.WriteLine(Status(cfg)); return 0;
-                case "launch": GameLauncher.Launch(cfg, viaProxy: !cfg.UseHosts); return 0;
+                case "launch": GameLauncher.Launch(cfg, viaProxy: true); return 0;
                 case "channels":
                     for (uint ch = 1; ch <= cfg.OpenChannelCount; ch++)
                     {
@@ -109,7 +107,7 @@ static class Program
                     return 0;
                 }
                 default:
-                    Console.WriteLine("usage: OverFieldOffline.exe [run|capture|launch|import|status|paypatch [apply|restore]|grant|banner|pass|channels|setup offline|setup capture|restore]");
+                    Console.WriteLine("usage: OverFieldOffline.exe [run|capture|launch|import|status|paypatch [apply|restore]|grant|banner|pass|channels|restore]");
                     return 2;
             }
         }
@@ -120,28 +118,7 @@ static class Program
         }
     }
 
-    /// <summary>Executed elevated. Exit code 0 = ok.</summary>
-    public static int Setup(AppConfig cfg, string mode)
-    {
-        if (!SystemOps.IsAdmin()) { Log.Error("管理者権限が必要です"); return 3; }
-        var real = SystemOps.ResolveReal(cfg.DispatchDomain);
-        if (real != null) { cfg.UpstreamDispatchIp = real; cfg.Save(); Log.Info($"実ディスパッチ IP: {real}"); }
-        SystemOps.HostsAdd(new[] { cfg.DispatchDomain });
-        Log.Info($"hosts: {cfg.DispatchDomain} -> 127.0.0.1");
-        if (mode == "offline")
-        {
-            SystemOps.SdkInstallFake(cfg.GameDir, cfg.Uid, cfg.Username);
-            Log.Info("PCSDKUI.exe を自動ログイン版に差し替え（元ファイルは PCSDKUI.exe.orig）");
-            try { Log.Info(PayPatch.Apply(cfg.GameDir)); } catch (Exception e) { Log.Warn("課金の一時停止を解除できません: " + e.Message); }
-        }
-        else
-        {
-            if (SystemOps.SdkRestore(cfg.GameDir)) Log.Info("PCSDKUI.exe を元に戻しました");
-            if (PayPatch.Restore(cfg.GameDir)) Log.Info("コードパッチを公式のものに戻しました");
-        }
-        return 0;
-    }
-
+    /// <summary>Executed elevated. Removes what the old hosts method (removed in 0.3) left behind. Exit code 0 = ok.</summary>
     public static int Restore(AppConfig cfg)
     {
         if (!SystemOps.IsAdmin()) { Log.Error("管理者権限が必要です"); return 3; }
@@ -157,7 +134,7 @@ static class Program
         return string.Join(Environment.NewLine,
             $"ゲームフォルダ : {cfg.GameDir} {(Directory.Exists(cfg.GameDir) ? "(OK)" : "(見つかりません)")}",
             $"バージョン     : {SystemOps.ProgramVersion(cfg.GameDir)} / {SystemOps.PatchVersion(cfg.GameDir)}",
-            $"hosts 転送     : {(SystemOps.HostsInstalled() ? "有効" : "無効")}",
+            $"旧 hosts 設定  : {(SystemOps.HostsInstalled() ? "残っています（restore で削除）" : "なし")}",
             $"ログインSDK    : {SystemOps.SdkState(cfg.GameDir)}",
             $"コードパッチ   : {PayPatch.State(cfg.GameDir)}",
             $"キャプチャ     : {(st.HasCapture ? $"{st.Replay.Sequences.Count} 種類のリクエスト" : "なし（新規アカウント生成）")}",

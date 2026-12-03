@@ -1,15 +1,11 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
-using System.Reflection;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace OverFieldOffline.Core;
 
-/// <summary>hosts redirect, PCSDKUI swap, elevation, game version detection.</summary>
+/// <summary>Cleanup of the old hosts method (removed in 0.3), elevation, game version detection.</summary>
 public static class SystemOps
 {
     public static string HostsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
@@ -58,17 +54,6 @@ public static class SystemOps
         try { return ReadHosts().text.Contains(MarkBegin); } catch { return false; }
     }
 
-    public static void HostsAdd(IEnumerable<string> domains)
-    {
-        var (text, bom) = ReadHosts();
-        text = Strip(text);
-        var nl = text.Contains("\r\n") ? "\r\n" : "\n";
-        if (text.Length > 0 && !text.EndsWith("\n")) text += nl;
-        text += string.Join(nl, new[] { MarkBegin }.Concat(domains.Select(d => "127.0.0.1 " + d)).Append(MarkEnd)) + nl;
-        WriteHosts(text, bom);
-        FlushDns();
-    }
-
     public static bool HostsRemove()
     {
         var (text, bom) = ReadHosts();
@@ -84,17 +69,6 @@ public static class SystemOps
         try { Process.Start(new ProcessStartInfo("ipconfig", "/flushdns") { CreateNoWindow = true, UseShellExecute = false })?.WaitForExit(5000); } catch { }
     }
 
-    public static string? ResolveReal(string domain)
-    {
-        try
-        {
-            var ip = Dns.GetHostAddresses(domain).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
-            if (ip == null || IPAddress.IsLoopback(ip)) return null;
-            return ip.ToString();
-        }
-        catch { return null; }
-    }
-
     // ---------------------------------------------------------------- PCSDKUI
     public static string SdkPath(string gameDir) => Path.Combine(gameDir, SdkRel);
 
@@ -103,16 +77,6 @@ public static class SystemOps
         var p = SdkPath(gameDir);
         if (File.Exists(p + ".orig")) return "自動ログイン版";
         return File.Exists(p) ? "オリジナル" : "見つかりません";
-    }
-
-    public static void SdkInstallFake(string gameDir, string uid, string username)
-    {
-        var p = SdkPath(gameDir);
-        if (!File.Exists(p) && !File.Exists(p + ".orig")) throw new FileNotFoundException("PCSDKUI.exe が見つかりません: " + p);
-        if (!File.Exists(p + ".orig")) File.Copy(p, p + ".orig");
-        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("PCSDKUI.exe")!)
-        using (var f = File.Create(p)) s.CopyTo(f);
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(p)!, "fake_sdk.json"), JsonSerializer.Serialize(new { uid, username }));
     }
 
     public static bool SdkRestore(string gameDir)

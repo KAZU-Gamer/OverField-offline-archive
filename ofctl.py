@@ -1,10 +1,10 @@
-"""OverField offline toolkit CLI.
+"""OverField offline toolkit CLI (Python reference implementation; used by the tests as a fake real server).
+The game itself is connected through OverFieldOffline.exe (proxy method). The hosts method was removed in 0.3.
 
-  python ofctl.py setup offline|capture   (admin)  hosts redirect [+ fake login SDK]
   python ofctl.py run                              offline server
   python ofctl.py capture                          relay to the real servers and record
   python ofctl.py import-capture [dir ...]         build data/replay.json from captures
-  python ofctl.py restore                 (admin)  undo hosts + SDK swap
+  python ofctl.py restore                 (admin)  remove leftovers of the old hosts method
   python ofctl.py status
 """
 import argparse
@@ -38,27 +38,6 @@ def need_admin(args_list, wait):
     return True
 
 
-def cmd_setup(a):
-    if need_admin(["setup", a.mode], a.wait):
-        return
-    cfg = config.ensure()
-    real = system.resolve_real(cfg["dispatch_domain"])
-    if real:
-        cfg["upstream_dispatch_ip"] = real
-        config.save(cfg)
-        print(f"実ディスパッチ IP を記録: {real}")
-    system.hosts_add([cfg["dispatch_domain"]])
-    print(f"hosts: {cfg['dispatch_domain']} -> 127.0.0.1")
-    if a.mode == "offline":
-        system.sdk_install_fake(cfg["game_dir"], cfg["uid"], cfg["username"])
-        print("PCSDKUI.exe を自動ログイン版に差し替えました（元は PCSDKUI.exe.orig）")
-    else:
-        if system.sdk_restore(cfg["game_dir"]):
-            print("PCSDKUI.exe を元に戻しました（キャプチャは実アカウントでログインします）")
-    if a.wait:
-        input("Enter で閉じます")
-
-
 def cmd_restore(a):
     if need_admin(["restore"], a.wait):
         return
@@ -72,9 +51,8 @@ def cmd_restore(a):
 def cmd_status(a):
     cfg = config.load()
     print("game_dir      :", cfg["game_dir"], "(OK)" if os.path.isdir(cfg["game_dir"]) else "(見つかりません)")
-    print("hosts redirect:", "有効" if system.hosts_installed() else "無効")
+    print("old hosts     :", "残っています (restore で削除)" if system.hosts_installed() else "なし")
     print("PCSDKUI       :", system.sdk_state(cfg["game_dir"]))
-    print("fake SDK build:", "あり" if os.path.exists(system.FAKE_SDK_BUILD) else "なし (fake_sdk\\build.bat)")
     print("version       :", system.program_version(cfg["game_dir"]), "/", system.patch_version(cfg["game_dir"]))
     st = Store()
     print("capture data  :", f"{len(st.replay['sequences'])} requests" if st.has_capture else "なし")
@@ -88,8 +66,6 @@ async def _serve(servers):
 def cmd_run(a):
     cfg = config.ensure()
     setup_logging(os.path.join(ROOT, "logs", "server.log"))
-    if not system.hosts_installed():
-        logging.warning("hosts リダイレクトが未設定です (python ofctl.py setup offline)")
     store = Store()
     logging.info("capture data: %s", f"{len(store.replay['sequences'])} requests" if store.has_capture else "none (generic responses)")
     st = dispatch.DispatchState(cfg)
@@ -111,8 +87,6 @@ def cmd_capture(a):
     cfg = config.ensure()
     capdir = gate.new_capture_dir()
     setup_logging(os.path.join(capdir, "capture.log"))
-    if not system.hosts_installed():
-        logging.warning("hosts リダイレクトが未設定です (python ofctl.py setup capture)")
     logging.info("capture dir: %s", capdir)
     logging.warning("キャプチャにはログイントークン等が含まれます。外部に共有しないでください。")
     st = dispatch.DispatchState(cfg, capture_dir=capdir)
@@ -147,9 +121,6 @@ def main():
     ap = argparse.ArgumentParser(description="OverField offline toolkit")
     ap.add_argument("--wait", action="store_true", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("setup")
-    p.add_argument("mode", choices=["offline", "capture"])
-    p.add_argument("--wait", action="store_true", help=argparse.SUPPRESS)
     p = sub.add_parser("restore")
     p.add_argument("--wait", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("status")
@@ -159,7 +130,7 @@ def main():
     p = sub.add_parser("import-capture")
     p.add_argument("dirs", nargs="*")
     a = ap.parse_args()
-    {"setup": cmd_setup, "restore": cmd_restore, "status": cmd_status, "run": cmd_run,
+    {"restore": cmd_restore, "status": cmd_status, "run": cmd_run,
      "capture": cmd_capture, "import-capture": cmd_import}[a.cmd](a)
 
 
