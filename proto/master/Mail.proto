@@ -1,0 +1,18 @@
+syntax = "proto3";
+package protocol;
+
+message AllMailDatas {
+  protocol.MailDatas Mail = 1;
+}
+
+message MailDatas {
+  repeated protocol.MailConfigure datas = 1;
+}
+
+message MailConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 TextID = 3;
+  int32 Day = 4;
+  int32 NewMailType = 5;
+}

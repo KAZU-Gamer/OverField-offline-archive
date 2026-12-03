@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllFireworksPartyDatas {
+  protocol.FireworksPartyDatas FireworksParty = 1;
+}
+
+message FireworksPartyDatas {
+  repeated protocol.FireworksPartyConfigure datas = 1;
+}
+
+message FireworksPartyConfigure {
+  int32 ID = 1;
+  string Path = 2;
+}

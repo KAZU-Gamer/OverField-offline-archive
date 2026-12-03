@@ -1,0 +1,24 @@
+syntax = "proto3";
+package protocol;
+
+message AllBattleGuideDatas {
+  protocol.BattleGuideTaskDatas BattleGuideTask = 1;
+}
+
+message BattleGuideTaskDatas {
+  repeated protocol.BattleGuideTaskConfigure datas = 1;
+}
+
+message BattleGuideTaskConfigure {
+  int32 ID = 1;
+  int32 TextID = 2;
+  int32 IconID = 3;
+  int32 PreTaskID = 4;
+  int32 StartVoiceID = 5;
+  string AssetFullName = 6;
+  int32 ReviseLevel = 7;
+  int32 MonsterLevel = 8;
+  int32 RecommendLv = 9;
+  int32 NewUnlockTaskType = 10;
+  int32 NewTaskType = 11;
+}

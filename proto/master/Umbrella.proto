@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllUmbrellaDatas {
+  protocol.UmbrellaDatas Umbrella = 1;
+}
+
+message UmbrellaDatas {
+  repeated protocol.UmbrellaConfigure datas = 1;
+}
+
+message UmbrellaConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  string AssetFullName = 3;
+}

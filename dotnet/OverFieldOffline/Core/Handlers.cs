@@ -1,0 +1,559 @@
+using Google.Protobuf;
+using Pb;
+
+namespace OverFieldOffline.Core;
+
+/// <summary>
+/// Request handlers. Two account sources:
+///   * captured account (data/replay.json present): login data is replayed from the capture
+///   * generated account (no capture): full local state in save.json (new player = live-game flow)
+/// Returning null falls back to capture replay / generic OK.
+/// </summary>
+public static class Handlers
+{
+    public delegate List<OutMsg>? Handler(GateSession s, Packet p, IMessage req);
+
+    public static readonly Dictionary<string, Handler> Map = new()
+    {
+        ["VerifyLoginTokenReq"] = VerifyLogin,
+        ["PlayerLoginReq"] = PlayerLogin,
+        ["PlayerMainDataReq"] = MainData,
+        ["PlayerPingReq"] = Ping,
+        ["PlayerOfflineReq"] = (s, p, r) => Out(new PlayerOfflineRsp { Status = StatusCode.Ok }),
+        ["ChangeNickNameReq"] = ChangeName,
+        ["ChangeSignReq"] = ChangeSign,
+        ["ChangeHeadReq"] = Gen((s, p, r) => Out(Profile.ChangeHead(s.Save, (ChangeHeadReq)r))),
+        ["UnlockHeadListReq"] = Gen((s, p, r) => Out(Profile.UnlockHeadList(s.Save))),
+        ["UpdatePlayerAppearanceReq"] = Gen((s, p, r) => Out(Profile.UpdatePlayerAppearance(s.Save, (UpdatePlayerAppearanceReq)r))),
+        ["ChangePhoneBackgroundReq"] = Gen((s, p, r) => Out(Profile.ChangePhoneBackground(s.Save, (ChangePhoneBackgroundReq)r))),
+        ["ChangePhoneCaseReq"] = Gen((s, p, r) => Out(Profile.ChangePhoneCase(s.Save, (ChangePhoneCaseReq)r))),
+        ["ChangeSceneChannelReq"] = ChangeScene,
+        ["PlayerSceneRecordReq"] = SceneRecord,
+        ["UpdateTeamReq"] = Gen(UpdateTeam),
+        ["TutorialReq"] = Gen(Tutorial),
+        ["NpcTalkReq"] = Gen(NpcTalk),
+        ["AcceptQuestReq"] = Gen(AcceptQuest),
+        ["ClaimQuestRewardReq"] = Gen(ClaimQuest),
+        ["GachaListReq"] = Gen((s, p, r) => Out(Commerce.GachaList(s.Save))),
+        ["GachaReq"] = Gen((s, p, r) => Out(Commerce.Gacha(s.Save, (GachaReq)r))),
+        ["GachaRecordReq"] = Gen((s, p, r) => Out(Commerce.GachaRecord(s.Save, (GachaRecordReq)r))),
+        ["ShopInfoReq"] = Gen((s, p, r) => Out(Commerce.ShopInfo(s.Save, ((ShopInfoReq)r).ShopId))),
+        ["ShopBuyReq"] = Gen((s, p, r) => Out(Commerce.ShopBuy(s.Save, (ShopBuyReq)r))),
+        ["CreatePayOrderReq"] = Gen((s, p, r) =>
+        {
+            var o = Commerce.CreatePayOrder(s.Save, (CreatePayOrderReq)r);
+            var ok = o.OfType<CreatePayOrderRsp>().FirstOrDefault()?.Status == StatusCode.Ok;
+            return Out(ok ? o.Concat(BattlePass.OnPurchased(s.Cfg, s.Save, ((CreatePayOrderReq)r).ShopId)) : o);
+        }),
+        ["GetActivityBattlePassLevelRewardReq"] = Gen((s, p, r) => Out(BattlePass.LevelReward(s.Cfg, s.Save, (GetActivityBattlePassLevelRewardReq)r))),
+        ["ActivityBattlePassBuyExpReq"] = Gen((s, p, r) => Out(BattlePass.BuyExp(s.Cfg, s.Save, (ActivityBattlePassBuyExpReq)r))),
+        ["GetActivityBattlePassQuestRewardReq"] = Gen((s, p, r) => Out(BattlePass.QuestReward(s.Cfg, s.Save, (GetActivityBattlePassQuestRewardReq)r))),
+        ["GetGardenInfoReq"] = Gen((s, p, r) => Out(new GetGardenInfoRsp { Status = StatusCode.Ok, GardenInfo = Garden.BaseInfo(s.Cfg, s.Save) })),
+        ["HandingFurnitureReq"] = Gen((s, p, r) => Out(Garden.Handing(s.Save, (HandingFurnitureReq)r))),
+        ["PlaceFurnitureReq"] = Gen((s, p, r) => Out(Garden.Place(s.Cfg, s.Save, (PlaceFurnitureReq)r))),
+        ["TakeOutFurnitureReq"] = Gen((s, p, r) => Out(Garden.TakeOut(s.Save, (TakeOutFurnitureReq)r))),
+        ["TakeOutHandingFurnitureReq"] = Gen((s, p, r) => Out(new TakeOutHandingFurnitureRsp { Status = StatusCode.Ok, FurnitureId = ((TakeOutHandingFurnitureReq)r).FurnitureId })),
+        ["GardenFurnitureRemoveAllReq"] = Gen((s, p, r) => Out(Garden.RemoveAll(s.Save))),
+        ["SetRoomDecorReq"] = Gen((s, p, r) => Out(Garden.SetRoomDecor(s.Cfg, s.Save, (SetRoomDecorReq)r))),
+        // field acquisition (one-time state, Field.cs)
+        ["AreaUnlockReq"] = Gen((s, p, r) => Out(Field.AreaUnlock(s.Save, (AreaUnlockReq)r))),
+        ["AreaCloseReq"] = Gen((s, p, r) => Out(Field.AreaClose(s.Save, (AreaCloseReq)r))),
+        ["AreaLevelUpReq"] = Gen((s, p, r) => Out(Field.AreaLevelUp(s.Save, (AreaLevelUpReq)r))),
+        ["AreaAchieveListReq"] = Gen((s, p, r) => Out(Field.AreaAchieveList(s.Save, (AreaAchieveListReq)r))),
+        ["CollectingReq"] = Gen((s, p, r) => Out(Field.Collecting(s.Save, (CollectingReq)r))),
+        ["CollectionRewardReq"] = Gen((s, p, r) => Out(Field.CollectionReward(s.Save, (CollectionRewardReq)r))),
+        ["GetCollectItemIdsReq"] = Gen((s, p, r) => Out(Field.CollectItemIds(s.Save))),
+        ["CollectVoiceRegionReq"] = Gen((s, p, r) => Out(Field.CollectVoice(s.Save, (CollectVoiceRegionReq)r))),
+        ["TreasureBoxOpenReq"] = Gen((s, p, r) => Out(Field.TreasureBoxOpen(s.Save, (TreasureBoxOpenReq)r))),
+        ["TreasureBoxPickupReq"] = Gen((s, p, r) => Out(Field.TreasureBoxPickup(s.Save, (TreasureBoxPickupReq)r))),
+        ["ManualListReq"] = Gen((s, p, r) => Out(Field.ManualList(s.Save))),
+        ["ManualFlagUnlockReq"] = Gen((s, p, r) => Out(Field.ManualFlagUnlock(s.Save, (ManualFlagUnlockReq)r))),
+        ["ManualFlagRewardReq"] = Gen((s, p, r) => Out(Field.ManualFlagReward(s.Save, (ManualFlagRewardReq)r))),
+        ["GatherReq"] = Gen((s, p, r) => Out(Field.Gather(s.Save, (GatherReq)r))),
+        ["MonsterDeadReq"] = Gen((s, p, r) => Out(Field.MonsterDead(s.Save, (MonsterDeadReq)r))),
+        ["PickupReq"] = Gen((s, p, r) => Out(Field.Pickup(s.Save, (PickupReq)r))),
+        ["RiddleStateUpdateReq"] = Gen((s, p, r) => Out(Field.RiddleState(s.Save, (RiddleStateUpdateReq)r))),
+        ["ChallengeStateUpdateReq"] = Gen((s, p, r) => Out(Field.ChallengeState(s.Save, (ChallengeStateUpdateReq)r))),
+        ["GamePlayRewardReq"] = Gen((s, p, r) => Out(Field.GamePlayReward(s.Save, (GamePlayRewardReq)r))),
+        // story-side field content (World.cs)
+        ["FlagBattleStateUpdateReq"] = Gen((s, p, r) => Out(World.FlagBattle(s.Save, (FlagBattleStateUpdateReq)r))),
+        ["BattleEncounterInfoReq"] = Gen((s, p, r) => Out(World.EncounterInfo(s.Save, (BattleEncounterInfoReq)r))),
+        ["BattleEncounterStateUpdateReq"] = Gen((s, p, r) => Out(World.EncounterState(s.Save, (BattleEncounterStateUpdateReq)r))),
+        ["DungeonEnterReq"] = Gen((s, p, r) => Out(World.DungeonEnter(s.Save, (DungeonEnterReq)r))),
+        ["DungeonFinishReq"] = Gen((s, p, r) => Out(World.DungeonFinish(s.Save))),
+        ["DungeonExitReq"] = Gen(DungeonExit),
+        // energy and fishing (Life.cs)
+        ["PlayerEnergyInfoReq"] = Gen((s, p, r) => Out(Life.EnergyInfo(s.Save))),
+        ["PlayerEnergyBuyReq"] = Gen((s, p, r) => Out(Life.EnergyBuy(s.Save))),
+        ["FishingReq"] = Gen((s, p, r) => Out(Life.Fishing(s, s.Save, (FishingReq)r,
+            async l => { foreach (var m in l) await s.SendAsync(m, 0); }, s.Store.Persist))),
+        ["CookingFoodReq"] = Gen((s, p, r) => Out(World.Cooking(s.Save, (CookingFoodReq)r))),
+        ["SceneProcessListReq"] = Gen((s, p, r) => Out(World.SceneProcessList(s.Save))),
+        ["CollectMoonReq"] = Gen((s, p, r) => Out(World.CollectMoon(s.Save, (CollectMoonReq)r))),
+        ["GetCollectMoonInfoReq"] = Gen((s, p, r) => Out(World.CollectMoonInfo(s.Save, (GetCollectMoonInfoReq)r))),
+        ["EmotionMoonInteractReq"] = Gen((s, p, r) => Out(World.EmotionMoon(s.Save, (EmotionMoonInteractReq)r))),
+        ["SetArchiveInfoReq"] = Gen((s, p, r) => Out(World.SetArchive(s.Save, (SetArchiveInfoReq)r))),
+        ["GetArchiveInfoReq"] = Gen((s, p, r) => Out(World.GetArchive(s.Save, (GetArchiveInfoReq)r))),
+        ["SupplyBoxInfoReq"] = Gen((s, p, r) => Out(World.SupplyBoxInfo(s.Save))),
+        ["SupplyBoxRewardReq"] = Gen((s, p, r) => Out(World.SupplyBoxReward(s.Save))),
+        // growth, story rewards, list screens (Growth.cs)
+        ["CharacterLevelUpReq"] = Gen((s, p, r) => Out(Growth.LevelUp(s.Save, (CharacterLevelUpReq)r))),
+        ["CharacterLevelBreakReq"] = Gen((s, p, r) => Out(Growth.LevelBreak(s.Save, (CharacterLevelBreakReq)r))),
+        ["CharacterStarUpReq"] = Gen((s, p, r) => Out(Growth.StarUp(s.Save, (CharacterStarUpReq)r))),
+        ["CharacterSkillLevelUpReq"] = Gen((s, p, r) => Out(Growth.SkillUp(s.Save, (CharacterSkillLevelUpReq)r))),
+        ["WeaponStrengthReq"] = Gen((s, p, r) => Out(Growth.WeaponStrength(s.Save, (WeaponStrengthReq)r))),
+        ["PosterIllustrationListReq"] = Gen((s, p, r) => Out(Growth.PosterIllustrations(s.Save))),
+        // equipment, bag lists, tools, armour / poster / inscription / pet (Equipment.cs)
+        ["CharacterEquipUpdateReq"] = Gen((s, p, r) => Out(Equipment.EquipUpdate(s.Save, (CharacterEquipUpdateReq)r))),
+        ["CharacterEquipPresetSwitchReq"] = Gen((s, p, r) => Out(Equipment.PresetSwitch(s.Save, (CharacterEquipPresetSwitchReq)r))),
+        ["UpdateCharacterAppearanceReq"] = Gen((s, p, r) => Out(Equipment.UpdateAppearance(s.Save, (UpdateCharacterAppearanceReq)r))),
+        ["CharacterGatherWeaponUpdateReq"] = Gen((s, p, r) => Out(Equipment.GatherWeaponUpdate(s.Save, (CharacterGatherWeaponUpdateReq)r))),
+        ["LockEquipReq"] = Gen((s, p, r) => Out(Equipment.Lock(s.Save, (LockEquipReq)r))),
+        ["GetWeaponReq"] = Gen((s, p, r) => Out(Equipment.GetWeapons(s.Save, (GetWeaponReq)r))),
+        ["GetArmorReq"] = Gen((s, p, r) => Out(Equipment.GetArmors(s.Save, (GetArmorReq)r))),
+        ["GetPosterReq"] = Gen((s, p, r) => Out(Equipment.GetPosters(s.Save, (GetPosterReq)r))),
+        ["GetPetReq"] = Gen((s, p, r) => Out(Equipment.GetPets(s.Save, (GetPetReq)r))),
+        ["GetAllCharacterEquipReq"] = Gen((s, p, r) => Out(Equipment.AllCharacterEquip(s.Save))),
+        ["ArmorStrengthReq"] = Gen((s, p, r) => Out(Equipment.ArmorStrength(s.Save, (ArmorStrengthReq)r))),
+        ["PosterStarUpReq"] = Gen((s, p, r) => Out(Equipment.PosterStarUp(s.Save, (PosterStarUpReq)r))),
+        ["WeaponInscriptionInlaidReq"] = Gen((s, p, r) => Out(Equipment.InscriptionInlaid(s.Save, (WeaponInscriptionInlaidReq)r))),
+        ["WeaponInscriptionRemoveReq"] = Gen((s, p, r) => Out(Equipment.InscriptionRemove(s.Save, (WeaponInscriptionRemoveReq)r))),
+        ["PetCaptureReq"] = Gen((s, p, r) => Out(Equipment.PetCapture(s.Save, (PetCaptureReq)r))),
+        ["ChangePetReq"] = Gen((s, p, r) => Out(Equipment.ChangePet(s.Save, (ChangePetReq)r))),
+        ["PetRenameReq"] = Gen((s, p, r) => Out(Equipment.PetRename(s.Save, (PetRenameReq)r))),
+        ["PetDecomposeReq"] = Gen((s, p, r) => Out(Equipment.PetDecompose(s.Save, (PetDecomposeReq)r))),
+        ["ChangeMusicalItemReq"] = Gen((s, p, r) => Out(Equipment.ChangeMusicalItem(s.Save, (ChangeMusicalItemReq)r))),
+        ["SceneInterActionPlayStatusReq"] = Gen((s, p, r) => Out(Equipment.SceneInterActionPlayStatus(s.Save, (SceneInterActionPlayStatusReq)r))),
+        // life skills and achievements (Achievements.cs)
+        ["GetLifeInfoReq"] = Gen((s, p, r) => Out(Achievements.LifeInfo(s.Save, (GetLifeInfoReq)r))),
+        ["GetLifeSkillReq"] = Gen((s, p, r) => Out(Achievements.GetLifeSkill(s.Save, (GetLifeSkillReq)r))),
+        ["GetLifeAchieveReq"] = Gen((s, p, r) => Out(Achievements.GetLifeAchieve(s.Save, (GetLifeAchieveReq)r))),
+        ["LifeLeveUpReq"] = Gen((s, p, r) => Out(Achievements.LifeLevelUp(s.Save, (LifeLeveUpReq)r))),
+        ["LifeSkillLevelUpReq"] = Gen((s, p, r) => Out(Achievements.LifeSkillLevelUp(s.Save, (LifeSkillLevelUpReq)r))),
+        ["GetLifeAchievementRewardReq"] = Gen((s, p, r) => Out(Achievements.LifeAchieveReward(s.Save, (GetLifeAchievementRewardReq)r))),
+        ["GetAchieveGroupListReq"] = Gen((s, p, r) => Out(Achievements.GroupList(s.Save))),
+        ["GetAchieveOneGroupReq"] = Gen((s, p, r) => Out(Achievements.OneGroup(s.Save, (GetAchieveOneGroupReq)r))),
+        ["GetOneAchieveAwardReq"] = Gen((s, p, r) => Out(Achievements.OneAward(s.Save, (GetOneAchieveAwardReq)r))),
+        ["GetAchieveGroupAwardReq"] = Gen((s, p, r) => Out(Achievements.GroupAward(s.Save, (GetAchieveGroupAwardReq)r))),
+    };
+
+    /// <summary>Only for generated accounts; captured accounts keep replay behaviour.</summary>
+    static Handler Gen(Handler h) => (s, p, r) =>
+    {
+        if (s.Store.ReplayOnly) return null;
+        lock (s.Save) // delayed pushes (fishing results) and the GUI change the save from other threads
+        {
+            var o = h(s, p, r);
+            if (o != null) Flush(s.Save, o);
+            s.Store.Persist();
+            return o;
+        }
+    };
+
+    static readonly DateTime Started = DateTime.UtcNow;
+
+    /// <summary>In-game time of day (61 s per game hour, ×48), starting in the morning.</summary>
+    public static uint TodTime => (uint)(((long)(DateTime.UtcNow - Started).TotalSeconds * 48 + 8 * 61 * 48) % (24 * 61 * 48));
+
+    /// <summary>Side-effect notices (quest rewards, unlocks, level, quest changes) after a handler.</summary>
+    public static void Flush(PlayerSave sv, List<OutMsg> o)
+    {
+        if (sv.PendingPack.Count > 0)
+        {
+            var pack = new PackNotice { Status = StatusCode.Ok };
+            pack.Items.AddRange(sv.PendingPack);
+            o.Add(OutMsg.Of(pack));
+            sv.PendingPack.Clear();
+        }
+        if (sv.PendingUnlocks.Count > 0)
+        {
+            var un = new PlayerUnlockFunctionNotice { Status = StatusCode.Ok };
+            un.UnlockFunctions.AddRange(sv.PendingUnlocks);
+            o.Add(OutMsg.Of(un));
+            sv.PendingUnlocks.Clear();
+        }
+        if (sv.LevelDirty)
+        {
+            sv.LevelDirty = false;
+            o.Add(OutMsg.Of(new PlayerLevelExpNotice { Status = StatusCode.Ok, Level = sv.Level, Exp = sv.Exp }));
+        }
+        if (sv.PendingFlagAdd.Count > 0)
+        {
+            var n = new FlagUnlockAddNotice { Status = StatusCode.Ok };
+            n.FlagIds.AddRange(sv.PendingFlagAdd);
+            o.Add(OutMsg.Of(n));
+            sv.PendingFlagAdd.Clear();
+        }
+        if (sv.PendingFlagRemove.Count > 0)
+        {
+            var n = new FlagUnLockRemoveNotice { Status = StatusCode.Ok };
+            n.FlagIds.AddRange(sv.PendingFlagRemove);
+            o.Add(OutMsg.Of(n));
+            sv.PendingFlagRemove.Clear();
+        }
+        World.SyncExploration(sv);
+        if (sv.PendingQuests.Count > 0)
+        {
+            // quests the handler already reported (with their final state) are not sent twice
+            var sent = new HashSet<uint>();
+            foreach (var m in o.Where(m => m.Name == nameof(QuestNotice)))
+                foreach (var q in Pb.QuestNotice.Parser.ParseFrom(m.Body).Quests) sent.Add(q.QuestId);
+            var rest = sv.Quests.Where(q => sv.PendingQuests.Contains(q.Id) && !sent.Contains(q.Id)).ToList();
+            if (rest.Count > 0) o.Add(QuestNotice(rest));
+            sv.PendingQuests.Clear();
+        }
+    }
+
+    static List<OutMsg> Out(params IMessage[] m) => m.Select(OutMsg.Of).ToList();
+    static List<OutMsg> Out(IEnumerable<IMessage> m) => m.Select(OutMsg.Of).ToList();
+
+    static T FromReplay<T>(GateSession s) where T : IMessage<T>, new()
+    {
+        var m = Protocol.ParseOr<T>(s.Store.RspBody(typeof(T).Name));
+        Protocol.SetOk(m);
+        return m;
+    }
+
+    static IEnumerable<OutMsg> Followups(GateSession s, string req, string rsp)
+        => (s.Store.SequenceFor(req) ?? new()).Where(e => e.Name != rsp);
+
+    /// <summary>
+    /// Display name. The client stops after PlayerLoginRsp when the name is empty (verified on the real client),
+    /// so a new account uses the configured initial name (GUI「プレイヤー名（新規時）」) until it is changed in game.
+    /// </summary>
+    static string NameOf(GateSession s, string? captured)
+    {
+        if (!string.IsNullOrEmpty(s.Store.Save.Name)) return s.Store.Save.Name!;
+        if (!string.IsNullOrEmpty(captured)) return captured!;
+        return string.IsNullOrWhiteSpace(s.Cfg.PlayerName) ? "旅人" : s.Cfg.PlayerName;
+    }
+
+    // ------------------------------------------------------------ login
+    static List<OutMsg>? VerifyLogin(GateSession s, Packet p, IMessage r)
+    {
+        var req = (VerifyLoginTokenReq)r;
+        var rsp = FromReplay<VerifyLoginTokenRsp>(s);
+        if (!s.Store.HasCapture || rsp.UserId == 0) rsp.UserId = s.Save.UserId;
+        rsp.AccountType = req.AccountType;
+        rsp.SdkUid = string.IsNullOrEmpty(req.SdkUid) ? s.Cfg.Uid : req.SdkUid;
+        rsp.IsServerOpen = true;
+        rsp.Os = req.Os;
+        rsp.DeviceUuid = req.DeviceUuid;
+        rsp.TimeLeft = 0; rsp.BanEndTime = 0; rsp.BanReason = ""; rsp.Text = "";
+        s.UserId = rsp.UserId;
+        return Out(rsp);
+    }
+
+    static List<OutMsg>? PlayerLogin(GateSession s, Packet p, IMessage r)
+    {
+        var req = (PlayerLoginReq)r;
+        var rsp = FromReplay<PlayerLoginRsp>(s);
+        var sv = s.Save;
+        if (!s.Store.ReplayOnly)
+        {
+            Account.EnsureInitialized(sv);
+            sv.ChannelId = Garden.ResolveChannel(s.Cfg, sv, sv.SceneId, sv.ChannelId);
+            Garden.ApplyChannelClock(s.Cfg, sv);
+        }
+        // Real clock here: the client adds PlayerMainDataRsp.player_time_offset on top (DateTimeUtils bias),
+        // so putting the virtual clock in server_time_ms too would apply it twice.
+        rsp.ServerTimeMs = Commerce.RealNowMs;
+        rsp.IsReconnect = req.IsReconnect;
+        rsp.ReconnectSuccess = req.IsReconnect;
+        rsp.ClientSeqId = p.Head.SeqId;
+        rsp.ServerSeqId = s.ScSeq;
+        rsp.PlayerName = NameOf(s, rsp.PlayerName);
+        if (!s.Store.ReplayOnly)
+        {
+            Account.EnsureInitialized(sv);
+            if (!sv.TutorialDone) { sv.SceneId = Account.TutorialScene; sv.ChannelId = 1; }
+            sv.ChannelId = Garden.ResolveChannel(s.Cfg, sv, sv.SceneId, sv.ChannelId);
+            s.Store.Persist();
+            rsp.SceneId = sv.SceneId;
+            rsp.ChannelId = sv.ChannelId;
+            rsp.RegisterTime = (uint)sv.CreateTime;
+            rsp.AnalysisAccountId = sv.UserId.ToString();
+            Log.Info($"ログイン UID {sv.UserId} シーン {sv.SceneId} チャンネル {sv.ChannelId}{(sv.TutorialDone ? "" : "（初回チュートリアル: 瓶詰めの小道）")}");
+        }
+        if (rsp.SceneId == 0) rsp.SceneId = sv.SceneId;
+        if (rsp.RegisterTime == 0) rsp.RegisterTime = (uint)sv.CreateTime;
+        if (string.IsNullOrEmpty(rsp.RegionName)) rsp.RegionName = "local_offline";
+        if (rsp.ServerTimeZone == 0) rsp.ServerTimeZone = s.Cfg.ServerTimeZone;
+        if (string.IsNullOrEmpty(rsp.ClientLogServerToken)) rsp.ClientLogServerToken = "offline";
+        var outList = Out(rsp);
+        outList.AddRange(Followups(s, "PlayerLoginReq", "PlayerLoginRsp"));
+        return outList;
+    }
+
+    static List<OutMsg>? MainData(GateSession s, Packet p, IMessage r)
+    {
+        var rsp = FromReplay<PlayerMainDataRsp>(s);
+        var sv = s.Save;
+        bool generated = !s.Store.ReplayOnly;
+        if (generated)
+        {
+            Account.EnsureInitialized(sv);
+            Life.DailyRefill(sv); // a new character starts with 0 energy otherwise
+            Account.FillToolSlots(sv); // tools bought earlier but never put on the characters
+            sv.PendingPack.Clear(); // the main data below carries the items
+            Field.RecoverDynamicBoxes(sv); // battle rewards left in boxes of an earlier session
+            Achievements.Refresh(sv); // level / star / owned-item achievements reached elsewhere
+            Growth.MigratePosters(sv);
+            s.Store.Persist();
+            sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
+            rsp.PlayerId = sv.UserId;
+            rsp.PlayerLabel = sv.UserId;
+            rsp.Level = sv.Level;
+            rsp.Exp = sv.Exp;
+            rsp.WorldLevel = sv.WorldLevel;
+            rsp.CreateTime = (uint)sv.CreateTime;
+            rsp.SceneId = sv.SceneId;
+            rsp.ChannelId = sv.ChannelId;
+            rsp.ChannelLabel = sv.ChannelId;
+            rsp.Characters.Clear();
+            foreach (var c in sv.Characters) rsp.Characters.Add(Account.CharacterPb(c));
+            rsp.Team = new Team { Char1 = sv.Team.ElementAtOrDefault(0), Char2 = sv.Team.ElementAtOrDefault(1), Char3 = sv.Team.ElementAtOrDefault(2) };
+            BattlePass.EnsureUnlocked(sv); // older saves past the tutorial
+            rsp.UnlockFunctions.Clear();
+            rsp.UnlockFunctions.AddRange(sv.UnlockFunctions);
+            rsp.QuestDetail = new QuestDetail { RandomQuestBonusLeft = new RandomQuestBonus() };
+            foreach (var q in sv.Quests) rsp.QuestDetail.Quests.Add(Account.QuestPb(q));
+            rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
+            rsp.PlayerBuffs.Add(new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global });
+            rsp.UnSaveOutfitDyeScheme = new UnSaveOutfitDyeScheme();
+            rsp.PlayerDropRateInfo = new PlayerDropRateInfo { KillDropRate = 100, TreasureDropRate = 100 };
+            rsp.QuestionnaireInfo = new PlayerQuestionnaireInfo();
+            rsp.DailyTask ??= new PlayerDailyTask();
+            rsp.Appearance = Profile.AppearancePb(sv);
+            rsp.PhoneBackground = sv.PhoneBackground;
+            rsp.PhoneCase = sv.PhoneCase;
+            rsp.SpOpenStatus = true;
+        }
+        rsp.PlayerName = NameOf(s, rsp.PlayerName);
+        if (sv.Sign != null) rsp.Sign = sv.Sign;
+        if (sv.Head != null) rsp.Head = sv.Head.Value;
+        if (sv.Birthday != null) rsp.Birthday = sv.Birthday;
+        rsp.IsTodayFirstLogin = false;
+        rsp.PlayerTimeOffset = Commerce.OffsetSeconds(sv); // -> DateTimeUtils.SetServerTimeBiasSecond
+        var outList = Out(rsp);
+        if (generated)
+        {
+            var pack = new PackNotice { Status = StatusCode.Ok, TempPackMaxSize = 30 };
+            pack.Items.AddRange(Account.AllItems(sv));
+            outList.Add(OutMsg.Of(pack));
+            outList.AddRange(Profile.LoginNotices(s.Store)); // ShopInitNotice, expressions, actions, bless trees, events
+            outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, rsp.PlayerName)));
+            outList.Add(OutMsg.Of(BattlePass.InfoNotice(s.Cfg, sv)));
+        }
+        else outList.AddRange(Followups(s, "PlayerMainDataReq", "PlayerMainDataRsp"));
+        return outList;
+    }
+
+    static List<OutMsg>? Ping(GateSession s, Packet p, IMessage r)
+    {
+        var t = ((PlayerPingReq)r).ClientTimeMs;
+        // Real clock: the ping bias is a separate term the client adds to the player time offset.
+        return Out(new PlayerPingRsp { Status = StatusCode.Ok, ClientTimeMs = t, ServerTimeMs = Commerce.RealNowMs });
+    }
+
+    /// <summary>
+    /// Virtual clock change while playing. AccountSystem.OnPlayerTimeOffsetNotice sets the bias
+    /// (SetServerTimeBiasSecond) and, in ガーデン・ロータ, re-runs SceneHomeController.InitSceneTheme,
+    /// so the event stage switches without a relog.
+    /// </summary>
+    public static OutMsg ClockUpdate(PlayerSave sv) =>
+        OutMsg.Of(new PlayerTimeOffsetNotice { Status = StatusCode.Ok, PlayerTimeOffset = Commerce.OffsetSeconds(sv), ServerRealTime = Commerce.RealNowMs });
+
+    // ------------------------------------------------------------ profile
+    static List<OutMsg>? ChangeName(GateSession s, Packet p, IMessage r)
+    {
+        var req = (ChangeNickNameReq)r;
+        s.Save.Name = req.NickName;
+        if (!string.IsNullOrEmpty(req.Birthday)) s.Save.Birthday = req.Birthday;
+        s.Store.Persist();
+        return Out(new ChangeNickNameRsp { Status = StatusCode.Ok, NickName = req.NickName });
+    }
+
+    static List<OutMsg>? ChangeSign(GateSession s, Packet p, IMessage r)
+    {
+        s.Save.Sign = ((ChangeSignReq)r).Sign;
+        s.Store.Persist();
+        return Out(new ChangeSignRsp { Status = StatusCode.Ok, Sign = s.Save.Sign });
+    }
+
+    static List<OutMsg>? UpdateTeam(GateSession s, Packet p, IMessage r)
+    {
+        var req = (UpdateTeamReq)r;
+        var owned = s.Save.Characters.Select(c => c.Id).ToHashSet();
+        var team = new[] { req.Char1, req.Char2, req.Char3 }.Select(x => owned.Contains(x) ? x : 0).ToArray();
+        if (team[0] == 0) return Out(new UpdateTeamRsp { Status = StatusCode.BadReq });
+        s.Save.Team = team;
+        return Out(new UpdateTeamRsp { Status = StatusCode.Ok });
+    }
+
+    /// <summary>Leaving a dungeon: DungeonExitRsp, then back to the field scene (ChangeSceneChannelRsp + SceneDataNotice, of-ps).</summary>
+    static List<OutMsg>? DungeonExit(GateSession s, Packet p, IMessage r)
+    {
+        var sv = s.Save;
+        var o = Out(World.DungeonExit(sv));
+        o.Add(OutMsg.Of(new ChangeSceneChannelRsp { Status = StatusCode.Ok, SceneId = sv.SceneId, ChannelId = sv.ChannelId, ChannelLabel = sv.ChannelId }));
+        o.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, NameOf(s, null))));
+        return o;
+    }
+
+    // ------------------------------------------------------------ scene / channel
+    static List<OutMsg>? ChangeScene(GateSession s, Packet p, IMessage r)
+    {
+        var req = (ChangeSceneChannelReq)r;
+        var sv = s.Save;
+        if (s.Store.ReplayOnly)
+        {
+            var crsp = FromReplay<ChangeSceneChannelRsp>(s);
+            if (req.SceneId != 0) crsp.SceneId = req.SceneId;
+            if (crsp.ChannelId == 0) crsp.ChannelId = 1;
+            if (req.ChannelLabel != 0) crsp.ChannelLabel = req.ChannelLabel;
+            var o = Out(crsp);
+            o.AddRange(Followups(s, "ChangeSceneChannelReq", "ChangeSceneChannelRsp"));
+            return o;
+        }
+        var prevScene = sv.SceneId;
+        var scene = req.SceneId != 0 ? req.SceneId : sv.SceneId;
+        var requested = req.ChannelLabel != 0 ? req.ChannelLabel : req.TargetPlayerLabel;
+        if (scene != prevScene && requested == 0) requested = 1u;
+        var channel = Garden.ResolveChannel(s.Cfg, sv, scene, requested == 0 ? sv.ChannelId : requested);
+        if (prevScene == Account.TutorialScene && scene != Account.TutorialScene && !sv.TutorialDone)
+        {
+            sv.TutorialDone = true;
+            Log.Info("チュートリアル完了 → ガーデン・ロータへ移動");
+        }
+        sv.SceneId = scene;
+        sv.ChannelId = channel;
+        if (scene != prevScene)
+        {
+            var pos = Account.FromPb(req.Pos);
+            if (pos != null && (pos.X != 0 || pos.Y != 0 || pos.Z != 0)) { sv.Pos = pos; sv.Rot = Account.FromPb(req.Rot); }
+            else Account.SetBorn(sv, scene);
+        }
+        var changed = Account.Progress(sv, EAchieveCondition.GoSomeScene, scene);
+        var passUnlock = BattlePass.EnsureUnlocked(sv);
+        bool clock = Garden.ApplyChannelClock(s.Cfg, sv);
+        s.Store.Persist();
+        var outList = new List<OutMsg>();
+        if (clock) outList.Add(ClockUpdate(sv)); // must arrive before the scene loads its stage
+        outList.AddRange(Out(new ChangeSceneChannelRsp { Status = StatusCode.Ok, SceneId = scene, ChannelId = channel, ChannelLabel = channel }));
+        outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, NameOf(s, null))));
+        if (changed.Count > 0) outList.Add(QuestNotice(changed));
+        if (passUnlock != null) outList.Add(OutMsg.Of(passUnlock));
+        Flush(sv, outList);
+        s.Store.Persist();
+        Log.Info($"シーン {scene} チャンネル {channel}{(Garden.IsHome(scene) ? (Garden.IsMyChannel(sv, channel) ? "（マイチャンネル）" : "（オープンチャンネル）") : "")}");
+        return outList;
+    }
+
+    /// <summary>Remember the latest position so the next login starts where you left off.</summary>
+    static List<OutMsg>? SceneRecord(GateSession s, Packet p, IMessage r)
+    {
+        var ch = ((PlayerSceneRecordReq)r).Data?.CharRecorderDataLst.LastOrDefault();
+        if (ch?.Pos != null && (ch.Pos.X != 0 || ch.Pos.Z != 0))
+        {
+            s.Save.Pos = Account.FromPb(ch.Pos);
+            if (ch.Rot != null) s.Save.Rot = Account.FromPb(ch.Rot);
+            s.MarkDirty();
+        }
+        return Out(new PlayerSceneRecordRsp { Status = StatusCode.Ok });
+    }
+
+    // ------------------------------------------------------------ tutorial / quests
+    static OutMsg QuestNotice(IEnumerable<QuestSave> qs)
+    {
+        var n = new QuestNotice { Status = StatusCode.Ok };
+        foreach (var q in qs) n.Quests.Add(Account.QuestPb(q));
+        return OutMsg.Of(n);
+    }
+
+    static List<OutMsg>? Tutorial(GateSession s, Packet p, IMessage r)
+    {
+        var req = (TutorialReq)r;
+        var sv = s.Save;
+        bool first = !sv.TutorialIds.Contains(req.TutorialId);
+        if (first) sv.TutorialIds.Add(req.TutorialId);
+        Log.Info($"チュートリアル {req.TutorialId} {req.TutorialName}");
+        var outList = Out(new TutorialRsp { Status = StatusCode.Ok });
+        if (first && req.TutorialId == Account.TutorialFinishId)
+        {
+            var got = new List<ItemDetail>();
+            Account.GrantRewardPool(sv, Account.TutorialRewardPool, got);
+            var unlock = Account.TutorialUnlockFunctions.Where(x => !sv.UnlockFunctions.Contains(x)).ToList();
+            sv.UnlockFunctions.AddRange(unlock);
+            if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }
+            if (unlock.Count > 0) { var un = new PlayerUnlockFunctionNotice { Status = StatusCode.Ok }; un.UnlockFunctions.AddRange(unlock); outList.Add(OutMsg.Of(un)); }
+            var q = Account.AddQuest(sv, Account.FirstMainQuest);
+            if (q != null) outList.Add(QuestNotice(new[] { q }));
+        }
+        return outList;
+    }
+
+    static List<OutMsg>? NpcTalk(GateSession s, Packet p, IMessage r)
+    {
+        var req = (NpcTalkReq)r;
+        var type = req.TalkType == NpcTalkReq.Types.NpcTalkType.Mechanism ? EAchieveCondition.MechanismInteraction : EAchieveCondition.QuestTalk;
+        var changed = Account.Progress(s.Save, type, req.Id);
+        // the quest talk sends the condition ID itself (11000111), not an Achieve.Param value
+        changed.AddRange(Account.ProgressCondition(s.Save, req.Id));
+        changed = changed.DistinctBy(x => x.Id).ToList();
+        var outList = Out(new NpcTalkRsp { Status = StatusCode.Ok });
+        if (changed.Count > 0) outList.Add(QuestNotice(changed));
+        return outList;
+    }
+
+    static List<OutMsg>? AcceptQuest(GateSession s, Packet p, IMessage r)
+    {
+        var req = (AcceptQuestReq)r;
+        var q = Account.AddQuest(s.Save, req.QuestId) ?? s.Save.Quests.FirstOrDefault(x => x.Id == req.QuestId);
+        var rsp = new AcceptQuestRsp { Status = q != null ? StatusCode.Ok : StatusCode.Fail };
+        if (q != null) rsp.Quest = Account.QuestPb(q);
+        return Out(rsp);
+    }
+
+    static List<OutMsg>? ClaimQuest(GateSession s, Packet p, IMessage r)
+    {
+        var req = (ClaimQuestRewardReq)r;
+        var sv = s.Save;
+        // the story screen claims with a Story.ID (1000001), which is not a Quest.ID
+        if (!GameData.Quests.ContainsKey((int)req.QuestId) && Growth.Story(req.QuestId) is { } story)
+            return Out(Growth.ClaimStory(sv, story));
+        var q = sv.Quests.FirstOrDefault(x => x.Id == req.QuestId) ?? Account.AddQuest(sv, req.QuestId);
+        if (q == null) return Out(new ClaimQuestRewardRsp { Status = StatusCode.Fail });
+        var got = new List<ItemDetail>();
+        if (q.Status != (int)QuestStatus.Finish)
+        {
+            foreach (var c in q.Conds) { c.Status = (int)QuestStatus.Finish; c.Progress = Math.Max(1, c.Progress); }
+            q.Status = (int)QuestStatus.Finish;
+            if (GameData.Quests.TryGetValue((int)q.Id, out var cfg))
+            {
+                if (cfg.Reward != 0) Account.GrantRewardPool(sv, cfg.Reward, got);
+                if (cfg.FirstReward != 0) Account.GrantRewardPool(sv, cfg.FirstReward, got);
+            }
+            Account.AddNext(sv, q, null);
+        }
+        var rsp = new ClaimQuestRewardRsp { Status = StatusCode.Ok, Quest = Account.QuestPb(q), RandomQuestBonus = new RandomQuestBonus() };
+        rsp.Items.AddRange(got);
+        var outList = Out(rsp);
+        if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }
+        return outList;
+    }
+
+    // ------------------------------------------------------------ live grant from the GUI
+    /// <summary>Give items to the account (GUI). Returns the notices to push to a connected client.</summary>
+    public static List<OutMsg> GrantFromTool(PlayerSave sv, uint itemId, long count)
+    {
+        var got = new List<ItemDetail>();
+        Account.EnsureInitialized(sv);
+        Account.Grant(sv, itemId, count, got);
+        var pack = new PackNotice { Status = StatusCode.Ok };
+        pack.Items.AddRange(got);
+        var o = Out(pack);
+        Flush(sv, o);
+        return o;
+    }
+}

@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllSeasonalMiniGamesDatas {
+  protocol.MiniGamesActivityDatas MiniGamesActivity = 1;
+}
+
+message MiniGamesActivityDatas {
+  repeated protocol.MiniGamesActivityConfigure datas = 1;
+}
+
+message MiniGamesActivityConfigure {
+  int32 ID = 1;
+  string StartTime = 2;
+  string EndTime = 3;
+}

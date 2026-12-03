@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllMechanismDatas {
+  protocol.MechanismDatas Mechanism = 1;
+}
+
+message MechanismDatas {
+  repeated protocol.MechanismConfigure datas = 1;
+}
+
+message MechanismConfigure {
+  int32 ID = 1;
+  string QuestAsset = 2;
+}

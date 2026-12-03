@@ -1,0 +1,18 @@
+syntax = "proto3";
+package protocol;
+
+message AllCharacterPracticeDatas {
+  protocol.CharacterPracticeDatas CharacterPractice = 1;
+}
+
+message CharacterPracticeDatas {
+  repeated protocol.CharacterPracticeConfigure datas = 1;
+}
+
+message CharacterPracticeConfigure {
+  int32 ID = 1;
+  int32 CharacterPractice = 2;
+  int32 CharacterLv = 3;
+  int32 WeaponID = 4;
+  int32 DungeonID = 5;
+}

@@ -1,0 +1,564 @@
+using System.Reflection;
+using System.Text.Json;
+using Pb;
+
+namespace OverFieldOffline.Core;
+
+/// <summary>
+/// Account state rules for a locally generated account: new-player setup (same as the live game:
+/// Fei 101001 only, tutorial scene 100 "瓶詰めの小道"), item granting, protobuf builders.
+/// </summary>
+public static class Account
+{
+    public const uint TutorialScene = 100;   // 瓶詰めの小道 (SceneGuide)
+    public const uint HomeScene = 9999;      // ガーデン・ロータ
+    public const uint StarterCharacter = 101001;
+    /// <summary>Quests a fresh account owns on its first login (tutorial mechanism trackers).</summary>
+    public static readonly uint[] InitialQuests = { 910121, 910122, 910131, 910111, 900111, 900112, 900113, 910112 };
+    /// <summary>First main-story quest, given when the tutorial ends.</summary>
+    public const uint FirstMainQuest = 100011;
+    /// <summary>Tutorial step that finishes the opening and grants its reward.</summary>
+    public const uint TutorialFinishId = 9;
+    public const int TutorialRewardPool = 600;
+    /// <summary>Item 1 = 経験値 (player exp), not a bag item.</summary>
+    public const uint ExpItem = 1;
+    public static readonly uint[] TutorialUnlockFunctions = { 100000009, 100000003, 100000006, 100000021 };
+
+    // ------------------------------------------------------------ spawn points (ScenesConfigAsset Born[0])
+    sealed class Born { public int[] pos { get; set; } = new int[3]; public int[] rot { get; set; } = new int[3]; }
+    static readonly Lazy<Dictionary<string, Born>> Borns = new(() =>
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("newplayer_seed.json")!;
+        var doc = JsonDocument.Parse(s);
+        return JsonSerializer.Deserialize<Dictionary<string, Born>>(doc.RootElement.GetProperty("born").GetRawText())!;
+    });
+
+    public static void SetBorn(PlayerSave s, uint sceneId)
+    {
+        if (Borns.Value.TryGetValue(sceneId.ToString(), out var b))
+        {
+            s.Pos = new Vec3 { X = b.pos[0], Y = b.pos[1], Z = b.pos[2] };
+            s.Rot = new Vec3 { X = b.rot[0], Y = b.rot[1], Z = b.rot[2] };
+        }
+        else { s.Pos = null; s.Rot = null; }
+    }
+
+    // ------------------------------------------------------------ new player
+    public static void EnsureInitialized(PlayerSave s)
+    {
+        if (s.Characters.Count > 0) return;
+        var tmp = new List<ItemDetail>();
+        AddCharacter(s, StarterCharacter, tmp);
+        s.Team = new[] { StarterCharacter, 0u, 0u };
+        s.SceneId = TutorialScene;
+        s.ChannelId = 1;
+        s.TutorialDone = false;
+        foreach (var q in InitialQuests) AddQuest(s, q);
+        SetBorn(s, TutorialScene);
+    }
+
+    // ------------------------------------------------------------ items
+    public static CharSave? AddCharacter(PlayerSave s, uint id, List<ItemDetail> changes)
+    {
+        if (s.Characters.Any(c => c.Id == id)) return null;
+        if (!GameData.Characters.TryGetValue((int)id, out var cfg)) return null;
+        var c = new CharSave
+        {
+            Id = id, Hat = (uint)cfg.HatID, Hair = (uint)cfg.HairID, Cloth = (uint)cfg.ClothID,
+            Spells = cfg.SpellIDs.Select(x => (uint)x).ToList(),
+        };
+        if (cfg.DefaultWeaponID != 0)
+        {
+            var w = NewWeapon(s, (uint)cfg.DefaultWeaponID);
+            w.Wearer = id;
+            c.WeaponId = w.WeaponId; c.WeaponInstance = w.Instance;
+            changes.Add(WeaponDetail(w));
+        }
+        foreach (var f in new[] { c.Hat, c.Hair, c.Cloth }.Where(x => x != 0))
+            if (!s.Outfits.Contains(f)) { s.Outfits.Add(f); changes.Add(OutfitDetail(f)); }
+        // gathering tools are shared by the whole team (official saves: the same tool IDs on every character)
+        var donor = s.Characters.FirstOrDefault(x => x.Appearance.FishingRod != 0 || x.Appearance.CollectionGloves != 0);
+        if (donor != null)
+        {
+            var d = donor.Appearance; var ap = c.Appearance;
+            ap.InsectNet = d.InsectNet; ap.LoggingAxe = d.LoggingAxe; ap.WaterBottle = d.WaterBottle; ap.MiningHammer = d.MiningHammer;
+            ap.CollectionGloves = d.CollectionGloves; ap.FishingRod = d.FishingRod; ap.Shovel = d.Shovel;
+        }
+        s.Characters.Add(c);
+        changes.Add(CharacterDetail(c));
+        return c;
+    }
+
+    /// <summary>Owned tools go into the empty slots of every character (saves from before 2.11).</summary>
+    public static void FillToolSlots(PlayerSave s)
+    {
+        foreach (var w in s.Weapons.OrderBy(w => s.Characters.Any(c => Uses(c.Appearance, w.Instance)) ? 0 : 1).ThenBy(w => w.Instance).ToList())
+            AutoEquipTool(s, w, s.PendingPack);
+        static bool Uses(AppearanceSave a, uint id) => id != 0 && (a.InsectNet == id || a.LoggingAxe == id || a.WaterBottle == id ||
+            a.MiningHammer == id || a.CollectionGloves == id || a.FishingRod == id || a.Shovel == id);
+    }
+
+    /// <summary>Appearance slot of a gathering tool by Weapon.NewWeaponType (EWeaponType), or null.</summary>
+    public static (Func<AppearanceSave, uint> Get, Action<AppearanceSave, uint> Set)? ToolSlot(int weaponType) => (EWeaponType)weaponType switch
+    {
+        EWeaponType.CollectionGloves => (a => a.CollectionGloves, (a, v) => a.CollectionGloves = v),
+        EWeaponType.LoggingAxe => (a => a.LoggingAxe, (a, v) => a.LoggingAxe = v),
+        EWeaponType.MiningHammer => (a => a.MiningHammer, (a, v) => a.MiningHammer = v),
+        EWeaponType.InsectNet => (a => a.InsectNet, (a, v) => a.InsectNet = v),
+        EWeaponType.WaterBottle => (a => a.WaterBottle, (a, v) => a.WaterBottle = v),
+        EWeaponType.FishingRod => (a => a.FishingRod, (a, v) => a.FishingRod = v),
+        EWeaponType.Shovel => (a => a.Shovel, (a, v) => a.Shovel = v),
+        _ => null,
+    };
+
+    /// <summary>
+    /// 2026-12-03 retest (「釣り竿購入後、エモートから装備できず購入が必要と案内される」): the client's tool check
+    /// (GatherItemUtil.OnCheckGatherWeapon) only looks at the character's appearance slot, so a bought rod has to be
+    /// put there. A new tool fills the empty slot of every character, like the live server.
+    /// </summary>
+    public static void AutoEquipTool(PlayerSave s, WeaponSave w, List<ItemDetail> changes)
+    {
+        if (!GameData.Weapons.TryGetValue((int)w.WeaponId, out var cfg) || ToolSlot(cfg.NewWeaponType) is not { } slot) return;
+        foreach (var c in s.Characters.Where(c => slot.Get(c.Appearance) == 0))
+        {
+            slot.Set(c.Appearance, w.Instance);
+            changes.Add(CharacterDetail(c));
+        }
+    }
+
+    static WeaponSave NewWeapon(PlayerSave s, uint weaponId)
+    {
+        var w = new WeaponSave { Instance = s.NextInstanceId++, WeaponId = weaponId };
+        s.Weapons.Add(w);
+        return w;
+    }
+
+    /// <summary>Give an item; appends the resulting ItemDetails (for PackNotice / responses).</summary>
+    public static void Grant(PlayerSave s, uint itemId, long count, List<ItemDetail> changes)
+    {
+        if (count <= 0) return;
+        if (itemId == ExpItem) { AddPlayerExp(s, count, changes); return; }
+        if (GameData.UnlockFunctionIds.Contains((int)itemId))
+        {
+            // PlayerUnlock items (e.g. 100000007 ガチャ in quest 100012's reward) open a function
+            if (!s.UnlockFunctions.Contains(itemId)) { s.UnlockFunctions.Add(itemId); s.PendingUnlocks.Add(itemId); Log.Info($"機能 {itemId} を解放"); }
+            return;
+        }
+        s.ObtainedIds.Add(itemId);
+        switch ((EBagItemTag)GameData.Tag((int)itemId))
+        {
+            case EBagItemTag.Card:
+                for (long i = 0; i < count; i++)
+                {
+                    if (AddCharacter(s, itemId, changes) != null) continue;
+                    // duplicate: convert like the live game (RepeatItemID)
+                    if (GameData.Characters.TryGetValue((int)itemId, out var cfg) && cfg.RepeatItemID != 0)
+                        Grant(s, (uint)cfg.RepeatItemID, 1, changes);
+                }
+                return;
+            case EBagItemTag.Weapon when GameData.Weapons.ContainsKey((int)itemId):
+                for (long i = 0; i < count; i++)
+                {
+                    var w = NewWeapon(s, itemId);
+                    changes.Add(WeaponDetail(w));
+                    AutoEquipTool(s, w, changes);
+                }
+                return;
+            case EBagItemTag.Armor when Equipment.ArmorConfig(itemId) != null:
+                for (long i = 0; i < count; i++)
+                {
+                    var a = new ArmorSave { Instance = s.NextInstanceId++, ArmorId = itemId };
+                    s.Armors.Add(a);
+                    changes.Add(ArmorDetail(a));
+                }
+                return;
+            case EBagItemTag.Inscription:
+                {
+                    // one per kind (the bag shows inscriptions by ID with their level)
+                    var ins = s.Inscriptions.FirstOrDefault(x => x.Id == itemId);
+                    if (ins == null) s.Inscriptions.Add(ins = new InscriptionSave { Id = itemId, Level = 1 });
+                    changes.Add(InscriptionDetail(ins));
+                    return;
+                }
+            case EBagItemTag.Pet:
+                for (long i = 0; i < count; i++) changes.Add(PetDetail(Equipment.NewPet(s, itemId, 0, 0)));
+                return;
+            case EBagItemTag.Poster:
+                // the client reads mainItem.poster (PosterInstance); a plain item breaks the poster screens
+                for (long i = 0; i < count; i++)
+                {
+                    var p = new PosterSave { Instance = s.NextInstanceId++, PosterId = itemId, Star = 1 };
+                    s.Posters.Add(p);
+                    changes.Add(PosterDetail(p));
+                }
+                return;
+            case EBagItemTag.Fashion:
+                if (!s.Outfits.Contains(itemId)) s.Outfits.Add(itemId);
+                changes.Add(OutfitDetail(itemId));
+                return;
+            default:
+                s.Items[itemId] = s.Items.GetValueOrDefault(itemId) + count;
+                changes.Add(BaseDetail(itemId, s.Items[itemId]));
+                return;
+        }
+    }
+
+    // ------------------------------------------------------------ player level
+    static readonly Lazy<Dictionary<int, (int Need, int Reward)>> PlayerLevels = new(() =>
+        GameData.LoadTable<global::Protocol.AllLevelDatas>("Level").PlayerLevel.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => (g.First().NeedExp, g.First().RewardID)));
+
+    /// <summary>Player exp (item 1): levels up with Level.PlayerLevel NeedExp (exp is within the current level).</summary>
+    public static void AddPlayerExp(PlayerSave s, long amount, List<ItemDetail> changes)
+    {
+        if (amount <= 0) return;
+        long exp = s.Exp + amount;
+        var lv = (int)Math.Max(1, s.Level);
+        while (PlayerLevels.Value.TryGetValue(lv, out var row) && row.Need > 0 && exp >= row.Need && PlayerLevels.Value.ContainsKey(lv + 1))
+        {
+            exp -= row.Need; lv++;
+            if (PlayerLevels.Value.TryGetValue(lv, out var next) && next.Reward != 0 && next.Reward != 999999999) GrantRewardPool(s, next.Reward, changes);
+            Log.Info($"プレイヤーレベル {lv} に上昇");
+        }
+        if (!PlayerLevels.Value.ContainsKey(lv + 1) && PlayerLevels.Value.TryGetValue(lv, out var top) && top.Need > 0) exp = Math.Min(exp, top.Need);
+        s.Level = (uint)lv; s.Exp = (uint)Math.Min(uint.MaxValue, exp);
+        s.LevelDirty = true;
+    }
+
+    public static bool Consume(PlayerSave s, uint itemId, long count, List<ItemDetail> changes)
+    {
+        if (count <= 0) return true;
+        if (s.Items.GetValueOrDefault(itemId) < count) return false;
+        s.Items[itemId] -= count;
+        changes.Add(BaseDetail(itemId, s.Items[itemId]));
+        return true;
+    }
+
+    /// <summary>Roll a RewardPool (RewardPool -> groups -> RewardItemPool items with min/max counts).</summary>
+    public static void GrantRewardPool(PlayerSave s, int poolId, List<ItemDetail> changes)
+    {
+        if (!GameData.RewardPools.TryGetValue(poolId, out var pool)) return;
+        foreach (var g in pool.RewardPoolGroup)
+        {
+            if (!GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip)) continue;
+            foreach (var it in ip.RewardItemPoolGroup)
+            {
+                if (it.MinLevelLimit > 0 && s.Level < it.MinLevelLimit) continue;
+                if (it.MaxLevelLimit > 0 && s.Level > it.MaxLevelLimit) continue;
+                var n = Random.Shared.Next(Math.Max(1, it.ItemMinCount), Math.Max(it.ItemMinCount, it.ItemMaxCount) + 1);
+                Grant(s, (uint)it.ItemID, n, changes);
+            }
+        }
+    }
+
+    static uint Q(uint id) => (uint)GameData.Quality((int)id);
+
+    public static ItemDetail BaseDetail(uint id, long num) => new()
+    {
+        ExtraQuality = Q(id),
+        MainItem = new ItemInfo { ItemId = id, ItemTag = (EBagItemTag)GameData.Tag((int)id), BaseItem = new BaseItem { ItemId = id, Num = num } },
+    };
+
+    /// <summary>Decode a base64 protobuf kept in the save (captured data); null when absent or broken.</summary>
+    public static T? FromB64<T>(string? b) where T : class, Google.Protobuf.IMessage<T>, new()
+    {
+        if (string.IsNullOrEmpty(b)) return null;
+        try { var m = new T(); m.MergeFrom(new Google.Protobuf.CodedInputStream(Convert.FromBase64String(b))); return m; } catch { return null; }
+    }
+    public static string ToB64(Google.Protobuf.IMessage m) => Convert.ToBase64String(Google.Protobuf.MessageExtensions.ToByteArray(m));
+
+    public static WeaponInstance WeaponPb(WeaponSave w)
+    {
+        var wi = FromB64<WeaponInstance>(w.Raw) ?? new WeaponInstance
+        {
+            Star = 1, PropertyIndex = 1, Attack = 1, DamageBalance = 1, CriticalRatio = 1,
+            Durability = GameData.Weapons.TryGetValue((int)w.WeaponId, out var cfg) ? (uint)Math.Max(0, cfg.Durability) : 0,
+        };
+        wi.WeaponId = w.WeaponId; wi.InstanceId = w.Instance; wi.WearerId = w.Wearer;
+        wi.Level = Math.Max(1, w.Level); wi.StrengthLevel = w.StrengthLevel; wi.IsLock = w.Lock; wi.Inscription1 = w.Inscription;
+        return wi;
+    }
+
+    public static ItemDetail WeaponDetail(WeaponSave w) => new()
+    {
+        ExtraQuality = Q(w.WeaponId),
+        MainItem = new ItemInfo { ItemId = w.WeaponId, ItemTag = EBagItemTag.Weapon, Weapon = WeaponPb(w) },
+    };
+
+    public static ArmorInstance ArmorPb(ArmorSave a)
+    {
+        var ai = FromB64<ArmorInstance>(a.Raw) ?? new ArmorInstance { PropertyIndex = 1 };
+        ai.ArmorId = a.ArmorId; ai.InstanceId = a.Instance; ai.WearerId = a.Wearer;
+        ai.Level = Math.Max(1, a.Level); ai.StrengthLevel = a.StrengthLevel; ai.IsLock = a.Lock;
+        return ai;
+    }
+
+    /// <summary>Armour (モジュール). Like the live server, ItemInfo.itemId carries the instance ID.</summary>
+    public static ItemDetail ArmorDetail(ArmorSave a) => new()
+    {
+        ExtraQuality = Q(a.ArmorId),
+        MainItem = new ItemInfo { ItemId = a.Instance, ItemTag = EBagItemTag.Armor, Armor = ArmorPb(a) },
+    };
+
+    public static PosterInstance PosterPb(PosterSave p) => new() { PosterId = p.PosterId, InstanceId = p.Instance, WearerId = p.Wearer, Star = p.Star };
+
+    /// <summary>Poster. Like the live server, ItemInfo.itemId carries the instance ID.</summary>
+    public static ItemDetail PosterDetail(PosterSave p) => new()
+    {
+        ExtraQuality = Q(p.PosterId),
+        MainItem = new ItemInfo { ItemId = p.Instance, ItemTag = EBagItemTag.Poster, Poster = PosterPb(p) },
+    };
+
+    public static ItemDetail InscriptionDetail(InscriptionSave i) => new()
+    {
+        ExtraQuality = Q(i.Id),
+        MainItem = new ItemInfo { ItemId = i.Id, ItemTag = EBagItemTag.Inscription, Inscription = new Inscription { InscriptionId = i.Id, Level = Math.Max(1, i.Level), WeaponInstanceId = i.Weapon } },
+    };
+
+    public static PetInstance PetPb(PetSave p)
+    {
+        var pi = FromB64<PetInstance>(p.Raw) ?? new PetInstance { Level = 1, Star = 1 };
+        pi.ItemId = p.ItemId; pi.InstanceId = p.Instance; pi.Name = p.Name ?? "";
+        return pi;
+    }
+
+    public static ItemDetail PetDetail(PetSave p) => new()
+    {
+        ExtraQuality = Q(p.ItemId),
+        MainItem = new ItemInfo { ItemId = p.ItemId, ItemTag = EBagItemTag.Pet, Pet = PetPb(p) },
+    };
+
+    public static ItemDetail OutfitDetail(uint id)
+    {
+        var o = new Outfit { OutfitId = id };
+        o.DyeSchemes.Add(new OutfitDyeScheme { SchemeIndex = 0, IsUnLock = true });
+        return new ItemDetail { ExtraQuality = Q(id), MainItem = new ItemInfo { ItemId = id, ItemTag = EBagItemTag.Fashion, Outfit = o } };
+    }
+
+    public static ItemDetail CharacterDetail(CharSave c) => new()
+    {
+        ExtraQuality = Q(c.Id),
+        MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Card, Character = CharacterPb(c) },
+    };
+
+    public static List<ItemDetail> AllItems(PlayerSave s)
+    {
+        var l = new List<ItemDetail>();
+        foreach (var (id, n) in s.Items) if (n > 0) l.Add(BaseDetail(id, n));
+        foreach (var w in s.Weapons) l.Add(WeaponDetail(w));
+        foreach (var o in s.Outfits) l.Add(OutfitDetail(o));
+        foreach (var p in s.Posters) l.Add(PosterDetail(p));
+        foreach (var a in s.Armors) l.Add(ArmorDetail(a));
+        foreach (var i in s.Inscriptions) l.Add(InscriptionDetail(i));
+        foreach (var p in s.Pets) l.Add(PetDetail(p));
+        return l;
+    }
+
+    /// <summary>Preset of a character (created on first use); the in-use preset's weapon is CharSave.WeaponInstance.</summary>
+    public static PresetSave Preset(CharSave c, uint index)
+    {
+        var p = c.Presets.FirstOrDefault(x => x.Index == index);
+        if (p == null)
+        {
+            c.Presets.Add(p = new PresetSave { Index = index });
+            c.Presets.Sort((a, b) => a.Index.CompareTo(b.Index));
+        }
+        if (index == c.InUsePreset) p.Weapon = c.WeaponInstance;
+        return p;
+    }
+
+    public static EquipmentPreset PresetPb(CharSave c, uint index)
+    {
+        var p = Preset(c, index);
+        var e = new EquipmentPreset { PresetIndex = index, Weapon = p.Weapon };
+        for (int t = 0; t < 4; t++) e.Armors.Add(new ArmorInfo { EquipType = (EEquipType)t, ArmorId = p.Armors.GetValueOrDefault(t) });
+        for (int i = 0; i < 3; i++) e.Posters.Add(new PosterInfo { PosterIndex = (PosterInfo.Types.PosterIndex)i, PosterId = p.Posters.GetValueOrDefault(i) });
+        return e;
+    }
+
+    public static CharacterAppearance AppearancePb(AppearanceSave a) => new()
+    {
+        Badge = a.Badge, UmbrellaId = a.Umbrella, InsectNetInstanceId = a.InsectNet, LoggingAxeInstanceId = a.LoggingAxe,
+        WaterBottleInstanceId = a.WaterBottle, MiningHammerInstanceId = a.MiningHammer, CollectionGlovesInstanceId = a.CollectionGloves,
+        FishingRodInstanceId = a.FishingRod, VehicleInstanceId = a.Vehicle, ShovelInstanceId = a.Shovel,
+    };
+
+    public static Character CharacterPb(CharSave c)
+    {
+        // start from the captured character (dye schemes, character achievements ...) and overwrite what is modelled
+        var ch = FromB64<Character>(c.Raw) ?? new Character();
+        ch.CharacterId = c.Id; ch.Level = c.Level; ch.MaxLevel = c.MaxLevel; ch.Star = c.Star; ch.Exp = c.Exp;
+        ch.InUseEquipmentPresetIndex = c.InUsePreset;
+        ch.GatherWeapon = c.GatherWeapon;
+        ch.CharacterAppearance = AppearancePb(c.Appearance);
+        ch.EquipmentPresets.Clear();
+        for (uint i = 0; i < 3; i++) ch.EquipmentPresets.Add(PresetPb(c, i));
+        if (ch.OutfitPresets.Count == 0)
+            for (uint i = 0; i < 3; i++)
+                ch.OutfitPresets.Add(new OutfitPreset { PresetIndex = i, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() });
+        else if (ch.OutfitPresets.FirstOrDefault(o => o.PresetIndex == ch.InUseOutfitPresetIndex) is { } inUse)
+        { inUse.Hat = c.Hat; inUse.Hair = c.Hair; inUse.Clothes = c.Cloth; }
+        ch.CharacterSkillList.Clear();
+        foreach (var sp in c.Spells) ch.CharacterSkillList.Add(new CharacterSkill { SkillId = sp, SkillLevel = c.SkillLevels.GetValueOrDefault(sp, 1u) });
+        return ch;
+    }
+
+    // ------------------------------------------------------------ quests
+    public static QuestSave? AddQuest(PlayerSave s, uint questId)
+    {
+        if (s.Quests.Any(q => q.Id == questId)) return null;
+        if (!GameData.Quests.TryGetValue((int)questId, out var cfg)) return null;
+        var q = new QuestSave { Id = questId, Status = (int)QuestStatus.InProgress };
+        if (GameData.QuestConditions.TryGetValue(cfg.ConditionSetGroupID, out var conds))
+            foreach (var c in conds) q.Conds.Add(new CondSave { Id = (uint)c });
+        s.Quests.Add(q);
+        s.PendingQuests.Add(q.Id);
+        World.OnQuestAdded(s, q);
+        Field.SyncQuest(s, q); // counts already reached (landmarks, items, warp points) before the quest was taken
+        if (q.Status == (int)QuestStatus.Completed) Complete(s, q, null);
+        return q;
+    }
+
+    /// <summary>
+    /// All conditions met. Main-story quests are IsImmedReward: the server grants the reward at once (no
+    /// ClaimQuestRewardReq) and the quest is Finish; others wait as Completed for the claim. Either way the next
+    /// quest of the same QuestGroup starts.
+    /// </summary>
+    public static void Complete(PlayerSave s, QuestSave q, List<QuestSave>? changed)
+    {
+        foreach (var c in q.Conds) c.Status = (int)QuestStatus.Finish;
+        q.Status = (int)QuestStatus.Completed;
+        s.PendingQuests.Add(q.Id);
+        World.OnQuestFinished(s, q);
+        if (GameData.Quests.TryGetValue((int)q.Id, out var cfg) && cfg.IsImmedReward)
+        {
+            q.Status = (int)QuestStatus.Finish;
+            int before = s.PendingPack.Count;
+            if (cfg.Reward != 0) GrantRewardPool(s, cfg.Reward, s.PendingPack);
+            if (cfg.FirstReward != 0) GrantRewardPool(s, cfg.FirstReward, s.PendingPack);
+            Log.Info($"クエスト {q.Id} 達成" + (s.PendingPack.Count > before ? "：報酬 " + string.Join("、", s.PendingPack.Skip(before).Select(d => GameData.ItemName((int)d.MainItem.ItemId))) : ""));
+        }
+        else Log.Info($"クエスト {q.Id} の条件を達成（報酬は受取待ち）");
+        AddNext(s, q, changed);
+    }
+
+    public static void AddNext(PlayerSave s, QuestSave q, List<QuestSave>? changed)
+    {
+        if (!GameData.NextQuest.TryGetValue((int)q.Id, out var next)) return;
+        var nq = AddQuest(s, (uint)next);
+        if (nq == null) return;
+        Log.Info($"次のクエスト {nq.Id} を開始");
+        changed?.Add(nq);
+    }
+
+    public static Pb.Quest QuestPb(QuestSave q)
+    {
+        var p = new Pb.Quest { QuestId = q.Id, Status = (QuestStatus)q.Status, BonusTimes = 1 };
+        foreach (var c in q.Conds) p.Conditions.Add(new Condition { ConditionId = c.Id, Progress = c.Progress, Status = (QuestStatus)c.Status });
+        return p;
+    }
+
+    /// <summary>
+    /// Advance quest conditions of the given achieve type whose Param contains <paramref name="param"/>.
+    /// Returns the quests that changed (for QuestNotice).
+    /// </summary>
+    public static List<QuestSave> Progress(PlayerSave s, EAchieveCondition type, uint param, uint amount = 1, bool requireParam = false)
+    {
+        Achievements.Track(s, type, param, amount); // achievements / life tasks of the same condition
+        return Advance(s, type, param, requireParam, c => c + amount);
+    }
+
+    /// <summary>Like Progress but sets the progress to an absolute value (counts such as ItemNum / AreaUlockNum).</summary>
+    public static List<QuestSave> ProgressSet(PlayerSave s, EAchieveCondition type, uint param, uint value)
+    {
+        Achievements.TrackSet(s, type, param, value);
+        return Advance(s, type, param, false, c => Math.Max(c, value));
+    }
+
+    /// <summary>
+    /// Advance the condition whose ID is <paramref name="conditionId"/> (NpcTalkReq sends the condition ID itself,
+    /// e.g. 11000111 for quest 100011, which is not in Achieve.Param).
+    /// </summary>
+    public static List<QuestSave> ProgressCondition(PlayerSave s, uint conditionId, uint amount = 1)
+    {
+        if (!GameData.Achieves.TryGetValue((int)conditionId, out var a)) return new();
+        return Advance(s, (EAchieveCondition)a.NewAchieveCondition, 0, false, c => c + amount, conditionId);
+    }
+
+    static List<QuestSave> Advance(PlayerSave s, EAchieveCondition type, uint param, bool requireParam, Func<uint, uint> next, uint onlyCondition = 0)
+    {
+        var changed = new List<QuestSave>();
+        foreach (var q in s.Quests.Where(q => q.Status == (int)QuestStatus.InProgress).ToList())
+        {
+            bool touched = false;
+            foreach (var c in q.Conds.Where(c => c.Status == (int)QuestStatus.InProgress))
+            {
+                if (onlyCondition != 0 && c.Id != onlyCondition) continue;
+                if (!GameData.Achieves.TryGetValue((int)c.Id, out var a) || a.NewAchieveCondition != (int)type) continue;
+                if (requireParam && (a.Param.Count == 0 || !a.Param.Contains((int)param))) continue;
+                if (a.Param.Count > 0 && param != 0 && !a.Param.Contains((int)param)) continue;
+                var before = c.Progress;
+                c.Progress = next(c.Progress);
+                if (c.Progress == before) continue;
+                if (c.Progress >= Math.Max(1, a.CountParam)) { c.Progress = (uint)Math.Max(1, a.CountParam); c.Status = (int)QuestStatus.Finish; }
+                touched = true;
+            }
+            if (!touched) continue;
+            changed.Add(q);
+            s.PendingQuests.Add(q.Id);
+            if (q.Conds.All(c => c.Status == (int)QuestStatus.Finish)) Complete(s, q, changed);
+        }
+        return changed;
+    }
+
+    // ------------------------------------------------------------ scene
+    static Vector3 V(Vec3? v) => v == null ? new Vector3() : new Vector3 { X = v.X, Y = v.Y, Z = v.Z, DecimalPlaces = v.Dp };
+    public static Vec3? FromPb(Vector3? v) => v == null ? null : new Vec3 { X = v.X, Y = v.Y, Z = v.Z, Dp = v.DecimalPlaces };
+
+    public static SceneCharacter? SceneChar(PlayerSave s, uint id)
+    {
+        var c = s.Characters.FirstOrDefault(x => x.Id == id);
+        if (c == null) return null;
+        var oh = new OutfitDyeScheme { SchemeIndex = 0, IsUnLock = true };
+        var sc = new SceneCharacter
+        {
+            CharId = c.Id, CharLv = c.Level, CharStar = c.Star, CharBreakLv = c.MaxLevel, WeaponId = c.WeaponId, WeaponStar = 1,
+            Pos = V(s.Pos), Rot = V(s.Rot),
+            // gathering needs the tools and the gather weapon (live SceneCharacter carries both)
+            GatherWeapon = c.GatherWeapon,
+            CharacterAppearance = AppearancePb(c.Appearance),
+            OutfitPreset = new SceneCharacterOutfitPreset
+            {
+                Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, HideInfo = new OutfitHideInfo(),
+                HatDyeScheme = c.Hat != 0 ? oh.Clone() : null, HairDyeScheme = c.Hair != 0 ? oh.Clone() : null, ClothDyeScheme = c.Cloth != 0 ? oh.Clone() : null,
+            },
+        };
+        var pr = Preset(c, c.InUsePreset);
+        foreach (var inst in pr.Armors.OrderBy(x => x.Key).Select(x => x.Value).Where(x => x != 0))
+            if (s.Armors.FirstOrDefault(a => a.Instance == inst) is { } a) sc.Armors.Add(new BaseArmor { ArmorId = a.ArmorId });
+        foreach (var inst in pr.Posters.OrderBy(x => x.Key).Select(x => x.Value).Where(x => x != 0))
+            if (s.Posters.FirstOrDefault(p => p.Instance == inst) is { } p) sc.Posters.Add(new BasePoster { PosterId = p.PosterId, PosterStar = p.Star });
+        if (s.Weapons.FirstOrDefault(w => w.Instance == c.WeaponInstance) is { Inscription: not 0 } wi)
+        { sc.InscriptionId = wi.Inscription; sc.InscriptionLv = s.Inscriptions.FirstOrDefault(i => i.Id == wi.Inscription)?.Level ?? 1; }
+        return sc;
+    }
+
+    public static ScenePlayer ScenePlayerOf(PlayerSave s, string name) => new()
+    {
+        PlayerId = s.UserId,
+        PlayerName = name,
+        Team = new SceneTeam
+        {
+            Char1 = SceneChar(s, s.Team.ElementAtOrDefault(0)),
+            Char2 = SceneChar(s, s.Team.ElementAtOrDefault(1)),
+            Char3 = SceneChar(s, s.Team.ElementAtOrDefault(2)),
+        },
+        Status = new ScenePlayerActionStatus(),
+        AvatarFrame = s.AvatarFrame,
+        PhoneCase = s.PhoneCase,
+    };
+
+    public static FurnitureDetailsInfo FurniturePb(FurnitureSave f) => new()
+    {
+        FurnitureId = f.Id, FurnitureItemId = f.ItemId, Pos = V(f.Pos), Rotation = V(f.Rot), LayerNum = f.Layer,
+    };
+}

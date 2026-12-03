@@ -1,0 +1,22 @@
+syntax = "proto3";
+package protocol;
+
+message AllMiniGameDatas {
+  protocol.MiniGameGroupDatas MiniGameGroup = 1;
+}
+
+message MiniGameGroupDatas {
+  repeated protocol.MiniGameGroupConfigure datas = 1;
+}
+
+message MiniGameGroupConfigure {
+  int32 ID = 1;
+  repeated protocol.MiniGameConfig MiniGameConfig = 2;
+}
+
+message MiniGameConfig {
+  int32 SceneId = 1;
+  repeated int32 RewardIDs = 2;
+  string AssetPath = 3;
+  int32 NewMiniGameType = 4;
+}

@@ -1,0 +1,16 @@
+{
+  "game_dir": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\OverField",
+  "bind_host": "127.0.0.1",
+  "dispatch_port": 18881,
+  "gate_port": 11001,
+  "log_port": 21001,
+  "dispatch_domain": "dsp-global-of.inutan.com",
+  "upstream_dispatch_ip": "150.5.132.155",
+  "uid": "10000001",
+  "username": "offline@local",
+  "player_name": "Traveler",
+  "server_id": "31000",
+  "default_scene_id": 9999,
+  "compress_threshold": 0,
+  "log_bodies": true
+}

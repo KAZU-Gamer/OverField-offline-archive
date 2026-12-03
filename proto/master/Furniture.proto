@@ -1,0 +1,22 @@
+syntax = "proto3";
+package protocol;
+
+message AllFurnitureDatas {
+  protocol.FurnitureDatas Furniture = 1;
+}
+
+message FurnitureDatas {
+  repeated protocol.FurnitureConfigure datas = 1;
+}
+
+message FurnitureConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 CollectionID = 3;
+  repeated protocol.FurnitureItem Items = 4;
+}
+
+message FurnitureItem {
+  int32 FurnitureFragmentID = 1;
+  int32 NeedItemCount = 2;
+}

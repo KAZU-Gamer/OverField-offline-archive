@@ -1,0 +1,19 @@
+syntax = "proto3";
+package protocol;
+
+message AllAchieveDatas {
+  protocol.AchieveDatas Achieve = 1;
+}
+
+message AchieveDatas {
+  repeated protocol.AchieveConfigure datas = 1;
+}
+
+message AchieveConfigure {
+  int32 ID = 1;
+  repeated int32 Param = 2;
+  int32 CountParam = 3;
+  int32 UnlockConditionContentID = 4;
+  int32 NewAchieveCondition = 5;
+  int32 NewFunctionOfAchievement = 6;
+}

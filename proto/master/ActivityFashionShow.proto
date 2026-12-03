@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllActivityFashionShowDatas {
+  protocol.ActivityFashionShowDatas ActivityFashionShow = 1;
+}
+
+message ActivityFashionShowDatas {
+  repeated protocol.ActivityFashionShowConfigure datas = 1;
+}
+
+message ActivityFashionShowConfigure {
+  int32 ID = 1;
+  string StartDay = 2;
+  int32 TextID = 3;
+}

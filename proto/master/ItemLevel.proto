@@ -1,0 +1,21 @@
+syntax = "proto3";
+package protocol;
+
+message AllItemLevelDatas {
+  protocol.ItemLevelDatas ItemLevel = 1;
+}
+
+message ItemLevelDatas {
+  repeated protocol.ItemLevelConfigure datas = 1;
+}
+
+message ItemLevelConfigure {
+  int32 ID = 1;
+  repeated protocol.ItemLevelItem ItemLevelItem = 2;
+  int32 NewItemSourceEnum = 3;
+}
+
+message ItemLevelItem {
+  int32 Level = 1;
+  int32 VoiceID = 2;
+}

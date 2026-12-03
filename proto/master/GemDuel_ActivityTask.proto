@@ -1,0 +1,34 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_ActivityTaskDatas {
+  protocol.GemDuelActivityTaskDatas GemDuelActivityTask = 1;
+  protocol.GemDuelActivityLivenessDatas GemDuelActivityLiveness = 2;
+}
+
+message GemDuelActivityTaskDatas {
+  repeated protocol.GemDuelActivityTaskConfigure datas = 1;
+}
+
+message GemDuelActivityTaskConfigure {
+  int32 ID = 1;
+  bool CanFastFinish = 2;
+  int32 WeeklyLiveness = 3;
+  int32 DailyLiveness = 4;
+  int32 PassExpReward = 5;
+  int32 QuestID = 6;
+}
+
+message GemDuelActivityLivenessDatas {
+  repeated protocol.GemDuelActivityLivenessConfigure datas = 1;
+}
+
+message GemDuelActivityLivenessConfigure {
+  int32 ID = 1;
+  repeated protocol.GemDuelActivityLivenessGroupInfo GemDuelActivityLivenessGroupInfo = 2;
+}
+
+message GemDuelActivityLivenessGroupInfo {
+  int32 Liveness = 1;
+  int32 Reward = 2;
+}

@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllPhoneDatas {
+  protocol.PhoneDatas Phone = 1;
+}
+
+message PhoneDatas {
+  repeated protocol.PhoneConfigure datas = 1;
+}
+
+message PhoneConfigure {
+  int32 ID = 1;
+  string AssetPath = 2;
+}

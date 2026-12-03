@@ -1,0 +1,22 @@
+syntax = "proto3";
+package protocol;
+
+message AllUtensilDatas {
+  protocol.UtensilDatas Utensil = 1;
+}
+
+message UtensilDatas {
+  repeated protocol.UtensilConfigure datas = 1;
+}
+
+message UtensilConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 CollectionID = 3;
+  repeated protocol.UtensilItem Items = 4;
+}
+
+message UtensilItem {
+  int32 FurnitureFragmentID = 1;
+  int32 NeedItemCount = 2;
+}

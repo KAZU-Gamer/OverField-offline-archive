@@ -1,0 +1,47 @@
+syntax = "proto3";
+package protocol;
+
+message AllPosterDatas {
+  protocol.PosterDatas Poster = 1;
+  protocol.PropertyDatas PosterProperty = 2;
+  protocol.PosterIllustrationDatas PosterIllustration = 3;
+}
+
+message PosterDatas {
+  repeated protocol.PosterConfigure datas = 1;
+}
+
+message PosterConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 IllustrationID = 3;
+  int32 PropertyID = 4;
+}
+
+message PropertyDatas {
+  repeated protocol.PropertyConfigure datas = 1;
+}
+
+message PropertyConfigure {
+  int32 ID = 1;
+  repeated protocol.PosterPropertyGroupInfo PosterPropertyGroupInfo = 2;
+}
+
+message PosterPropertyGroupInfo {
+  int32 Star = 1;
+  int32 SpellPassive = 2;
+  int32 NewPosterTag1 = 3;
+  int32 NewPosterTag2 = 4;
+  int32 NewPosterTag3 = 5;
+}
+
+message PosterIllustrationDatas {
+  repeated protocol.PosterIllustrationConfigure datas = 1;
+}
+
+message PosterIllustrationConfigure {
+  int32 ID = 1;
+  int32 TextID = 2;
+  int32 TextureID = 3;
+  bool IsShow = 4;
+}

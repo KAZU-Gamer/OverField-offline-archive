@@ -1,0 +1,29 @@
+syntax = "proto3";
+package protocol;
+
+message AllIntimacyDatas {
+  protocol.IntimacyStageDatas IntimacyStage = 1;
+  protocol.IntimacIntimacyLabelyStageDatas IntimacyLabel = 2;
+}
+
+message IntimacyStageDatas {
+  repeated protocol.IntimacyStageConfigure datas = 1;
+}
+
+message IntimacyStageConfigure {
+  int32 ID = 1;
+  int32 IntimacyLevel = 2;
+  int32 IntimacyConditionValue = 3;
+}
+
+message IntimacIntimacyLabelyStageDatas {
+  repeated protocol.IntimacIntimacyLabelyStageConfigure datas = 1;
+}
+
+message IntimacIntimacyLabelyStageConfigure {
+  int32 ID = 1;
+  int32 IntimacyLevel = 2;
+  int32 UnlockItemID = 3;
+  int32 LabelTextID = 4;
+  int32 IconID = 5;
+}

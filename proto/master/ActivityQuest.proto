@@ -1,0 +1,45 @@
+syntax = "proto3";
+package protocol;
+
+message AllActivityQuestDatas {
+  protocol.ActivityQuestDatas ActivityQuest = 1;
+  protocol.ActivityQuestRewardDatas ActivityQuestReward = 2;
+}
+
+message ActivityQuestDatas {
+  repeated protocol.ActivityQuestConfigure datas = 1;
+}
+
+message ActivityQuestConfigure {
+  int32 ID = 1;
+  int32 ActivityQuestRewardID = 2;
+  repeated protocol.ActivityQuestAchieveItem ActivityQuestAchieveItems = 3;
+}
+
+message ActivityQuestAchieveItem {
+  int32 Days = 1;
+  int32 AchieveID = 2;
+  repeated protocol.ActivityQuestItems ActivityQuestItem = 3;
+}
+
+message ActivityQuestItems {
+  int32 ItemID = 1;
+  int32 ItemNum = 2;
+}
+
+message ActivityQuestRewardDatas {
+  repeated protocol.ActivityQuestRewardConfigure datas = 1;
+}
+
+message ActivityQuestRewardConfigure {
+  int32 ID = 1;
+  repeated protocol.ActivityQuestRewardItems ActivityQuestRewardItem = 2;
+}
+
+message ActivityQuestRewardItems {
+  int32 Index = 1;
+  int32 ConditionItemID = 2;
+  int32 ConditionItemNum = 3;
+  int32 RewardItemID = 4;
+  int32 RewardItemNum = 5;
+}

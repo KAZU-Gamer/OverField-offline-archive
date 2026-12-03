@@ -1,0 +1,26 @@
+syntax = "proto3";
+package protocol;
+
+message AllActivityGiftDatas {
+  protocol.ActivityGiftDatas ActivityGift = 1;
+}
+
+message ActivityGiftDatas {
+  repeated protocol.ActivityGiftConfigure datas = 1;
+}
+
+message ActivityGiftConfigure {
+  int32 ID = 1;
+  int32 ShopID = 2;
+  repeated protocol.ActivityGiftItems ActivityGiftItem = 3;
+}
+
+message ActivityGiftItems {
+  int32 AchieveID = 1;
+  repeated protocol.AActivityGiftRewardItems AActivityGiftRewardItem = 2;
+}
+
+message AActivityGiftRewardItems {
+  int32 ItemID = 1;
+  int32 ItemNum = 2;
+}

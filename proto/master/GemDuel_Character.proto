@@ -1,0 +1,126 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_CharacterDatas {
+  protocol.GemDuelCharacterDatas GemDuelCharacter = 1;
+  protocol.GemDuelCharacterAttributeDatas GemDuelCharacterAttribute = 2;
+  protocol.GemDuelCharacterLvUpDatas GemDuelCharacterLvUp = 3;
+  protocol.GemDuelCharacterStarUpDatas GemDuelCharacterStarUp = 4;
+  protocol.GemDuelCharacterStarResultsDatas GemDuelCharacterStarResults = 5;
+  protocol.GemDuelCharacterSkillUnlockDatas GemDuelCharacterSkillUnlock = 6;
+}
+
+message GemDuelCharacterDatas {
+  repeated protocol.GemDuelCharacterConfigure datas = 1;
+}
+
+message GemDuelCharacterConfigure {
+  int32 ID = 1;
+  int32 Text = 2;
+  int32 Icon = 3;
+  int32 ItemID = 4;
+  int32 RaceTag = 5;
+  int32 InitialStar = 6;
+  int32 JobTag = 7;
+  repeated int32 ColorType = 8;
+  int32 EnergyMax = 9;
+  int32 Attribute = 10;
+  int32 Skill1ID = 11;
+  int32 Skill2ID = 12;
+  int32 Skill3ID = 13;
+  int32 Skill4ID = 14;
+  int32 SkillUnlock = 15;
+}
+
+message GemDuelCharacterAttributeDatas {
+  repeated protocol.GemDuelCharacterAttributeConfigure datas = 1;
+}
+
+message GemDuelCharacterAttributeConfigure {
+  int32 ID = 1;
+  repeated protocol.GemDuelCharacterAttributeItems GemDuelCharacterAttributeItem = 2;
+}
+
+message GemDuelCharacterAttributeItems {
+  int32 Level = 1;
+  int32 Attack = 2;
+  int32 Life = 3;
+  int32 Shield = 4;
+  int32 Magic = 5;
+}
+
+message GemDuelCharacterLvUpDatas {
+  repeated protocol.GemDuelCharacterLvUpConfigure datas = 1;
+}
+
+message GemDuelCharacterLvUpConfigure {
+  int32 ID = 1;
+  int32 NeedStar = 2;
+  int32 CostItem1 = 3;
+  int32 CostNum1 = 4;
+  int32 CostItem2 = 5;
+  int32 CostNum2 = 6;
+  int32 CostItem3 = 7;
+  int32 CostNum3 = 8;
+  int32 CostItem4 = 9;
+  int32 CostNum4 = 10;
+}
+
+message GemDuelCharacterStarUpDatas {
+  repeated protocol.GemDuelCharacterStarUpConfigure datas = 1;
+}
+
+message GemDuelCharacterStarUpConfigure {
+  int32 ID = 1;
+  int32 NeedCard_Up2Star = 2;
+  int32 NeedCard_Up3Star = 3;
+  int32 NeedCard_Up4Star = 4;
+  int32 NeedCard_Up5Star = 5;
+  int32 NeedCard_Up6Star = 6;
+  int32 NeedGeneralCard_Up2Star = 7;
+  int32 NeedGeneralCard_Up3Star = 8;
+  int32 NeedGeneralCard_Up4Star = 9;
+  int32 NeedGeneralCard_Up5Star = 10;
+  int32 NeedGeneralCard_Up6Star = 11;
+}
+
+message GemDuelCharacterStarResultsDatas {
+  repeated protocol.GemDuelCharacterStarResultsConfigure datas = 1;
+}
+
+message GemDuelCharacterStarResultsConfigure {
+  int32 ID = 1;
+  int32 Attack = 2;
+  int32 Life = 3;
+  int32 Shield = 4;
+  int32 Magic = 5;
+}
+
+message GemDuelCharacterSkillUnlockDatas {
+  repeated protocol.GemDuelCharacterSkillUnlockConfigure datas = 1;
+}
+
+message GemDuelCharacterSkillUnlockConfigure {
+  int32 ID = 1;
+  repeated protocol.GemDuelCharacterSkillUnlockItems GemDuelCharacterSkillUnlockItem = 2;
+}
+
+message GemDuelCharacterSkillUnlockItems {
+  int32 SkillSlot = 1;
+  int32 NeedStar = 2;
+  int32 CostGeneralItemNum = 3;
+  int32 CostItem1 = 4;
+  int32 CostNum1 = 5;
+  int32 CostItem2 = 6;
+  int32 CostNum2 = 7;
+  int32 CostItem3 = 8;
+  int32 CostNum3 = 9;
+  int32 CostItem4 = 10;
+  int32 CostNum4 = 11;
+  int32 CostItem5 = 12;
+  int32 CostNum5 = 13;
+  int32 CostItem6 = 14;
+  int32 CostNum6 = 15;
+  int32 CostItem7 = 16;
+  int32 CostNum7 = 17;
+}

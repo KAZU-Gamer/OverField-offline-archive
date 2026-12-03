@@ -1,0 +1,35 @@
+syntax = "proto3";
+package protocol;
+
+message AllAchieveQuestDatas {
+  protocol.AchieveQuestDatas AchieveQuest = 1;
+  protocol.AchieveQuestGroupDatas AchieveQuestGroup = 2;
+}
+
+message AchieveQuestDatas {
+  repeated protocol.AchieveQuestConfigure datas = 1;
+}
+
+message AchieveQuestConfigure {
+  int32 ID = 1;
+  int32 TextID = 2;
+  int32 IconID = 3;
+  int32 AchieveGroupID = 4;
+  int32 RewardID = 5;
+}
+
+message AchieveQuestGroupDatas {
+  repeated protocol.AchieveQuestGroupConfigure datas = 1;
+}
+
+message AchieveQuestGroupConfigure {
+  int32 ID = 1;
+  repeated protocol.AchieveQuestGroupInfo AchieveQuestGroupInfo = 2;
+}
+
+message AchieveQuestGroupInfo {
+  int32 GroupID = 1;
+  int32 AchieveConditionID = 2;
+  int32 TextID = 3;
+  int32 RewardID = 4;
+}

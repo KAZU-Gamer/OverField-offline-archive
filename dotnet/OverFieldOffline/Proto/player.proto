@@ -1,0 +1,4371 @@
+syntax = "proto3";
+package pb;
+import "common.proto";
+import "enum.proto";
+
+enum HideType {
+  HideType_NONE = 0;
+  HideType_Account_Type = 1;
+  HideType_SIGN_Type = 2;
+  HideType_Abyss_Rank_Type = 4;
+}
+
+enum MailOperateType {
+  MailOperateType_NONE = 0;
+  MailOperateType_READ = 1;
+  MailOperateType_DELETE_ALL_READED = 3;
+  MailOperateType_CLAIM_ALL = 4;
+  MailOperateType_CLAIM = 5;
+  MailOperateType_COLLECT = 6;
+}
+
+enum TreasureBoxType {
+  TREASURE_BOX_TYPE_STATIC = 0;
+  TREASURE_BOX_TYPE_DYNAMIC = 1;
+}
+
+enum InterActionPushType {
+  Default = 0;
+  Immediately = 1;
+  AddKeepingStatus = 2;
+  RemovingStatus = 3;
+}
+
+enum ClientLogLevel {
+  CLIENT_LOG_LEVEL_DEBUG = 0;
+  CLIENT_LOG_LEVEL_INFO = 1;
+  CLIENT_LOG_LEVEL_WARN = 2;
+  CLIENT_LOG_LEVEL_ERROR = 4;
+  CLIENT_LOG_LEVEL_FATAL = 5;
+}
+
+enum GenericMsgId {
+  GENERIC_MSG_ID_NONE = 0;
+  GENERIC_MSG_ID_MP_PLAY_ROOM_DURATION_NOTICE = 1;
+  GENERIC_MSG_ID_DUNGEON_MULTI = 2;
+  GENERIC_MSG_ID_MP_BEACON_PLAYER_READY = 3;
+  GENERIC_MSG_ID_WEATHER_FORECAST = 4;
+  GENERIC_MSG_ID_PAYMENT_ADD_DYE_SCHEME = 5;
+  GENERIC_MSG_ID_EMOTION_MOON_SCENE = 6;
+  GENERIC_MSG_ID_RESET_DYE_PARAMETER = 7;
+  GENERIC_MSG_ID_GET_PLAYER_PREFER_CHANNEL_TYPE = 8;
+  GENERIC_MSG_ID_SET_PLAYER_PREFER_CHANNEL_TYPE = 9;
+}
+
+enum MPPlayRoomEventType {
+  MPPlayRoomEvent_None = 0;
+  MPPlayRoomEvent_GameReady = 1;
+  MPPlayRoomEvent_GameStart = 2;
+  MPPlayRoomEvent_GameFinish = 3;
+  MPPlayRoomEvent_DestroyObject = 4;
+  MPPlayRoomEvent_EnterPlatform = 5;
+  MPPlayRoomEvent_LeavePlatform = 6;
+  MPPlayRoomEvent_EnterMagicArea = 7;
+  MPPlayRoomEvent_LeaveMagicArea = 8;
+  MPPlayRoomEvent_ShowPlatform = 9;
+  MPPlayRoomEvent_HidePlatform = 10;
+  MPPlayRoomEvent_StartHidePlatform = 11;
+  MPPlayRoomEvent_SinkObject = 12;
+  MPPlayRoomEvent_SendProjectile = 13;
+}
+
+enum MoonSpotOperateType {
+  OperateType_Invalid = 0;
+  OperateType_Place = 1;
+  OperateType_Remove = 2;
+  OperateType_Move = 3;
+}
+
+enum ActivitySandbagRewardType {
+  RewardType_Box = 0;
+  RewardType_Server = 1;
+}
+
+message VerifyLoginTokenReq {
+  uint32 account_type = 1;
+  string sdkUid = 2;
+  string login_token = 3;
+  string channelCode = 4;
+  pb.AccountOSType os = 5;
+  string sdkUid2 = 6;
+  string login_token2 = 7;
+  uint32 account_type2 = 8;
+  pb.AccountOSType os2 = 9;
+  string device_uuid = 10;
+  pb.LanguageType language = 11;
+}
+
+message VerifyLoginTokenRsp {
+  pb.StatusCode status = 1;
+  uint32 user_id = 2;
+  uint32 account_type = 3;
+  string sdkUid = 4;
+  bool is_server_open = 5;
+  string text = 6;
+  uint32 time_left = 7;
+  pb.AccountOSType os = 8;
+  int64 ban_end_time = 9;
+  string device_uuid = 10;
+  string ban_reason = 11;
+}
+
+message PlayerLoginReq {
+  string lang = 1;
+  string client_version = 2;
+  string resource_version = 3;
+  string device_uuid = 4;
+  string device_model = 5;
+  string version_number = 6;
+  string analysis_distinct_id = 7;
+  uint32 force_scene_id = 8;
+  bool is_reconnect = 9;
+  string network = 10;
+  string ip = 11;
+  string ipv6 = 12;
+  string os_name = 13;
+  string os_ver = 14;
+  uint32 client_seq_id = 15;
+  uint32 server_seq_id = 16;
+  bytes fg_info = 17;
+  pb.LanguageType language = 18;
+}
+
+message PlayerLoginRsp {
+  pb.StatusCode status = 1;
+  int64 server_time_ms = 2;
+  string region_name = 3;
+  uint32 register_time = 4;
+  int32 player_age_range = 5;
+  uint32 tags = 6;
+  string analysis_account_id = 7;
+  bool is_reconnect = 8;
+  uint32 server_time_zone = 10;
+  string player_name = 11;
+  bool reconnect_success = 12;
+  uint32 client_seq_id = 13;
+  uint32 server_seq_id = 14;
+  string client_log_server_token = 15;
+  uint32 scene_id = 16;
+  uint32 channel_id = 17;
+}
+
+message PlayerMainDataReq {
+}
+
+message PlayerMainDataRsp {
+  pb.StatusCode status = 1;
+  uint32 player_id = 2;
+  string player_name = 3;
+  int64 player_time_offset = 4;
+  bool is_today_first_login = 5;
+  repeated uint32 unlockFunctions = 6;
+  uint32 level = 7;
+  uint32 exp = 8;
+  uint32 head = 9;
+  string sign = 10;
+  uint32 phone_background = 11;
+  uint32 world_level = 12;
+  uint32 create_time = 13;
+  repeated pb.Character characters = 14;
+  pb.Team team = 15;
+  uint32 scene_id = 16;
+  uint32 channel_id = 17;
+  pb.ESexType sex = 18;
+  pb.QuestDetail quest_detail = 19;
+  repeated pb.PlayerBuff player_buffs = 20;
+  repeated uint32 reward_levels = 21;
+  repeated pb.ForbiddenInfo forbidden_infos = 22;
+  pb.UnSaveOutfitDyeScheme unSaveOutfitDyeScheme = 23;
+  pb.PlayerDropRateInfo playerDropRateInfo = 24;
+  pb.PlayerQuestionnaireInfo questionnaire_info = 25;
+  uint32 player_label = 26;
+  uint32 channel_label = 27;
+  int64 monthCardOverDueTime = 28;
+  uint32 gardenLikesNum = 29;
+  repeated pb.BaseItem furnitureItemInfo = 30;
+  uint32 monthCardRewardDays = 31;
+  uint32 totalGuaranteeDyeNum = 32;
+  string birthday = 33;
+  bool isHideBirthday = 34;
+  uint32 hideValue = 35;
+  int32 accountType = 36;
+  pb.PlayerDailyTask daily_task = 37;
+  pb.PlayerAppearance appearance = 38;
+  bool sp_open_status = 39;
+  bool sp_check_status = 40;
+  repeated uint32 placed_characters = 41;
+  uint32 phone_case = 42;
+  int64 recall_end_time = 43;
+  uint32 pet_instance_id = 44;
+  string inheritCode = 80;
+  bool hasInheritGift = 81;
+}
+
+message PlayerPingReq {
+  int64 client_time_ms = 1;
+}
+
+message PlayerPingRsp {
+  pb.StatusCode status = 1;
+  int64 client_time_ms = 2;
+  int64 server_time_ms = 3;
+}
+
+message PlayerOfflineReq {
+}
+
+message PlayerOfflineRsp {
+  pb.StatusCode status = 1;
+  pb.PlayerOfflineReason reason = 2;
+  int64 server_next_open_time = 3;
+}
+
+message GmCodeReq {
+  string param = 1;
+}
+
+message GmCodeRsp {
+  pb.StatusCode status = 1;
+  string result = 2;
+  repeated uint32 online_players = 3;
+  repeated pb.GmRewardInfo reward_infos = 4;
+}
+
+message GmRewardInfo {
+  uint32 item_id = 1;
+  int64 num = 2;
+  uint32 level = 3;
+}
+
+message SceneDataNotice {
+  pb.StatusCode status = 1;
+  pb.SceneData data = 2;
+}
+
+message NeedLoginNotice {
+  pb.StatusCode status = 1;
+}
+
+message CharacterSkillLevelUpReq {
+  uint32 char_id = 1;
+  uint32 skill_id = 2;
+}
+
+message CharacterSkillLevelUpRsp {
+  pb.StatusCode status = 1;
+  uint32 char_id = 2;
+  repeated pb.ItemDetail items = 3;
+  pb.CharacterSkill skill = 4;
+}
+
+message CharacterStarUpReq {
+  uint32 charId = 1;
+}
+
+message CharacterStarUpRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  uint32 star = 3;
+  repeated pb.ItemDetail items = 4;
+}
+
+message CharacterLevelUpReq {
+  uint32 charId = 1;
+  repeated int64 nums = 2;
+}
+
+message CharacterLevelUpRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  uint32 level = 3;
+  uint32 exp = 4;
+}
+
+message CharacterLevelBreakReq {
+  uint32 charId = 1;
+}
+
+message CharacterLevelBreakRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  uint32 level = 3;
+  uint32 exp = 4;
+  uint32 maxLevel = 5;
+}
+
+message TeamCharExpUpdateNotice {
+  pb.StatusCode status = 1;
+  repeated pb.CharacterLevelInfo charLevels = 2;
+}
+
+message PlayerEnergyInfoReq {
+}
+
+message PlayerEnergyInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 energyBuyNum = 2;
+  pb.ItemDetail energyItem = 3;
+}
+
+message PlayerEnergyBuyReq {
+}
+
+message PlayerEnergyBuyRsp {
+  pb.StatusCode status = 1;
+  uint32 energyBuyNum = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message MailBriefData {
+  uint32 mail_id = 1;
+  uint32 model_id = 2;
+  pb.MailState mail_state = 3;
+  string sender = 4;
+  int64 send_time = 5;
+  pb.MailContentType content_type = 6;
+  string title = 7;
+  string content = 8;
+  uint32 overdueDay = 9;
+  repeated pb.ItemDetail reward = 10;
+  repeated pb.BaseItem items = 11;
+  bool is_questionnaire = 12;
+  bool collect_status = 13;
+  bool is_gem_duel = 14;
+}
+
+message GetMailsReq {
+}
+
+message GetMailsRsp {
+  pb.StatusCode status = 1;
+  repeated pb.MailBriefData mails = 2;
+}
+
+message OperateMailsReq {
+  pb.MailOperateType operate_type = 1;
+  uint32 mail_id = 2;
+}
+
+message OperateMailsRsp {
+  pb.StatusCode status = 1;
+  repeated pb.MailBriefData mails = 2;
+  repeated pb.ItemDetail claim_result = 3;
+  repeated uint32 deleted_mail_ids = 4;
+  pb.MailOperateType operate_type = 5;
+  bool collect_status = 6;
+}
+
+message ReceiveMailNotice {
+  pb.StatusCode status = 1;
+  pb.MailBriefData mail = 2;
+  uint32 deleted_mail_id = 3;
+}
+
+message ChangeSceneChannelReq {
+  uint32 scene_id = 1;
+  uint32 channel_label = 2;
+  pb.Vector3 pos = 3;
+  pb.Vector3 rot = 4;
+  bool not_in_scene = 5;
+  string password = 6;
+  uint32 target_player_label = 7;
+  bytes fg_info = 8;
+}
+
+message ChangeSceneChannelRsp {
+  pb.StatusCode status = 1;
+  uint32 scene_id = 2;
+  uint32 channel_id = 3;
+  uint32 channel_label = 4;
+  int64 password_allow_time = 5;
+  uint32 target_player_id = 6;
+}
+
+message PlayerSceneRecordReq {
+  pb.PlayerRecorderData data = 1;
+}
+
+message PlayerSceneRecordRsp {
+  pb.StatusCode status = 1;
+}
+
+message PlayerSceneSyncDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.SceneSyncData data = 2;
+}
+
+message SceneSyncData {
+  uint32 player_id = 1;
+  repeated pb.PlayerRecorderData data = 2;
+}
+
+message ServerSceneSyncDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.ServerSceneSyncData data = 2;
+}
+
+message ServerSceneSyncData {
+  uint32 player_id = 1;
+  repeated pb.SceneServerData serverData = 2;
+}
+
+message PlayerRecorderData {
+  repeated pb.CharacterRecorderData charRecorderDataLst = 1;
+  int64 ping = 2;
+  repeated pb.SyncFrameData frameData = 3;
+  repeated pb.NetworkEventData networkEvent = 4;
+  repeated pb.CharacterRecorderData petRecordDataLst = 5;
+}
+
+message CharacterRecorderData {
+  uint32 charId = 1;
+  repeated pb.SyncRecorderProperty dataLst = 2;
+  pb.Vector3 pos = 3;
+  pb.Vector3 rot = 4;
+}
+
+message SyncFrameData {
+  uint32 id = 1;
+  pb.Vector3 position = 2;
+  pb.Vector3 velocity = 3;
+  pb.Vector3 eulerAngles = 4;
+  pb.Vector3 angularVelocity = 5;
+  uint32 state = 6;
+  uint32 itemId = 7;
+}
+
+message SyncRecorderProperty {
+  int32 syncType = 1;
+  int32 framestamp = 2;
+  bool isStatic = 3;
+  bool forceMove = 4;
+  pb.Vector3 pos = 5;
+  pb.Vector3 rot = 6;
+  bool animeIsGrounded = 7;
+  bool animeIsLooping = 8;
+  bool animeIsGliding = 9;
+  bool animeIsPhone = 10;
+  bool animeIsDeath = 11;
+  float animeInputSpeed = 12;
+  float animeVerticalSpeed = 13;
+  int32 commandType = 14;
+  repeated int32 commandInts = 15;
+  repeated float commandFloats = 16;
+  repeated pb.Vector3 commonVector3s = 17;
+  repeated bool commandBools = 18;
+}
+
+message SetArchiveInfoReq {
+  string key = 1;
+  string value = 2;
+}
+
+message SetArchiveInfoRsp {
+  pb.StatusCode status = 1;
+  string key = 2;
+  string value = 3;
+}
+
+message GetArchiveInfoReq {
+  string key = 1;
+}
+
+message GetArchiveInfoRsp {
+  pb.StatusCode status = 1;
+  string key = 2;
+  string value = 3;
+}
+
+message ChallengeFriendRankReq {
+}
+
+message ChallengeFriendRankInfo {
+  pb.PlayerBriefInfo playerInfo = 1;
+  pb.PlayerChallengeCache challenge = 2;
+}
+
+message ChallengeFriendRankRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ChallengeFriendRankInfo rankInfo = 2;
+  pb.PlayerChallengeCache selfChallenge = 3;
+}
+
+message ChallengeStateUpdateReq {
+  uint32 challenge_id = 1;
+  pb.BattleState battle_state = 2;
+  uint32 use_time = 3;
+}
+
+message ChallengeStateUpdateRsp {
+  pb.StatusCode status = 1;
+  pb.ChallengeData challenge_data = 2;
+  pb.DynamicTreasureBoxBaseData dynamicTreasureBoxBaseInfo = 3;
+}
+
+message RiddleStateUpdateReq {
+  uint32 riddle_id = 1;
+  pb.BattleState battle_state = 2;
+  bool is_win = 3;
+}
+
+message RiddleStateUpdateRsp {
+  pb.StatusCode status = 1;
+  pb.RiddleData riddle_data = 2;
+  pb.DynamicTreasureBoxBaseData dynamicTreasureBoxBaseInfo = 3;
+}
+
+message FlagBattleStateUpdateReq {
+  uint32 battle_id = 1;
+  pb.BattleState battle_state = 2;
+  pb.EMissionType mission_type = 3;
+}
+
+message FlagBattleStateUpdateRsp {
+  pb.StatusCode status = 1;
+  pb.FlagBattleData battle_data = 2;
+  pb.DynamicTreasureBoxBaseData dynamicTreasureBoxBaseInfo = 3;
+}
+
+message BattleEncounterStateUpdateReq {
+  uint32 encounter_id = 1;
+  pb.BattleState battleState = 2;
+}
+
+message BattleEncounterStateUpdateRsp {
+  pb.StatusCode status = 1;
+  pb.BattleEncounterData encounter = 2;
+  pb.DynamicTreasureBoxBaseData dynamicTreasureBoxBaseInfo = 3;
+}
+
+message BattleEncounterInfoReq {
+  repeated uint32 encounter_ids = 1;
+}
+
+message BattleEncounterInfoRsp {
+  pb.StatusCode status = 1;
+  repeated pb.BattleEncounterData encounters = 2;
+}
+
+message DungeonRepeatEnterReq {
+  uint32 char1 = 1;
+  uint32 char2 = 2;
+  uint32 char3 = 3;
+}
+
+message DungeonRepeatEnterRsp {
+  pb.StatusCode status = 1;
+  pb.SceneTeam team = 2;
+  pb.DungeonData dungeon_data = 3;
+  repeated pb.ItemDetail updateItem = 4;
+  repeated pb.TreasureBoxData treasureBoxes = 5;
+  uint32 currentGatherGroupId = 6;
+  repeated pb.GatherLimit gatherLimits = 7;
+}
+
+message DungeonViewReq {
+  uint32 dungeon_id = 1;
+}
+
+message DungeonViewRsp {
+  pb.StatusCode status = 1;
+  pb.DungeonData dungeon_data = 2;
+  repeated pb.Achieve taskDataLst = 3;
+}
+
+message DungeonEnterReq {
+  uint32 char1 = 1;
+  uint32 char2 = 2;
+  uint32 char3 = 3;
+  uint32 dungeon_id = 4;
+  uint32 cost_item_id = 5;
+  pb.Vector3 Pos = 6;
+  pb.Vector3 Rot = 7;
+}
+
+message DungeonEnterRsp {
+  pb.StatusCode status = 1;
+  pb.SceneTeam team = 2;
+  pb.DungeonData dungeon_data = 3;
+  repeated pb.ItemDetail updateItem = 4;
+  repeated pb.TreasureBoxData treasureBoxes = 5;
+  uint32 currentGatherGroupId = 6;
+  repeated pb.GatherLimit gatherLimits = 7;
+}
+
+message DungeonExitReq {
+  bool isForceExit = 1;
+}
+
+message DungeonExitRsp {
+  pb.StatusCode status = 1;
+  uint32 scene_id = 2;
+}
+
+message DungeonFinishReq {
+}
+
+message DungeonFinishRsp {
+  pb.StatusCode status = 1;
+  uint32 scene_id = 2;
+  pb.DungeonData dungeon_data = 3;
+  repeated pb.ItemDetail updateItems = 4;
+  repeated pb.ItemDetail rewards = 5;
+}
+
+message CollectCoinReq {
+  uint32 coinIndex = 1;
+}
+
+message CollectCoinRsp {
+  pb.StatusCode status = 1;
+  uint32 coinIndex = 2;
+  repeated pb.ItemDetail rewards = 3;
+}
+
+message DungeonTaskFinishRewardReq {
+  uint32 dungeon_id = 1;
+}
+
+message DungeonTaskFinishRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message DungeonStarRewardReq {
+  uint32 dungeon_id = 1;
+}
+
+message DungeonStarRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message DungeonOperateReq {
+  enum DungeonOperateType {
+    START = 0;
+    END = 1;
+  }
+  pb.DungeonOperateReq.DungeonOperateType operateType = 1;
+  pb.AbyssRankType bonusType = 2;
+}
+
+message DungeonOperateRsp {
+  pb.StatusCode status = 1;
+  uint64 consumeTime = 2;
+  uint32 star = 3;
+}
+
+message PlayerTimeOffsetNotice {
+  pb.StatusCode status = 1;
+  int64 player_time_offset = 2;
+  int64 server_real_time = 3;
+}
+
+message DungeonSweepReq {
+  uint32 dungeon_id = 1;
+}
+
+message DungeonSweepRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message ItemSweepReq {
+  uint32 item_id = 1;
+  uint32 count = 2;
+  bool is_sweep = 3;
+}
+
+message ItemSweepRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message GetOneTypeLifePictorialBookCountReq {
+  pb.LifeType life_type = 1;
+}
+
+message GetOneTypeLifePictorialBookCountRsp {
+  pb.StatusCode status = 1;
+  repeated pb.LifeAchieveCount lifeAchieveCountLst = 2;
+}
+
+message LifeProficiencyNotice {
+  pb.StatusCode status = 1;
+  pb.LifeProficiency lifeProficiency = 2;
+}
+
+message GetLifeInfoReq {
+  pb.LifeType life_type = 1;
+}
+
+message GetLifeInfoRsp {
+  pb.StatusCode status = 1;
+  pb.LifeBaseInfo lifeBaseInfo = 2;
+  pb.LifeSkill lifeSkill = 3;
+  pb.LifeAchieve lifeAchieve = 4;
+}
+
+message FishingResultNotice {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message LifeSkillLevelUpNotice {
+  pb.StatusCode status = 1;
+  repeated pb.LifeSkill lifeSkills = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message LifeAchieveNotice {
+  pb.StatusCode status = 1;
+  repeated pb.LifeAchieve lifeAchieves = 2;
+}
+
+message CookingFoodReq {
+  uint32 food_id = 1;
+  bool hasCampFire = 2;
+}
+
+message CookingFoodRsp {
+  pb.StatusCode status = 1;
+  pb.LifeCommonResult lifeCommonResult = 2;
+}
+
+message MakePropReq {
+  uint32 make_id = 1;
+}
+
+message MakePropRsp {
+  pb.StatusCode status = 1;
+  pb.LifeCommonResult lifeCommonResult = 2;
+}
+
+message HandicraftReq {
+  uint32 handicraft_id = 1;
+}
+
+message HandicraftRsp {
+  pb.StatusCode status = 1;
+  pb.LifeCommonResult lifeCommonResult = 2;
+}
+
+message SewingReq {
+  uint32 Sewing_id = 1;
+}
+
+message SewingRsp {
+  pb.StatusCode status = 1;
+  pb.LifeCommonResult lifeCommonResult = 2;
+}
+
+message GetLifeAchievementRewardReq {
+  uint32 achieve_id = 1;
+  pb.LifeType life_type = 2;
+}
+
+message GetLifeAchievementRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  repeated uint32 rewarded_achieve_ids = 3;
+}
+
+message LifeLeveUpReq {
+  pb.LifeType life_type = 1;
+}
+
+message LifeLeveUpRsp {
+  pb.StatusCode status = 1;
+  pb.LifeBaseInfo lifeBaseInfo = 2;
+}
+
+message GetLifeAchieveReq {
+  pb.LifeType life_type = 1;
+}
+
+message GetLifeAchieveRsp {
+  pb.StatusCode status = 1;
+  pb.LifeAchieve lifeAchieve = 2;
+}
+
+message LifeSkillLevelUpReq {
+  pb.LifeType life_type = 1;
+  uint32 skill_id = 2;
+  bool is_force_study = 3;
+}
+
+message LifeSkillLevelUpRsp {
+  pb.StatusCode status = 1;
+  pb.LifeSkill lifeSkills = 2;
+  repeated pb.ItemDetail items = 3;
+  bool is_force_study = 4;
+}
+
+message GetLifeSkillReq {
+  pb.LifeType life_type = 1;
+}
+
+message GetLifeSkillRsp {
+  pb.StatusCode status = 1;
+  pb.LifeType life_type = 2;
+  repeated pb.SingleLifeSkillInfo skillInfo = 3;
+}
+
+message FishingReq {
+  bool is_cancel = 1;
+  uint32 fishing_box_id = 2;
+  uint32 fishing_rod_id = 3;
+  uint32 fishing_pond_id = 4;
+}
+
+message FishingRsp {
+  pb.StatusCode status = 1;
+  bool isCancel = 2;
+  pb.FishingEventResult fishingEventResult = 3;
+}
+
+message PackNotice {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  uint32 tempPackMaxSize = 3;
+  bool isClearTempPack = 4;
+}
+
+message GetWeaponReq {
+  pb.EWeaponSystemType weaponSystemType = 1;
+  uint32 startIndex = 2;
+  uint32 endIndex = 3;
+}
+
+message GetWeaponRsp {
+  pb.StatusCode status = 1;
+  repeated pb.WeaponInstance weapons = 2;
+  uint32 totalNum = 3;
+  uint32 endIndex = 4;
+}
+
+message GetArmorReq {
+  pb.EWeaponSystemType weaponSystemType = 1;
+  uint32 startIndex = 2;
+  uint32 endIndex = 3;
+}
+
+message GetArmorRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ArmorInstance armors = 2;
+  uint32 totalNum = 3;
+  uint32 endIndex = 4;
+}
+
+message GetPosterReq {
+  uint32 startIndex = 1;
+  uint32 endIndex = 2;
+}
+
+message GetPosterRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PosterInstance posters = 2;
+  uint32 totalNum = 3;
+  uint32 endIndex = 4;
+}
+
+message TempPackItemDropReq {
+  uint32 index = 1;
+}
+
+message TempPackItemDropRsp {
+  pb.StatusCode status = 1;
+  pb.TempPack tempPack = 2;
+}
+
+message TempPackItemStoreReq {
+}
+
+message TempPackItemStoreRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message TempPackSortReq {
+}
+
+message TempPackSortRsp {
+  pb.StatusCode status = 1;
+  pb.TempPack tempPack = 2;
+}
+
+message TempPackWearEquipReq {
+  uint32 index = 1;
+  uint32 charId = 2;
+}
+
+message TempPackWearEquipRsp {
+  pb.StatusCode status = 1;
+  pb.TempPack tempPack = 2;
+}
+
+message GetAllCharacterEquipReq {
+}
+
+message GetAllCharacterEquipRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message CharacterEquipUpdateReq {
+  uint32 charId = 1;
+  pb.EquipmentPreset equipmentPreset = 2;
+}
+
+message CharacterEquipUpdateRsp {
+  pb.StatusCode status = 1;
+  repeated pb.Character character = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message CharacterEquipPresetSwitchReq {
+  uint32 charId = 1;
+  uint32 presetIndex = 2;
+}
+
+message CharacterEquipPresetSwitchRsp {
+  pb.StatusCode status = 1;
+  uint32 presetIndex = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message PosterStarUpReq {
+  uint32 posterInstanceId = 1;
+  repeated uint32 costPosterInstanceId = 2;
+}
+
+message PosterStarUpRsp {
+  pb.StatusCode status = 1;
+  uint32 posterInstanceId = 2;
+  repeated uint32 costPosterInstanceId = 3;
+  uint32 star = 4;
+  repeated pb.Character character = 5;
+}
+
+message PosterIllustrationListReq {
+}
+
+message PosterIllustrationListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PosterIllustration posterIllustrations = 2;
+}
+
+message PosterIllustrationRewardReq {
+  uint32 posterIllustrationId = 1;
+}
+
+message PosterIllustrationRewardRsp {
+  pb.StatusCode status = 1;
+  pb.PosterIllustration posterIllustration = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message LockEquipReq {
+  enum LockEquip_EquipType {
+    LockEquip_EquipType_Weapon = 0;
+    LockEquip_EquipType_Armor = 1;
+  }
+  uint32 instanceId = 1;
+  pb.LockEquipReq.LockEquip_EquipType equipType = 2;
+}
+
+message LockEquipRsp {
+  pb.StatusCode status = 1;
+}
+
+message PlayerTagUpdateNotice {
+  pb.StatusCode status = 1;
+  uint32 tags = 2;
+}
+
+message GachaListReq {
+}
+
+message GachaListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.GachaInfo gachas = 2;
+}
+
+message GachaReq {
+  uint32 gachaId = 1;
+  bool isSingle = 2;
+}
+
+message GachaRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  pb.GachaInfo info = 3;
+}
+
+message GachaFullPickReq {
+  uint32 gachaId = 1;
+  uint32 itemId = 2;
+}
+
+message GachaFullPickRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail item = 2;
+}
+
+message GachaRecordReq {
+  uint32 gachaId = 1;
+  uint32 page = 2;
+}
+
+message GachaRecordRsp {
+  pb.StatusCode status = 1;
+  uint32 gachaId = 2;
+  uint32 page = 3;
+  uint32 totalPage = 4;
+  repeated pb.PlayerGachaRecord records = 5;
+}
+
+message GamePlayRewardReq {
+  uint32 rewardId = 1;
+  uint32 num = 2;
+}
+
+message GamePlayRewardRsp {
+  pb.StatusCode status = 1;
+  pb.DynamicTreasureBoxBaseData dynamicTreasureBoxInfo = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message ModuleCloseNotice {
+  pb.StatusCode status = 1;
+  repeated pb.CloseModuleData data = 2;
+}
+
+message GetCharacterAchievementListReq {
+  uint32 characterId = 1;
+}
+
+message GetCharacterAchievementListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.Achieve characterAchievementLst = 2;
+  repeated uint32 hasRewardedIds = 3;
+  bool isUnlockedPayment = 4;
+  uint32 characterId = 5;
+  repeated uint32 rewardedIdLst = 6;
+}
+
+message GetCharacterAchievementAwardReq {
+  uint32 characterId = 1;
+  uint32 rewardIndex = 2;
+}
+
+message GetCharacterAchievementAwardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  repeated uint32 rewardedIndexLst = 3;
+  uint32 characterId = 4;
+}
+
+message GetCharacterAchievementUnlockPaymentReq {
+  uint32 characterId = 1;
+}
+
+message GetCharacterAchievementUnlockPaymentRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail updateItem = 2;
+  bool isUnlock = 3;
+  uint32 characterId = 4;
+}
+
+message GetCharacterAchievementBadgeAwardReq {
+  uint32 characterId = 1;
+  uint32 achievementId = 2;
+}
+
+message GetCharacterAchievementBadgeAwardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail updateItems = 2;
+  repeated pb.Achieve achieves = 3;
+  repeated uint32 rewardedAchievementIdLst = 4;
+}
+
+message ChangeNickNameReq {
+  string nickName = 1;
+  string birthday = 2;
+}
+
+message ChangeNickNameRsp {
+  pb.StatusCode status = 1;
+  string nickName = 2;
+  repeated pb.ItemDetail items = 3;
+  int64 renameAllowTime = 4;
+}
+
+message ChangeSignReq {
+  string sign = 1;
+}
+
+message ChangeSignRsp {
+  pb.StatusCode status = 1;
+  string sign = 2;
+}
+
+message ChangeHeadReq {
+  uint32 head = 1;
+}
+
+message ChangeHeadRsp {
+  pb.StatusCode status = 1;
+  uint32 head = 2;
+}
+
+message ChangePhoneBackgroundReq {
+  uint32 phoneBackground = 1;
+}
+
+message ChangePhoneBackgroundRsp {
+  pb.StatusCode status = 1;
+  uint32 phoneBackground = 2;
+}
+
+message PlayerLevelExpNotice {
+  pb.StatusCode status = 1;
+  uint32 level = 2;
+  uint32 exp = 3;
+}
+
+message ChangePlayerSexReq {
+  pb.ESexType sex = 1;
+}
+
+message ChangePlayerSexRsp {
+  pb.StatusCode status = 1;
+  pb.ESexType sex = 2;
+}
+
+message WorldLevelAchieveListReq {
+}
+
+message WorldLevelAchieveListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.Achieve achieves = 2;
+  repeated uint32 unlockWorldLevels = 3;
+}
+
+message UnlockWorldLevelReq {
+  uint32 world_level = 1;
+}
+
+message UnlockWorldLevelRsp {
+  pb.StatusCode status = 1;
+  uint32 world_level = 2;
+}
+
+message ChangeWorldLevelReq {
+  uint32 world_level = 1;
+}
+
+message ChangeWorldLevelRsp {
+  pb.StatusCode status = 1;
+  uint32 world_level = 2;
+}
+
+message UnlockHeadListReq {
+}
+
+message UnlockHeadListRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 heads = 2;
+}
+
+message PlayerLevelRewardReq {
+  uint32 level = 1;
+}
+
+message PlayerLevelRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 level = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message ForbiddenInfoNotice {
+  pb.StatusCode status = 1;
+  pb.ForbiddenInfo forbiddenInfo = 2;
+}
+
+message ClientIFIxGMNotice {
+  pb.StatusCode status = 1;
+  string result = 2;
+}
+
+message SpeechRecyclingNotice {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+}
+
+message ChangePhoneCaseReq {
+  uint32 phoneCase = 1;
+}
+
+message ChangePhoneCaseRsp {
+  pb.StatusCode status = 1;
+  uint32 phoneCase = 2;
+}
+
+message FlagUnlockAddNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 flagIds = 2;
+}
+
+message FlagUnLockRemoveNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 flagIds = 2;
+}
+
+message TutorialReq {
+  uint32 tutorial_id = 1;
+  string tutorial_name = 2;
+}
+
+message TutorialRsp {
+  pb.StatusCode status = 1;
+}
+
+message PlayerUnlockFunctionNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 unlockFunctions = 2;
+}
+
+message PlayerAbilityListReq {
+}
+
+message PlayerAbilityListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerAbility abilityList = 2;
+}
+
+message PlayerAbilityLevelUpReq {
+  uint32 abilityId = 1;
+}
+
+message PlayerAbilityLevelUpRsp {
+  pb.StatusCode status = 1;
+  pb.PlayerAbility ability = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message PlayerAbilityUnlockNotice {
+  pb.StatusCode status = 1;
+  uint32 abilityId = 2;
+}
+
+message PlayerVitalityReq {
+}
+
+message PlayerVitalityRsp {
+  pb.StatusCode status = 1;
+  uint32 vitalityBuyNum = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message PlayerVitalityBuyReq {
+}
+
+message PlayerVitalityBuyRsp {
+  pb.StatusCode status = 1;
+  uint32 vitalityBuyNum = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message AbilityBadgeListReq {
+  uint32 sceneId = 1;
+}
+
+message AbilityBadgeListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.AbilityBadgePageInfo abilityBadgePages = 2;
+  repeated pb.Achieve abilityBadgeAchieves = 3;
+  repeated uint32 abilityBadgeRewardAchieveIds = 4;
+}
+
+message AbilityBadgePageBoxActiveReq {
+  uint32 page = 1;
+  uint32 boxId = 2;
+}
+
+message AbilityBadgePageBoxActiveRsp {
+  pb.StatusCode status = 1;
+  uint32 page = 2;
+  uint32 boxId = 3;
+  repeated pb.ItemDetail items = 4;
+}
+
+message AbilityBadgePageRewardReq {
+  uint32 page = 1;
+}
+
+message AbilityBadgePageRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 page = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message AbilityBadgeAchieveRewardReq {
+  repeated uint32 achieveIds = 1;
+}
+
+message AbilityBadgeAchieveRewardRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 achieveIds = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message UpdateTeamReq {
+  uint32 char1 = 1;
+  uint32 char2 = 2;
+  uint32 char3 = 3;
+}
+
+message UpdateTeamRsp {
+  pb.StatusCode status = 1;
+}
+
+message OutfitDyeUnlockIndexReq {
+  uint32 outfitId = 1;
+  uint32 index = 2;
+}
+
+message OutfitDyeUnlockIndexRsp {
+  pb.StatusCode status = 1;
+}
+
+message OutfitDyeReq {
+  uint32 outfitId = 1;
+  float uvy = 2;
+  uint32 pos = 3;
+  uint32 schemeIndex = 4;
+  uint32 addRateColorIndex = 5;
+  pb.PosColor specifyColor = 6;
+}
+
+message OutfitDyeRsp {
+  pb.StatusCode status = 1;
+  uint32 outfitId = 2;
+  pb.PosColor posColor = 3;
+  uint32 totalGuaranteeDyeNum = 4;
+}
+
+message OutfitPresetUpdateNotice {
+  pb.StatusCode status = 1;
+  repeated pb.Character chars = 2;
+}
+
+message OutfitColorantSelectReq {
+  uint32 outfitId = 1;
+  uint32 colorantItemId = 2;
+}
+
+message OutfitColorantSelectRsp {
+  pb.StatusCode status = 1;
+  optional pb.OutfitDyeParam param = 2;
+}
+
+message OutfitRandomColorReq {
+  uint32 outfitId = 1;
+  float uvy = 2;
+}
+
+message OutfitRandomColorRsp {
+  pb.StatusCode status = 1;
+  uint32 outfitId = 2;
+  pb.PosColor posColor = 3;
+}
+
+message OutFitDyeSaveReq {
+  uint32 outfitId = 1;
+  uint32 schemeIndex = 2;
+  uint32 pos = 3;
+  bool isSaveDyeResult = 4;
+}
+
+message OutFitDyeSaveRsp {
+  pb.StatusCode status = 1;
+  uint32 schemeIndex = 2;
+  pb.PosColor posColor = 3;
+  repeated pb.ItemDetail items = 4;
+  bool isSaveDyeResult = 5;
+}
+
+message OutfitPresetUpdateReq {
+  uint32 charId = 1;
+  pb.OutfitPreset preset = 2;
+}
+
+message OutfitPresetUpdateRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  pb.OutfitPreset preset = 3;
+}
+
+message OutfitPresetSwitchReq {
+  uint32 charId = 1;
+  uint32 usePresetIndex = 2;
+}
+
+message OutfitPresetSwitchRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  uint32 usePresetIndex = 3;
+}
+
+message OutfitHideSwitchReq {
+  uint32 charId = 1;
+  pb.OutfitHideInfo hideInfo = 2;
+}
+
+message OutfitHideSwitchRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  pb.OutfitHideInfo hideInfo = 3;
+}
+
+message UpdateCharacterAppearanceReq {
+  uint32 charId = 1;
+  pb.CharacterAppearance appearance = 2;
+}
+
+message UpdateCharacterAppearanceRsp {
+  pb.StatusCode status = 1;
+  uint32 charId = 2;
+  pb.CharacterAppearance appearance = 3;
+}
+
+message CharacterAppearanceUpdateNotice {
+  pb.StatusCode status = 1;
+  pb.CharacterAppearance appearance = 2;
+}
+
+message ShopInfoReq {
+  uint32 shopId = 1;
+}
+
+message ShopInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 shopId = 2;
+  repeated pb.ShopGrid grids = 3;
+}
+
+message ShopBuyReq {
+  uint32 shopId = 1;
+  uint32 gridId = 2;
+  uint32 buyTimes = 3;
+  uint32 itemId = 4;
+}
+
+message ShopBuyRsp {
+  pb.StatusCode status = 1;
+  uint32 shopId = 2;
+  pb.ShopGrid grids = 3;
+  repeated pb.ItemDetail items = 5;
+}
+
+message ShopRefreshNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 shopId = 2;
+}
+
+message PlaceFurnitureReq {
+  uint32 furnitureItemId = 1;
+  pb.Vector3 pos = 2;
+  pb.Vector3 rot = 3;
+  int64 furnitureId = 4;
+  uint32 layerNum = 5;
+}
+
+message PlaceFurnitureRsp {
+  pb.StatusCode status = 1;
+  pb.FurnitureDetailsInfo furnitureDetailsInfo = 2;
+}
+
+message TakeOutFurnitureReq {
+  int64 furnitureId = 1;
+  bool isPutInPackage = 2;
+}
+
+message TakeOutFurnitureRsp {
+  pb.StatusCode status = 1;
+  int64 furnitureId = 2;
+}
+
+message GetGardenInfoReq {
+}
+
+message GetGardenInfoRsp {
+  pb.StatusCode status = 1;
+  pb.GardenBaseInfo gardenInfo = 2;
+}
+
+message SwitchGardenStatusReq {
+  bool isOpen = 1;
+  string password = 2;
+}
+
+message SwitchGardenStatusRsp {
+  pb.StatusCode status = 1;
+  bool isOpen = 2;
+  string password = 3;
+  int64 password_expire_time = 4;
+}
+
+message DoLikesReq {
+}
+
+message DoLikesRsp {
+  pb.StatusCode status = 1;
+  uint32 leftLikeNums = 2;
+  int64 likeNums = 3;
+}
+
+message SceneGardenFurnitureUpdateNotice {
+  pb.StatusCode status = 1;
+  pb.FurnitureDetailsInfo furniture_info = 2;
+}
+
+message SceneGardenFurnitureRemoveNotice {
+  pb.StatusCode status = 1;
+  int64 furniture_id = 2;
+  uint32 item_id = 3;
+  repeated pb.ItemDetail updateItems = 4;
+}
+
+message WeaponInscriptionInlaidReq {
+  uint32 weaponInstanceId = 1;
+  uint32 inscriptionId = 2;
+}
+
+message WeaponInscriptionInlaidRsp {
+  pb.StatusCode status = 1;
+  repeated pb.WeaponInstance weaponInstances = 2;
+  repeated pb.Inscription inscriptions = 3;
+  repeated pb.ItemDetail items = 4;
+}
+
+message WeaponInscriptionRemoveReq {
+  uint32 weaponInstanceId = 1;
+}
+
+message WeaponInscriptionRemoveRsp {
+  pb.StatusCode status = 1;
+  uint32 weaponInstanceId = 2;
+}
+
+message ShopInitNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerShopInfo playerShop = 2;
+}
+
+message QuestDetail {
+  repeated pb.Chapter chapters = 1;
+  pb.DailyQuestBonus dailyQuestBonusDayLeft = 2;
+  pb.DailyQuestBonus dailyQuestBonusWeekLeft = 3;
+  pb.RandomQuestBonus randomQuestBonusLeft = 4;
+  repeated pb.Quest quests = 5;
+}
+
+message QuestNotice {
+  pb.StatusCode status = 1;
+  repeated pb.Quest quests = 2;
+  pb.DailyQuestBonus dailyQuestDayBonusInfo = 3;
+  pb.RandomQuestBonus randomQuestBonusInfo = 4;
+}
+
+message AchieveNotice {
+  pb.StatusCode status = 1;
+  repeated pb.Achieve achieves = 2;
+}
+
+message GmNotice {
+  pb.StatusCode status = 1;
+  repeated string notice = 2;
+  repeated pb.LanguageContext global_notice = 3;
+}
+
+message AcceptQuestReq {
+  uint32 questId = 1;
+  pb.EQuestType questType = 2;
+}
+
+message AcceptQuestRsp {
+  pb.StatusCode status = 1;
+  pb.Quest quest = 2;
+}
+
+message ClaimQuestRewardReq {
+  uint32 questId = 1;
+  pb.EQuestType questType = 2;
+}
+
+message ClaimQuestRewardRsp {
+  pb.StatusCode status = 1;
+  pb.Quest quest = 2;
+  repeated pb.ItemDetail items = 3;
+  pb.RandomQuestBonus randomQuestBonus = 4;
+}
+
+message FriendSearchReq {
+  string searchArgs = 1;
+}
+
+message FriendSearchRsp {
+  pb.StatusCode status = 1;
+  pb.PlayerBriefInfo data = 2;
+  pb.FriendStatus friendStatus = 3;
+}
+
+message FriendAddReq {
+  uint32 player_id = 1;
+}
+
+message FriendAddRsp {
+  pb.StatusCode status = 1;
+}
+
+message FriendDelReq {
+  uint32 player_id = 1;
+}
+
+message FriendDelRsp {
+  pb.StatusCode status = 1;
+}
+
+message FriendBlackReq {
+  uint32 player_id = 1;
+  bool isRemove = 2;
+}
+
+message FriendBlackRsp {
+  pb.StatusCode status = 1;
+}
+
+message FriendHandleReq {
+  uint32 player_id = 1;
+  bool isAgree = 2;
+}
+
+message FriendHandleRsp {
+  pb.StatusCode status = 1;
+}
+
+message FriendHandleNotice {
+  pb.StatusCode status = 1;
+  pb.FriendHandleType type = 2;
+  uint32 targetPlayerId = 3;
+}
+
+message FriendReq {
+  pb.FriendListType type = 1;
+}
+
+message FriendRsp {
+  pb.StatusCode status = 1;
+  repeated pb.FriendBriefInfo info = 2;
+}
+
+message FriendBriefInfo {
+  string alias = 1;
+  pb.PlayerBriefInfo info = 2;
+  uint32 friend_tag = 3;
+  uint32 friend_intimacy = 4;
+  uint32 friend_background = 5;
+}
+
+message CollectingReq {
+  uint32 itemId = 1;
+}
+
+message CollectingRsp {
+  pb.StatusCode status = 1;
+  repeated pb.CollectionData collections = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message CollectionRewardReq {
+  uint32 itemId = 1;
+}
+
+message CollectionRewardRsp {
+  pb.StatusCode status = 1;
+  pb.PBCollectionRewardData collectionRewardData = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message TreasureBoxOpenReq {
+  pb.TreasureBoxType boxType = 1;
+  uint32 treasureBoxIndex = 2;
+  pb.TreasureBoxLocType loc_type = 3;
+}
+
+message TreasureBoxOpenRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  int64 nextRefreshTime = 3;
+}
+
+message TreasureBoxPickupReq {
+  pb.TreasureBoxType boxType = 1;
+  uint32 boxIndex = 2;
+  int32 pickIndex = 3;
+  pb.TreasureBoxLocType loc_type = 4;
+}
+
+message TreasureBoxPickupRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message PickupReq {
+  uint32 dropItemIndex = 1;
+  int32 pickIndex = 2;
+}
+
+message PickupRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message GatherItem {
+  uint32 Index = 1;
+  int32 Reward = 2;
+  bool isLucky = 3;
+}
+
+message GroupGatherLimit {
+  uint32 gatherGroupId = 1;
+  pb.GatherLimit gatherLimit = 2;
+}
+
+message SceneGatherLimit {
+  uint32 sceneId = 1;
+  repeated pb.GatherLimit gatherLimits = 2;
+}
+
+message GatherReq {
+  pb.GatherItem gatherItem = 1;
+}
+
+message GatherRsp {
+  pb.StatusCode status = 1;
+  uint32 index = 2;
+  repeated pb.ItemDetail items = 3;
+  pb.GroupGatherLimit groupGatherLimit = 4;
+  pb.SceneGatherLimit sceneGatherLimit = 5;
+  uint32 itemLevel = 6;
+}
+
+message GatherSceneLimitRecoveryNotice {
+  pb.StatusCode status = 1;
+  repeated pb.SceneGatherLimit sceneGatherLimits = 2;
+}
+
+message GetAchieveGroupAwardReq {
+  uint32 groupId = 1;
+}
+
+message GetAchieveGroupAwardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message GetAchieveGroupListReq {
+}
+
+message GetAchieveGroupListRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 rewardedGroupIdLst = 2;
+}
+
+message GetOneAchieveAwardReq {
+  uint32 achieveId = 1;
+}
+
+message GetOneAchieveAwardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message GetAchieveOneGroupReq {
+  uint32 groupId = 1;
+}
+
+message GetAchieveOneGroupRsp {
+  pb.StatusCode status = 1;
+  pb.OneGroupAchieveInfo currentGroupAchieveInfo = 2;
+  bool isReward = 3;
+}
+
+message AchieveFinishNotice {
+  pb.StatusCode status = 1;
+  pb.FinishAchieveInfo finishInfo = 2;
+}
+
+message SetFriendExtInfoReq {
+  uint32 playerId = 1;
+  repeated pb.SetFriendExtInfoData data = 2;
+}
+
+message SetFriendExtInfoData {
+  uint32 type = 1;
+  string value = 3;
+  uint32 intValue = 4;
+}
+
+message SetFriendExtInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  repeated pb.SetFriendExtInfoData data = 3;
+}
+
+message SceneSitChairReq {
+  int64 chairId = 1;
+  int32 seatId = 2;
+  bool isSit = 3;
+}
+
+message SceneSitChairRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  int64 chairId = 3;
+  int32 seatId = 4;
+  bool isSit = 5;
+}
+
+message NpcTalkReq {
+  enum NpcTalkType {
+    NpcTalkType_Npc = 0;
+    NpcTalkType_Mechanism = 1;
+  }
+  uint32 id = 1;
+  pb.NpcTalkReq.NpcTalkType talkType = 2;
+}
+
+message NpcTalkRsp {
+  pb.StatusCode status = 1;
+}
+
+message ExploreInitReq {
+}
+
+message ExploreInitRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerExploreInfo explore = 2;
+  repeated pb.PlayerExploreInfo activityExplore = 3;
+}
+
+message ExploreReq {
+  uint32 exploreId = 1;
+  bool isActivity = 2;
+}
+
+message ExploreRsp {
+  pb.StatusCode status = 1;
+  bool isActivity = 2;
+  pb.PlayerExploreInfo explore = 3;
+}
+
+message ExploreQuickFinishReq {
+  uint32 exploreId = 1;
+  bool isActivity = 2;
+}
+
+message ExploreQuickFinishRsp {
+  pb.StatusCode status = 1;
+  bool isActivity = 2;
+  pb.PlayerExploreInfo explore = 3;
+}
+
+message ExploreRewardReq {
+  uint32 exploreId = 1;
+  bool isActivity = 2;
+}
+
+message ExploreRewardRsp {
+  pb.StatusCode status = 1;
+  bool isActivity = 2;
+  uint32 exploreId = 3;
+  pb.PlayerExploreInfo explore = 4;
+  repeated pb.ItemDetail rewardItem = 5;
+  uint32 intervalId = 7;
+}
+
+message ExploreCancelReq {
+  uint32 exploreId = 1;
+  bool isActivity = 2;
+}
+
+message ExploreCancelRsp {
+  pb.StatusCode status = 1;
+  uint32 exploreId = 2;
+  bool isActivity = 3;
+  pb.PlayerExploreInfo explore = 4;
+}
+
+message ExploreCollectRewardReq {
+  uint32 exploreId = 1;
+  bool isActivity = 2;
+}
+
+message ExploreCollectRewardRsp {
+  pb.StatusCode status = 1;
+  bool isActivity = 2;
+  uint32 exploreId = 3;
+  pb.PlayerExploreInfo explore = 4;
+  repeated pb.ItemDetail rewardItem = 5;
+}
+
+message IntervalChangeNotice {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  uint32 intervalId = 3;
+  int64 finishTime = 4;
+}
+
+message IntervalStartReq {
+}
+
+message IntervalStartRsp {
+  pb.StatusCode status = 1;
+  uint32 exploreId = 2;
+  int64 finishTime = 3;
+}
+
+message IntervalJoinReq {
+  uint32 friendId = 1;
+  string intervalParam = 2;
+}
+
+message IntervalJoinRsp {
+  pb.StatusCode status = 1;
+  string friendId = 2;
+  uint32 exploreId = 3;
+  int64 finishTime = 4;
+}
+
+message IntervalQuickReq {
+}
+
+message IntervalQuickRsp {
+  pb.StatusCode status = 1;
+  uint32 exploreId = 2;
+  int64 finishTime = 3;
+}
+
+message IntervalRewardReq {
+  uint32 friendId = 1;
+  string intervalParam = 2;
+}
+
+message IntervalRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 friendId = 2;
+  uint32 exploreId = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message FriendIntervalInitReq {
+}
+
+message FriendIntervalInitRsp {
+  pb.StatusCode status = 1;
+  repeated pb.IntervalInfo friendInfos = 2;
+  repeated pb.IntervalInfo joinInfos = 3;
+}
+
+message SelfIntervalInitReq {
+}
+
+message SelfIntervalInitRsp {
+  pb.StatusCode status = 1;
+  uint32 intervalId = 2;
+  int64 endTime = 3;
+  bool isStart = 4;
+  pb.IntervalInfo interval = 5;
+}
+
+message MonsterDeadReq {
+  uint32 monsterId = 1;
+  uint32 monsterIndex = 2;
+}
+
+message MonsterDeadRsp {
+  pb.StatusCode status = 1;
+  uint32 monsterIndex = 2;
+  pb.DropItem dropItem = 3;
+}
+
+message ManualListReq {
+}
+
+message ManualListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ManualFlag flags = 2;
+}
+
+message ManualFlagUnlockReq {
+  uint32 flagId = 1;
+}
+
+message ManualFlagUnlockRsp {
+  pb.StatusCode status = 1;
+  pb.ManualFlag flag = 2;
+}
+
+message ManualFlagRewardReq {
+  uint32 flagId = 1;
+}
+
+message ManualFlagRewardRsp {
+  pb.StatusCode status = 1;
+  pb.ManualFlag flag = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message SceneProcessListReq {
+}
+
+message SceneProcessListRsp {
+  pb.StatusCode status = 1;
+  repeated pb.SceneProcess sceneProcessList = 2;
+}
+
+message PlayerBuffNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerBuff player_buffs = 2;
+}
+
+message SupplyBoxInfoReq {
+}
+
+message SupplyBoxInfoRsp {
+  pb.StatusCode status = 1;
+  int64 nextRewardTime = 2;
+}
+
+message SupplyBoxRewardReq {
+}
+
+message SupplyBoxRewardRsp {
+  pb.StatusCode status = 1;
+  int64 nextRewardTime = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message AreaCloseReq {
+  uint32 areaId = 1;
+}
+
+message AreaCloseRsp {
+  pb.StatusCode status = 1;
+  pb.AreaData area = 2;
+}
+
+message AreaUnlockReq {
+  uint32 areaId = 1;
+}
+
+message AreaUnlockRsp {
+  pb.StatusCode status = 1;
+  pb.AreaData area = 2;
+}
+
+message AreaLevelUpReq {
+  uint32 areaId = 1;
+}
+
+message AreaLevelUpRsp {
+  pb.StatusCode status = 1;
+  pb.AreaData area = 2;
+  repeated pb.ItemDetail items = 3;
+  repeated pb.Achieve achieves = 4;
+}
+
+message AreaAchieveListReq {
+  uint32 areaId = 1;
+}
+
+message AreaAchieveListRsp {
+  pb.StatusCode status = 1;
+  uint32 areaId = 2;
+  repeated pb.Achieve achieves = 3;
+}
+
+message PopEmojiNotice {
+  pb.StatusCode status = 1;
+  uint32 emojiId = 2;
+  uint32 fromPlayerId = 3;
+}
+
+message PopEmojiReq {
+  uint32 emojiId = 1;
+}
+
+message PopEmojiRsp {
+  pb.StatusCode status = 1;
+}
+
+message PlaceCampFireReq {
+  pb.Vector3 pos = 1;
+  pb.Vector3 rot = 2;
+  uint32 actionId = 3;
+}
+
+message PlaceCampFireRsp {
+  pb.StatusCode status = 1;
+  pb.CampFire campFire = 2;
+}
+
+message PlaceCampFireNotice {
+  pb.StatusCode status = 1;
+  repeated pb.CampFire campFires = 2;
+}
+
+message SceneWeatherChangeNotice {
+  pb.StatusCode status = 1;
+  pb.WeatherType weatherType = 2;
+}
+
+message SceneInterActionPlayStatusReq {
+  pb.ScenePlayerActionStatus actionStatus = 1;
+  pb.InterActionPushType pushType = 2;
+}
+
+message SceneInterActionPlayStatusRsp {
+  pb.StatusCode status = 1;
+}
+
+message SceneInterActionPlayStatusNotice {
+  pb.StatusCode status = 1;
+  pb.ScenePlayerActionStatus actionStatus = 2;
+  pb.InterActionPushType pushType = 3;
+  uint32 playerId = 4;
+}
+
+message RemoveCampFireReq {
+  uint32 campFireId = 1;
+}
+
+message RemoveCampFireRsp {
+  pb.StatusCode status = 1;
+}
+
+message RemoveCampFireNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 campFireId = 2;
+}
+
+message ChangeChatChannelReq {
+  uint32 channel_id = 1;
+}
+
+message ChangeChatChannelRsp {
+  pb.StatusCode status = 1;
+  uint32 channel_id = 2;
+}
+
+message SendChatMsgReq {
+  pb.ChatChannelType type = 1;
+  uint32 playerId = 2;
+  string text = 3;
+  uint32 expression = 4;
+}
+
+message SendChatMsgRsp {
+  pb.StatusCode status = 1;
+  string text = 2;
+}
+
+message ChatMsgNotice {
+  pb.StatusCode status = 1;
+  pb.ChatChannelType type = 2;
+  pb.ChatMsgData msg = 3;
+}
+
+message ChatMsgRecordInitNotice {
+  pb.StatusCode status = 1;
+  pb.ChatChannelType type = 2;
+  repeated pb.ChatMsgData msg = 3;
+}
+
+message ChatUnLockExpressionNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 expressionId = 2;
+}
+
+message CollectVoiceRegionReq {
+  uint32 voiceId = 1;
+}
+
+message CollectVoiceRegionRsp {
+  pb.StatusCode status = 1;
+  uint32 voiceId = 2;
+}
+
+message CharacterDeadReq {
+  uint32 character_id = 1;
+}
+
+message CharacterDeadRsp {
+  pb.StatusCode status = 1;
+}
+
+message CharacterGatherWeaponUpdateReq {
+  uint32 character_id = 1;
+  uint32 weapon_id = 2;
+}
+
+message CharacterGatherWeaponUpdateRsp {
+  pb.StatusCode status = 1;
+}
+
+message EquipDisassembleReq {
+  repeated uint32 weaponIds = 1;
+  repeated uint32 armorIds = 2;
+}
+
+message EquipDisassembleRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  repeated pb.Character character = 3;
+  repeated uint32 weaponIds = 4;
+  repeated uint32 armorIds = 5;
+}
+
+message ItemUseReq {
+  uint32 itemId = 1;
+  uint32 num = 2;
+  uint32 chooseItemId = 3;
+}
+
+message ItemUseRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  uint32 dungeonId = 3;
+}
+
+message WeaponStrengthReq {
+  uint32 weaponInstanceId = 1;
+}
+
+message WeaponStrengthRsp {
+  pb.StatusCode status = 1;
+  uint32 weaponInstanceId = 2;
+  uint32 strengthLevel = 3;
+}
+
+message ArmorStrengthReq {
+  uint32 armorInstanceId = 2;
+}
+
+message ArmorStrengthRsp {
+  pb.StatusCode status = 1;
+  uint32 armorInstanceId = 2;
+  uint32 strengthLevel = 3;
+}
+
+message OtherPlayerInfoReq {
+  uint32 playerId = 1;
+}
+
+message OtherPlayerInfoRsp {
+  pb.StatusCode status = 1;
+  pb.PlayerBriefInfo otherInfo = 2;
+  pb.FriendStatus friendStatus = 3;
+  string alias = 4;
+  uint32 friend_tag = 5;
+  uint32 friend_intimacy = 6;
+  uint32 friend_background = 7;
+}
+
+message SendActionReq {
+  uint32 actionId = 1;
+}
+
+message SendActionRsp {
+  pb.StatusCode status = 1;
+}
+
+message SendActionNotice {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+  string fromPlayerName = 4;
+  bool isStudy = 5;
+  int64 endTime = 6;
+  uint32 multipleNeedCount = 8;
+}
+
+message SendActionStudyNotice {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+  string fromPlayerName = 4;
+  int64 endTime = 5;
+}
+
+message SendActionAddNotice {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+}
+
+message SendMultipleActionNotice {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+  int64 endTime = 4;
+}
+
+message MultipleActionAcceptReq {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+}
+
+message MultipleActionAcceptRsp {
+  pb.StatusCode status = 1;
+}
+
+message SendMultipleActionCompleteNotice {
+  pb.StatusCode status = 1;
+  uint32 actionId = 2;
+  uint32 fromPlayerId = 3;
+  repeated uint32 actionPlayerIds = 4;
+}
+
+message ActivityChangeNotice {
+  pb.StatusCode status = 1;
+  bool isOpen = 2;
+  repeated uint32 activityId = 3;
+}
+
+message ActivitySignInDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivitySignIn info = 2;
+}
+
+message ActivitySignInReq {
+  uint32 activityId = 1;
+  uint32 day = 2;
+}
+
+message ActivitySignInRsp {
+  pb.StatusCode status = 1;
+  uint32 day = 2;
+  uint32 rewardId = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message PlayerNotInSceneChannelNotice {
+  pb.StatusCode status = 1;
+  uint32 msg_id = 2;
+  uint32 packet_id = 3;
+}
+
+message ActivityQuestDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityQuest info = 2;
+}
+
+message ActivityQuestRewardReq {
+  uint32 activityId = 1;
+  uint32 param = 2;
+  bool isProgress = 3;
+}
+
+message ActivityQuestRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 param = 2;
+  uint32 rewardId = 3;
+  bool isProgress = 4;
+  repeated pb.ItemDetail rewards = 5;
+}
+
+message ActivityRegularDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityRegular info = 2;
+}
+
+message ActivityRegularRewardReq {
+  uint32 activityId = 1;
+  uint32 param = 2;
+  uint32 poolType = 3;
+}
+
+message ActivityRegularRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 param = 2;
+  uint32 poolType = 3;
+  repeated pb.ItemDetail rewards = 5;
+}
+
+message GetCollectItemIdsReq {
+}
+
+message GetCollectItemIdsRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 itemIds = 2;
+}
+
+message ClapReq {
+  bool isCancel = 1;
+  pb.Vector3 position = 2;
+  pb.Vector3 forward = 3;
+  uint32 movementId = 4;
+}
+
+message ClapRsp {
+  pb.StatusCode status = 1;
+  uint32 movementId = 2;
+  bool isCancel = 3;
+}
+
+message ClapResultNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 matchedPlayerIdLst = 2;
+  uint32 movementId = 3;
+}
+
+message ThrowDiceReq {
+  uint32 diceId = 1;
+  pb.Vector3 position = 2;
+  uint32 pips = 3;
+}
+
+message ThrowDiceRsp {
+  pb.StatusCode status = 1;
+}
+
+message ThrowDiceNotice {
+  pb.StatusCode status = 1;
+  pb.Vector3 position = 2;
+  uint32 pips = 3;
+  string playerName = 4;
+  uint32 diceId = 5;
+}
+
+message ThrowDiceResultNotice {
+  pb.StatusCode status = 1;
+  repeated pb.ThrowDiceResultListByZone zoneResultLst = 2;
+}
+
+message AchieveActionUnLockNotice {
+  pb.StatusCode status = 1;
+  repeated uint32 actionIdLst = 2;
+  map<uint32, int64> studyAction = 3;
+}
+
+message PrivateChatOfflineNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PrivateChatOffline offlineMsg = 2;
+}
+
+message PrivateChatMsgRecordReq {
+  uint32 targetPlayerId = 1;
+}
+
+message PrivateChatMsgRecordRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ChatMsgData msgRecord = 2;
+}
+
+message SystemNotice {
+  pb.StatusCode status = 1;
+  pb.SystemNoticeData notice = 2;
+}
+
+message PlayerTiredDropNotice {
+  pb.StatusCode status = 1;
+  pb.PlayerDropRateInfo dropRateInfo = 2;
+}
+
+message NewQuestionnaireNotice {
+  pb.StatusCode status = 1;
+  repeated pb.QuestionnaireBrief list = 2;
+}
+
+message CreatePayOrderReq {
+  uint32 shopId = 1;
+  uint32 gridId = 2;
+  string productName = 3;
+  string productDescription = 4;
+  string blibliPCSignParam = 5;
+  uint32 toPlayerId = 6;
+  uint32 poolId = 7;
+}
+
+message CreatePayOrderRsp {
+  pb.StatusCode status = 1;
+  string orderId = 2;
+  string resultStr = 3;
+}
+
+message PaySendGoodsNotice {
+  pb.StatusCode status = 1;
+  uint32 shopId = 2;
+  pb.ShopGrid grids = 3;
+  string orderId = 5;
+  repeated pb.ItemDetail items = 6;
+  uint32 toPlayerId = 7;
+}
+
+message PackNotShowNotice {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+}
+
+message AbyssSeasonNotice {
+  pb.StatusCode status = 1;
+  uint32 inProgressSeasonId = 2;
+}
+
+message AbyssInfoReq {
+}
+
+message AbyssInfoRsp {
+  pb.StatusCode status = 1;
+  pb.AbyssInfo abyssInfo = 2;
+  uint32 inProgressSeasonId = 3;
+}
+
+message AbyssQuestRewardReq {
+  uint32 seasonId = 1;
+  uint32 conditionId = 2;
+}
+
+message AbyssQuestRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message AbyssTeamUpdateReq {
+  pb.Team abyssTeam = 1;
+  uint32 dungeonId = 2;
+  uint32 teamIndex = 3;
+  pb.AbyssRankType bonus_type = 4;
+}
+
+message AbyssTeamUpdateRsp {
+  pb.StatusCode status = 1;
+}
+
+message AbyssTeamSwitchReq {
+  pb.AbyssRankType bonus_type = 1;
+}
+
+message AbyssTeamSwitchRsp {
+  pb.StatusCode status = 1;
+  pb.SceneTeam team = 2;
+}
+
+message AbyssFriendRankReq {
+  uint32 seasonId = 1;
+}
+
+message AbyssFriendRankInfo {
+  pb.PlayerBriefInfo playerInfo = 1;
+  pb.AbyssSeasonInfo abyssInfo = 2;
+}
+
+message AbyssFriendRankRsp {
+  pb.StatusCode status = 1;
+  repeated pb.AbyssFriendRankInfo rankList = 2;
+}
+
+message ActivityGiftRewardReq {
+  uint32 activityId = 1;
+  uint32 achieveId = 2;
+}
+
+message ActivityGiftRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message ActivityGiftDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityGift info = 2;
+  repeated pb.Achieve questInfoLst = 3;
+}
+
+message MonthCardNotice {
+  pb.StatusCode status = 1;
+  int64 over_due_time = 2;
+  bool isRewardToday = 3;
+}
+
+message CharacterBpBuyNotice {
+  pb.StatusCode status = 1;
+  uint32 characterId = 2;
+}
+
+message ActivityBattlePassBuyNotice {
+  pb.StatusCode status = 1;
+  uint32 activityBattlePassId = 2;
+  uint32 battlePassLv = 3;
+  uint32 totalExp = 4;
+  uint32 currentExp = 5;
+}
+
+message ActivityBattlePassBuyExpReq {
+  uint32 activityBattlePassId = 2;
+}
+
+message ActivityBattlePassBuyExpRsp {
+  pb.StatusCode status = 1;
+  uint32 activityBattlePassId = 2;
+  uint32 battlePassLv = 3;
+  uint32 totalExp = 4;
+  uint32 currentExp = 5;
+}
+
+message GetActivityBattlePassLevelRewardReq {
+  uint32 activityBattlePassId = 2;
+  uint32 level = 3;
+  bool isGetFreeReward = 4;
+}
+
+message GetActivityBattlePassLevelRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message GetActivityBattlePassQuestRewardReq {
+  uint32 activityBattlePassId = 1;
+  uint32 achieveId = 2;
+}
+
+message GetActivityBattlePassQuestRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 addExp = 2;
+  uint32 currentLv = 3;
+  uint32 currentWeekExp = 4;
+  uint32 currentTotalExp = 5;
+  uint32 currentExp = 6;
+}
+
+message ActivityBattlePassInfoNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityBattlePass info = 2;
+  repeated pb.Achieve questInfoLst = 3;
+}
+
+message ActivityGiftBuyNotice {
+  pb.StatusCode status = 1;
+  uint32 activityGiftId = 2;
+}
+
+message UseRedemptionCodeReq {
+  string code = 1;
+}
+
+message UseRedemptionCodeRsp {
+  pb.StatusCode status = 1;
+  string code = 2;
+  repeated pb.ItemDetail rewards = 3;
+}
+
+message FireworksStartNotice {
+  pb.StatusCode status = 1;
+  pb.FireworksInfo fireworksInfo = 2;
+}
+
+message ReportReq {
+  pb.ReportStatus report_status = 1;
+  pb.ChatChannelType chat_channel = 2;
+  uint32 reported_player_id = 3;
+  string reported_role_name = 4;
+  int32 reported_role_level = 5;
+  string reason = 6;
+  string chat_content = 7;
+  int64 code = 8;
+}
+
+message ReportRsp {
+  pb.StatusCode status = 1;
+}
+
+message ClientLogAuthReq {
+  uint32 player_id = 1;
+  string log_server_token = 2;
+  string device_id = 3;
+  string os = 4;
+  string os_version = 5;
+  string app_version = 6;
+  string network_type = 7;
+  int64 game_launch_time = 8;
+  string device_model = 9;
+}
+
+message ClientLogAuthRsp {
+  pb.StatusCode status = 1;
+}
+
+message ClientLogMessageReq {
+  repeated pb.ClientLogMessage logs = 1;
+  repeated string remove_template_hash = 2;
+}
+
+message ClientLogMessage {
+  uint32 client_log_seq_id = 1;
+  string log_template = 2;
+  string log_template_hash = 3;
+  pb.ClientLogLevel log_level = 4;
+  int64 client_time_ms = 5;
+  int32 channel = 6;
+  repeated pb.CommonParam params = 7;
+}
+
+message ClientLogMessageRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ClientLogMessage logs = 2;
+  repeated string remove_template_hash = 3;
+}
+
+message GardenLikeRecordReq {
+}
+
+message GardenLikeRecordRsp {
+  pb.StatusCode status = 1;
+  repeated pb.GardenLikeRecordInfo record = 2;
+}
+
+message GardenLikeRecordInfo {
+  uint32 playerId = 1;
+  string name = 2;
+  uint32 head = 3;
+  uint32 like_num = 4;
+  string sign = 5;
+  uint32 team_leader_badge = 6;
+}
+
+message OptionalUpPoolItemReq {
+  uint32 gacha_id = 1;
+  uint32 poo_id = 2;
+  uint32 item_id = 3;
+}
+
+message OptionalUpPoolItemRsp {
+  pb.StatusCode status = 1;
+  pb.GachaInfo info = 2;
+}
+
+message ActionStudyReq {
+  uint32 playerId = 1;
+  uint32 actionId = 2;
+}
+
+message ActionStudyRsp {
+  pb.StatusCode status = 1;
+}
+
+message ActionStudyNotice {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  string name = 3;
+  uint32 actionId = 4;
+}
+
+message CharacterReviveReq {
+  uint32 character_id = 1;
+}
+
+message CharacterReviveRsp {
+  pb.StatusCode status = 1;
+}
+
+message QuestionnaireRemoveNotice {
+  pb.StatusCode status = 1;
+  uint32 id = 2;
+}
+
+message ChangeChatChannelNotice {
+  pb.StatusCode status = 1;
+  uint32 channel_id = 2;
+}
+
+message ActivityInviteNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityInviteData info = 2;
+}
+
+message ActivityInviteRewardClaimReq {
+  uint32 activity_id = 1;
+  uint32 condition_id = 2;
+}
+
+message ActivityInviteRewardClaimRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  uint32 condition_id = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message InviteCodeUseReq {
+  string code = 1;
+}
+
+message InviteCodeUseRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message ActivityInviteCountUpdateNotice {
+  pb.StatusCode status = 1;
+  uint32 invited_total = 2;
+  map<uint32, uint32> invited_count = 3;
+}
+
+message AccountNameBindingCancelReq {
+}
+
+message AccountNameBindingCancelRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+}
+
+message GenericGameAReq {
+  uint32 generic_msg_id = 1;
+  repeated pb.CommonParam params = 2;
+  map<string, string> param_map = 3;
+}
+
+message GenericGameARsp {
+  pb.StatusCode status = 1;
+  uint32 generic_msg_id = 2;
+  repeated pb.CommonParam params = 3;
+  map<string, string> param_map = 4;
+}
+
+message GenericGameBReq {
+  uint32 generic_msg_id = 1;
+  repeated pb.CommonParam params = 2;
+  map<string, string> param_map = 3;
+}
+
+message GenericGameBRsp {
+  pb.StatusCode status = 1;
+  uint32 generic_msg_id = 2;
+  repeated pb.CommonParam params = 3;
+  map<string, string> param_map = 4;
+}
+
+message GenericSceneAReq {
+  uint32 generic_msg_id = 1;
+  repeated pb.CommonParam params = 2;
+  map<string, string> param_map = 3;
+}
+
+message GenericSceneARsp {
+  pb.StatusCode status = 1;
+  uint32 generic_msg_id = 2;
+  repeated pb.CommonParam params = 3;
+  map<string, string> param_map = 4;
+}
+
+message GenericSceneBReq {
+  uint32 generic_msg_id = 1;
+  repeated pb.CommonParam params = 2;
+  map<string, string> param_map = 3;
+}
+
+message GenericSceneBRsp {
+  pb.StatusCode status = 1;
+  uint32 generic_msg_id = 2;
+  repeated pb.CommonParam params = 3;
+  map<string, string> param_map = 4;
+}
+
+message MonthCardRewardReq {
+}
+
+message MonthCardRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 monthCardRewardDays = 2;
+}
+
+message FurnitureItemChangeNotice {
+  pb.StatusCode status = 1;
+  pb.BaseItem furnitureItemInfo = 2;
+}
+
+message ChangeIsHideBirthdayReq {
+}
+
+message ChangeIsHideBirthdayRsp {
+  pb.StatusCode status = 1;
+}
+
+message TransmitSceneReq {
+  uint32 friend_id = 1;
+}
+
+message TransmitSceneRsp {
+  pb.StatusCode status = 1;
+  uint32 scene_id = 2;
+  uint32 channel_id = 3;
+}
+
+message ChangeHideTypeReq {
+  pb.HideType hide_type = 1;
+}
+
+message ChangeHideTypeRsp {
+  pb.StatusCode status = 1;
+  uint32 hide_value = 2;
+}
+
+message GameRefreshNotice {
+  pb.StatusCode status = 1;
+}
+
+message MPTeamCreateReq {
+  string team_name = 1;
+  uint32 mode_id = 2;
+  uint32 sub_mode_id = 3;
+  uint32 character_id = 4;
+}
+
+message MPTeamCreateRsp {
+  pb.StatusCode status = 1;
+  pb.MPTeamDetail team_detail = 2;
+}
+
+message MPSwapCharacterReq {
+  uint32 character_id = 1;
+}
+
+message MPSwapCharacterRsp {
+  pb.StatusCode status = 1;
+  pb.MPPlayerInfo new_info = 2;
+}
+
+message MPBeaconActionReq {
+  pb.MPBeaconAction action = 1;
+  pb.Vector3 position = 2;
+  pb.Vector3 rotation = 3;
+}
+
+message MPBeaconActionRsp {
+  pb.StatusCode status = 1;
+  pb.MPBeacon beacon = 2;
+  uint32 team_id = 3;
+}
+
+message MPTeamBeaconNotice {
+  pb.StatusCode status = 1;
+  pb.MPBeacon beacon = 2;
+  uint32 team_id = 3;
+}
+
+message MPTeamGameModeChangeReq {
+  uint32 mode_id = 1;
+  uint32 sub_mode_id = 2;
+}
+
+message MPTeamGameModeChangeRsp {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  pb.MPGameModeInfo game_mode = 3;
+}
+
+message MPTeamGameModeChangeNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  pb.MPGameModeInfo game_mode = 3;
+}
+
+message MPTeamInfoReq {
+  uint32 team_id = 1;
+}
+
+message MPTeamInfoRsp {
+  pb.StatusCode status = 1;
+  pb.MPTeamDetail team_detail = 2;
+}
+
+message SceneMPBeaconNotice {
+  pb.StatusCode status = 1;
+  map<uint32, pb.MPBeacon> beacons = 2;
+}
+
+message MPBeaconCanStartNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  bool can_start = 3;
+}
+
+message MPGameStartReq {
+}
+
+message MPGameStartRsp {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message MPTeamRenameReq {
+  string new_name = 1;
+}
+
+message MPTeamRenameRsp {
+  pb.StatusCode status = 1;
+  string new_name = 2;
+  uint32 team_id = 3;
+}
+
+message MPTeamInviteReq {
+  uint32 target_id = 1;
+}
+
+message MPTeamInviteRsp {
+  pb.StatusCode status = 1;
+}
+
+message MPTeamJoinReq {
+  uint32 team_id = 1;
+  uint32 character_id = 2;
+}
+
+message MPTeamJoinRsp {
+  pb.StatusCode status = 1;
+  pb.MPTeamDetail team_detail = 2;
+}
+
+message MPTeamQuitReq {
+}
+
+message MPTeamQuitRsp {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message MPTeamKickMemberReq {
+  uint32 target_id = 1;
+}
+
+message MPTeamKickMemberRsp {
+  pb.StatusCode status = 1;
+  uint32 target_id = 2;
+}
+
+message MPTeamDismissReq {
+}
+
+message MPTeamDismissRsp {
+  pb.StatusCode status = 1;
+}
+
+message MPTeamDismissNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message MPTeamInviteNotice {
+  pb.StatusCode status = 1;
+  uint32 inviter = 2;
+  pb.MPTeamBase team_base = 3;
+}
+
+message MPTeamPlayerKickedNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message PlayerNotInMPTeamNotice {
+  pb.StatusCode status = 1;
+  uint32 msg_id = 2;
+  uint32 packet_id = 3;
+}
+
+message MPTeamMemberNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  pb.MPTeamMembers members = 3;
+}
+
+message MPTeamRenameNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  string team_name = 3;
+}
+
+message PlayerMPGameNotice {
+  pb.StatusCode status = 1;
+  pb.MPTeamDetail m_p_team = 2;
+  pb.MPPlayRoomInfo m_p_room = 3;
+  pb.MPBeacon beacon = 4;
+}
+
+message MPRoomAssignHostNotice {
+  pb.StatusCode status = 1;
+  uint32 room_id = 2;
+}
+
+message MPRoomDismissNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message MPRoomEnterNotice {
+  pb.StatusCode status = 1;
+  pb.MPPlayRoomInfo room_info = 2;
+  pb.MPGameModeInfo game_mode_info = 3;
+}
+
+message MPBeaconPlayerReadyReq {
+  uint32 team_id = 1;
+  bool is_ready = 2;
+}
+
+message MPBeaconPlayerReadyRsp {
+  pb.StatusCode status = 1;
+}
+
+message MPPlayRoomEventReq {
+  repeated pb.MPPlayRoomEvent events = 1;
+}
+
+message MPPlayRoomEventRsp {
+  pb.StatusCode status = 1;
+}
+
+message MPPlayRoomEvent {
+  int32 event_type = 1;
+  int32 id = 2;
+  int64 time = 3;
+  uint32 player_id = 4;
+  int32 play_mode = 5;
+  int64 game_start_time = 6;
+  pb.GenericParam generic_param = 7;
+  int32 star = 8;
+  uint32 count = 9;
+}
+
+message MPPlayRoomEventNotice {
+  pb.StatusCode status = 1;
+  repeated pb.MPPlayRoomEvent events = 2;
+}
+
+message MPPlayRoomRankDestroyObject {
+  uint32 player_id = 1;
+  uint32 count = 2;
+}
+
+message MPPlayRoomRankMagicPlatform {
+  uint32 player_id = 1;
+  int64 time = 2;
+}
+
+message MPPlayRoomRankCollapseObject {
+  uint32 player_id = 1;
+  uint32 count = 2;
+}
+
+message MPRoomRankSinkObjectPlayer {
+  uint32 player_id = 1;
+  uint32 score = 2;
+}
+
+message MPRoomRankSinkObjectSide {
+  uint32 side_id = 1;
+  pb.EMPPVPResult result = 2;
+  repeated pb.MPRoomRankSinkObjectPlayer players = 3;
+}
+
+message MPRoomRankSinkObject {
+  repeated pb.MPRoomRankSinkObjectSide sides = 1;
+}
+
+message MPPlayRoomRankInfo {
+  int32 star = 1;
+  repeated pb.MPPlayRoomRankDestroyObject destroy_object = 2;
+  repeated pb.MPPlayRoomRankMagicPlatform magic_platform = 3;
+  repeated pb.MPPlayRoomRankCollapseObject collapse_object = 5;
+  pb.MPRoomRankSinkObject sink_object = 4;
+}
+
+message MPPlayRoomInfo {
+  bool is_ready = 1;
+  int64 game_start_time = 2;
+  pb.MPPlayRoomInfoDestroyObject destroy_object = 3;
+  pb.MPPlayRoomInfoMagicPlatform magic_platform = 4;
+  pb.MPPlayRoomInfoSinkObject sink_object = 5;
+}
+
+message MPPlayRoomInfoDestroyObject {
+  repeated int32 remain_object_list = 1;
+}
+
+message MPPlayRoomInfoMagicPlatform {
+  repeated int32 show_platform_list = 1;
+  repeated uint32 finished_player_list = 2;
+}
+
+message MPSinkObjectSideInfo {
+  uint32 side_id = 1;
+  map<uint32, uint32> players = 2;
+  uint32 hits_to_sink = 3;
+  uint32 hit_taken = 4;
+}
+
+message MPPlayRoomInfoSinkObject {
+  repeated pb.MPSinkObjectSideInfo sides = 1;
+  uint32 projectile_count = 2;
+}
+
+message MPPlayRoomReadyReq {
+  bool ready = 1;
+}
+
+message MPPlayRoomReadyRsp {
+  pb.StatusCode status = 1;
+}
+
+message HandingFurnitureReq {
+  uint32 itemId = 1;
+}
+
+message HandingFurnitureRsp {
+  pb.StatusCode status = 1;
+  int64 furnitureId = 2;
+}
+
+message TakeOutHandingFurnitureReq {
+  int64 furnitureId = 1;
+}
+
+message TakeOutHandingFurnitureRsp {
+  pb.StatusCode status = 1;
+  int64 furnitureId = 2;
+}
+
+message SceneTransmitReq {
+  uint32 player_id = 1;
+}
+
+message SceneTransmitRsp {
+  pb.StatusCode status = 1;
+  uint32 scene_id = 2;
+  uint32 channel_id = 3;
+  uint32 channel_label = 4;
+}
+
+message MPPlayRoomSettlementNotice {
+  pb.StatusCode status = 1;
+  pb.MPPlayRoomRankInfo rank = 2;
+  uint32 gameplayId = 3;
+  int32 play_mode = 4;
+  repeated pb.ItemDetail rewards = 5;
+  repeated pb.ItemDetail extraRewards = 6;
+  int64 total_consume_time = 7;
+}
+
+message MPPlayRoomRewardInfoReq {
+}
+
+message MPPlayRoomRewardInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 score_day_remain = 2;
+  uint32 score_week_remain = 3;
+  uint32 extra_bonus_day_remain = 4;
+  uint32 extra_bonus_week_remain = 5;
+  uint32 extra_mag_day_remain = 6;
+  uint32 extra_mag_week_remain = 7;
+}
+
+message MPPlayRoomExitReq {
+}
+
+message MPPlayRoomExitRsp {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+}
+
+message MPPlayRoomExitNotice {
+  pb.StatusCode status = 1;
+  uint32 team_id = 2;
+  uint32 player_id = 3;
+}
+
+message UploadFGBytesNotice {
+  pb.StatusCode status = 1;
+}
+
+message UploadFGBytesReq {
+  bytes info = 1;
+}
+
+message UploadFGBytesRsp {
+  pb.StatusCode status = 1;
+}
+
+message BuyGameCoinReq {
+  uint32 buy_count = 1;
+}
+
+message BuyGameCoinRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail itemDetails = 2;
+}
+
+message FreezePlayerActionNotice {
+  pb.StatusCode status = 1;
+  uint32 verification_code = 2;
+}
+
+message UnfreezePlayerActionReq {
+  uint32 verification_code = 1;
+}
+
+message UnfreezePlayerActionRsp {
+  pb.StatusCode status = 1;
+}
+
+message UploadPhotoShareReq {
+  bytes file = 1;
+  string title = 2;
+  string tag1 = 3;
+  string tag2 = 4;
+  pb.CameraParameters camera_param = 5;
+  bool is_activity = 6;
+  string tag3 = 7;
+}
+
+message UploadPhotoShareRsp {
+  pb.StatusCode status = 1;
+  pb.PhotoDetailInfo info = 2;
+}
+
+message ChangePhotoShareTitleReq {
+  int64 code = 1;
+  string title = 2;
+  string tag1 = 3;
+  string tag2 = 4;
+}
+
+message ChangePhotoShareTitleRsp {
+  pb.StatusCode status = 1;
+  string title = 2;
+  string tag1 = 3;
+  string tag2 = 4;
+}
+
+message PhotoShareSearchReq {
+  pb.PhotoSearchType search_type = 1;
+  pb.PhotoSearchTextType text_type = 2;
+  string text = 3;
+  uint32 startIndex = 4;
+  uint32 endIndex = 5;
+}
+
+message PhotoShareSearchRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PhotoPreviewInfo photos = 2;
+  uint32 totalNum = 3;
+  uint32 endIndex = 4;
+  uint32 todayUploadLimit = 5;
+  repeated pb.PhotoPreviewInfo activity_photos = 6;
+  uint32 uploadMaxNum = 7;
+}
+
+message PhotoShareDetailReq {
+  int64 code = 1;
+  pb.PhotoSearchType search_type = 2;
+}
+
+message PhotoShareDetailRsp {
+  pb.StatusCode status = 1;
+  pb.PhotoDetailInfo info = 2;
+}
+
+message OperatePhotoShareReq {
+  int64 code = 1;
+  pb.PhotoOperateType operate_type = 2;
+  uint32 activity_id = 3;
+}
+
+message OperatePhotoShareRsp {
+  pb.StatusCode status = 1;
+  int64 code = 2;
+}
+
+message PhotoShareCopyFashionDyeReq {
+  int64 code = 1;
+  pb.PhotoShareOutfit outfit = 2;
+  uint32 activity_id = 3;
+}
+
+message PhotoShareCopyFashionDyeRsp {
+  pb.StatusCode status = 1;
+}
+
+message PhotoSharePaymentAddUploadGridReq {
+}
+
+message PhotoSharePaymentAddUploadGridRsp {
+  pb.StatusCode status = 1;
+}
+
+message GetExpressAddressReq {
+}
+
+message GetExpressAddressRsp {
+  pb.StatusCode status = 1;
+  string name = 2;
+  string phone = 3;
+  string address = 4;
+  repeated pb.BaseItem items = 5;
+  string orderNo = 6;
+}
+
+message UploadExpressAddressReq {
+  string name = 1;
+  string phone = 2;
+  string address = 3;
+  repeated pb.BaseItem items = 4;
+}
+
+message UploadExpressAddressRsp {
+  pb.StatusCode status = 1;
+  repeated pb.BaseItem items = 2;
+  string orderNo = 3;
+}
+
+message CollectMoonReq {
+  uint32 moonId = 1;
+}
+
+message CollectMoonRsp {
+  pb.StatusCode status = 1;
+  uint32 moonId = 2;
+  repeated pb.ItemDetail rewards = 3;
+}
+
+message GetCollectMoonInfoReq {
+  uint32 sceneId = 1;
+}
+
+message EmotionMoonInfo {
+  uint32 moonId = 1;
+  bool interacted = 2;
+}
+
+message GetCollectMoonInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 sceneId = 2;
+  repeated uint32 collectedMoonIds = 3;
+  repeated pb.EmotionMoonInfo emotionMoons = 4;
+}
+
+message CollectMoonInfoUpdateNotice {
+  pb.StatusCode status = 1;
+}
+
+message EmotionMoonInteractReq {
+  uint32 emotionMoonId = 1;
+}
+
+message EmotionMoonInteractRsp {
+  pb.StatusCode status = 1;
+  pb.EmotionMoonInfo info = 2;
+}
+
+message BlessTreeNotice {
+  pb.StatusCode status = 1;
+  map<uint32, pb.PlayerBlessTreeInfo> tress = 2;
+}
+
+message BlessTreeReq {
+  uint32 defId = 1;
+}
+
+message BlessTreeRsp {
+  pb.StatusCode status = 1;
+  uint32 defId = 2;
+  pb.PlayerBlessTreeInfo tress = 3;
+}
+
+message BlessTreeUnlockReq {
+  uint32 defId = 1;
+  uint32 treeId = 2;
+}
+
+message BlessTreeUnlockRsp {
+  pb.StatusCode status = 1;
+  uint32 defId = 2;
+  uint32 treeId = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message DailyTaskUpdateNotice {
+  pb.StatusCode status = 1;
+  map<uint32, uint32> tasks = 2;
+  uint32 today_converted = 3;
+  uint32 exchange_times_left = 4;
+  uint32 progress = 5;
+}
+
+message DailyTaskExchangeReq {
+  bool exchange_all = 1;
+}
+
+message DailyTaskExchangeRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+  uint32 today_converted = 3;
+  uint32 exchange_times_left = 4;
+}
+
+message MPGameWeaponUpdateNotice {
+  pb.StatusCode status = 1;
+  uint32 instance_id = 2;
+}
+
+message GardenFurnitureRemoveAllReq {
+}
+
+message GardenFurnitureRemoveAllRsp {
+  pb.StatusCode status = 1;
+}
+
+message GardenFurnitureBatchUpdateNotice {
+  pb.StatusCode status = 1;
+  uint32 player_id = 2;
+  uint32 furniturePointNum = 3;
+  repeated pb.FurnitureDetailsInfo new_furniture_list = 4;
+}
+
+message GardenFurnitureSaveReq {
+  uint32 scheme_id = 1;
+}
+
+message GardenFurnitureSaveRsp {
+  pb.StatusCode status = 1;
+  uint32 scheme_id = 2;
+}
+
+message GardenFurnitureApplySchemeReq {
+  uint32 scheme_id = 1;
+}
+
+message GardenFurnitureApplySchemeRsp {
+  pb.StatusCode status = 1;
+  uint32 scheme_id = 2;
+}
+
+message GardenSchemeFurnitureListReq {
+  uint32 scheme_id = 1;
+}
+
+message GardenSchemeFurnitureListRsp {
+  pb.StatusCode status = 1;
+  uint32 scheme_id = 2;
+  repeated uint32 furnitureItemId = 3;
+}
+
+message GardenFurnitureSchemeSetNameReq {
+  uint32 scheme_id = 1;
+  string name = 2;
+}
+
+message GardenFurnitureSchemeSetNameRsp {
+  pb.StatusCode status = 1;
+  uint32 scheme_id = 2;
+  string name = 3;
+}
+
+message GardenFurnitureSchemeReq {
+}
+
+message GardenFurnitureSchemeRsp {
+  pb.StatusCode status = 1;
+  map<uint32, string> schemes = 2;
+}
+
+message GardenPlaceCharacterReq {
+  uint32 character_id = 1;
+  int64 furniture_id = 2;
+  int32 seat_id = 3;
+  bool is_remove = 4;
+}
+
+message GardenPlaceCharacterRsp {
+  pb.StatusCode status = 1;
+  uint32 character_id = 2;
+  int64 furniture_id = 3;
+  int32 seat_id = 4;
+  bool is_remove = 5;
+}
+
+message GardenPlaceCharacterNotice {
+  pb.StatusCode status = 1;
+  pb.ScenePlacedCharacter character = 2;
+  uint32 remove_character_id = 3;
+}
+
+message GMRecommendChannelNotice {
+  pb.StatusCode status = 1;
+  repeated pb.GMRecommendChannel channel_list = 2;
+}
+
+message UpdatePlayerAppearanceReq {
+  pb.PlayerAppearance appearance = 1;
+}
+
+message UpdatePlayerAppearanceRsp {
+  pb.StatusCode status = 1;
+  pb.PlayerAppearance appearance = 2;
+}
+
+message ActivityTurntableDataNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityTurntable activities = 2;
+}
+
+message ActivityTurntableDrawReq {
+  uint32 activity_id = 1;
+  uint32 draw_times = 2;
+}
+
+message ActivityTurntableDrawRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  repeated uint32 rewardIndexes = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message ActivityTurntableRecordReq {
+  uint32 activity_id = 1;
+  uint32 page = 2;
+}
+
+message ActivityTurntableRecordRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  uint32 page = 3;
+  uint32 totalPage = 4;
+  repeated pb.TurntableDrawRecord records = 5;
+}
+
+message AbyssServerRankNotice {
+  pb.StatusCode status = 1;
+  uint32 rank = 2;
+}
+
+message UseItemFriendIntimacyReq {
+  uint32 item_id = 1;
+  uint32 friend_id = 2;
+}
+
+message UseItemFriendIntimacyRsp {
+  pb.StatusCode status = 1;
+  uint32 friend_id = 2;
+  uint32 intimacy = 3;
+}
+
+message IntimacyGiftDayCountNotice {
+  pb.StatusCode status = 1;
+  uint32 count = 2;
+}
+
+message AbyssAllServerRankReq {
+  uint32 seasonId = 1;
+  pb.AbyssRankType bonus_type = 2;
+}
+
+message AbyssAllServerRankInfo {
+  uint32 seasonId = 1;
+  uint32 totalTime = 2;
+  pb.PlayerBriefInfo playerInfo = 5;
+}
+
+message AbyssAllServerRankRsp {
+  pb.StatusCode status = 1;
+  repeated pb.AbyssAllServerRankInfo rankList = 2;
+}
+
+message ChangeMusicalItemReq {
+  pb.MusicalItemSource source = 1;
+  int64 musical_item_instance_id = 2;
+}
+
+message ChangeMusicalItemRsp {
+  pb.StatusCode status = 1;
+  pb.MusicalItemSource source = 2;
+  int64 musical_item_instance_id = 3;
+  uint32 musical_item_id = 4;
+}
+
+message PlayMusicNoteReq {
+  uint32 music_note_id = 1;
+  uint32 join_player_id = 2;
+}
+
+message PlayMusicNoteRsp {
+  pb.StatusCode status = 1;
+  uint32 player_id = 2;
+  uint32 music_note_id = 3;
+  int64 start_time = 4;
+}
+
+message WishListOperateReq {
+  pb.WishListOperateType operateType = 1;
+  uint32 shopId = 2;
+  uint32 gridId = 3;
+}
+
+message WishListOperateRsp {
+  pb.StatusCode status = 1;
+  pb.WishListOperateType operateType = 2;
+  uint32 shopId = 3;
+  uint32 gridId = 4;
+  uint32 poolId = 5;
+}
+
+message WishListByShopIdReq {
+  uint32 shopId = 1;
+  uint32 gridId = 2;
+}
+
+message WishListByShopIdRsp {
+  pb.StatusCode status = 1;
+  repeated pb.FriendBriefInfo info = 2;
+  uint32 weekSendCount = 3;
+}
+
+message WishListByFriendIdReq {
+  uint32 playerId = 1;
+}
+
+message WishListByFriendIdRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  repeated pb.WishListInfo wishList = 3;
+  uint32 weekSendCount = 4;
+}
+
+message WishListBuyNotice {
+  pb.StatusCode status = 1;
+  uint32 shopId = 2;
+  pb.ShopGrid grids = 3;
+}
+
+message WishListBuyReq {
+  uint32 playerId = 1;
+  pb.WishListInfo info = 2;
+}
+
+message WishListBuyRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  pb.WishListInfo info = 3;
+  uint32 weekSendCount = 4;
+}
+
+message SPOperateReq {
+  pb.SPOperateType operateType = 1;
+  string password = 2;
+  string old_password = 3;
+}
+
+message SPOperateRsp {
+  pb.StatusCode status = 1;
+  pb.SPOperateType operateType = 2;
+  bool sp_open_status = 3;
+  bool sp_check_status = 4;
+}
+
+message BossRushInfoReq {
+  uint32 season_id = 1;
+}
+
+message BossRushInfoRsp {
+  pb.StatusCode status = 1;
+  pb.BossRushInfo info = 2;
+}
+
+message BossRushStartChallengeReq {
+  uint32 season_id = 1;
+  int32 stage_index = 2;
+}
+
+message BossRushStartChallengeRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+  pb.BossRushStageInfo stage_info = 3;
+}
+
+message BossRushEnterStageReq {
+  uint32 season_id = 1;
+  repeated uint32 characters = 2;
+}
+
+message BossRushEnterStageRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+  pb.BossRushStageBattleInfo battle_info = 3;
+}
+
+message BossRushStartBattleReq {
+  uint32 season_id = 1;
+}
+
+message BossRushStartBattleRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+  int32 stage_index = 3;
+  int64 battle_start_time = 4;
+}
+
+message BossRushLeaveStageReq {
+  uint32 season_id = 1;
+  uint64 total_damage_hp = 2;
+  bool win = 3;
+  pb.BossRushStageBattleInfo battle_info = 4;
+}
+
+message BossRushLeaveStageRsp {
+  pb.StatusCode status = 1;
+  uint64 stage_best_score = 2;
+  uint64 best_total_score = 3;
+  uint32 total_rank_ratio = 4;
+}
+
+message BossRushFriendRankReq {
+  uint32 season_id = 1;
+}
+
+message BossRushFriendRankInfo {
+  pb.PlayerBriefInfo player_info = 1;
+  pb.BossRushRankInfo rank_info = 2;
+}
+
+message BossRushFriendRankRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+  repeated pb.BossRushFriendRankInfo rank_info = 3;
+}
+
+message BossRushFriendDetailReq {
+  uint32 player_id = 1;
+}
+
+message BossRushSeasonDetailStage {
+  int32 stage_index = 1;
+  uint64 best_score = 2;
+  bool is_passed = 3;
+  repeated pb.BossRushSeasonDetailStageTeam teams = 4;
+}
+
+message BossRushSeasonDetail {
+  uint32 season_id = 1;
+  uint64 score = 2;
+  uint32 rank_ratio = 3;
+  repeated pb.BossRushSeasonDetailStage stage = 4;
+}
+
+message BossRushFriendDetailRsp {
+  pb.StatusCode status = 1;
+  uint32 player_id = 2;
+  repeated pb.BossRushSeasonDetail details = 3;
+}
+
+message BossRushTerminateChallengeReq {
+  uint32 season_id = 1;
+}
+
+message BossRushTerminateChallengeRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+}
+
+message BossRushQuestRewardReq {
+  uint32 season_id = 1;
+  uint32 achieve_id = 2;
+}
+
+message BossRushQuestRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 season_id = 2;
+  uint32 achieve_id = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message RestaurantGameInfoReq {
+  uint32 activity_id = 1;
+}
+
+message RestaurantGameInfoRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  repeated pb.RestaurantGameGridInfo grid_list = 3;
+  pb.RestaurantGameDungeonInfo dungeon_info = 4;
+}
+
+message RestaurantGameOperateReq {
+  uint32 activity_id = 1;
+  pb.RestaurantGameOperateType type = 2;
+  uint32 buy_pool_id = 3;
+  repeated uint32 grid = 4;
+}
+
+message RestaurantGameOperateRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  repeated pb.RestaurantGameGridInfo grid = 3;
+  repeated pb.ItemDetail itemDetails = 4;
+}
+
+message RestaurantGameEatReq {
+  uint32 customer_index = 1;
+  uint32 grid = 2;
+  uint32 activity_id = 3;
+}
+
+message RestaurantGameEatRsp {
+  pb.StatusCode status = 1;
+  uint32 customer_index = 2;
+  repeated pb.RestaurantGameGridInfo grid = 3;
+  pb.RestaurantGameDungeonInfo dungeon_info = 4;
+  uint32 activity_id = 5;
+}
+
+message RestaurantGameDayNotice {
+  pb.StatusCode status = 1;
+  pb.RestaurantGameDungeonInfo dungeon_info = 2;
+  uint32 activity_id = 3;
+}
+
+message RestaurantGameQuestRewardReq {
+  uint32 quest_id = 1;
+  uint32 activity_id = 2;
+}
+
+message RestaurantGameQuestRewardRsp {
+  pb.StatusCode status = 1;
+  pb.RestaurantGameQuestInfo quest = 2;
+  repeated pb.ItemDetail itemDetails = 3;
+  uint32 activity_id = 4;
+}
+
+message MoonQuestGamePlayRewardNotice {
+  pb.StatusCode status = 1;
+  uint32 id = 2;
+  repeated pb.ItemDetail rewards = 3;
+}
+
+message PlaceMoonSpotReq {
+  pb.MoonSpotOperateType operate = 1;
+  pb.MoonSpotData data = 2;
+}
+
+message PlaceMoonSpotRsp {
+  pb.StatusCode status = 1;
+}
+
+message PlaceMoonSpotNotice {
+  pb.StatusCode status = 1;
+  pb.MoonSpotOperateType operate = 2;
+  pb.MoonSpotData data = 3;
+  uint32 player_id = 4;
+}
+
+message SetRoomDecorReq {
+  repeated pb.RoomDecorData decor_list = 1;
+}
+
+message SetRoomDecorRsp {
+  pb.StatusCode status = 1;
+}
+
+message RoomDecorNotice {
+  pb.StatusCode status = 1;
+  repeated pb.RoomDecorData decor_list = 2;
+}
+
+message DungeonOpenFinalBoxNotice {
+  pb.StatusCode status = 1;
+  uint32 dungeonId = 2;
+}
+
+message SceneSitVehicleReq {
+  uint32 chairId = 1;
+  int32 seatId = 2;
+  bool isSit = 3;
+}
+
+message SceneSitVehicleRsp {
+  pb.StatusCode status = 1;
+  uint32 playerId = 2;
+  uint32 chairId = 3;
+  int32 seatId = 4;
+  bool isSit = 5;
+}
+
+message InheritCodeUseReq {
+  string code = 1;
+}
+
+message InheritCodeUseRsp {
+  pb.StatusCode status = 1;
+  string codeStr = 2;
+  repeated pb.ItemDetail rewards = 3;
+}
+
+message ActivitySandbagNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivitySandbag info = 2;
+}
+
+message ActivitySandbagRewardReq {
+  uint32 activity_id = 1;
+  pb.ActivitySandbagRewardType reward_type = 2;
+  repeated uint32 seq_list = 3;
+}
+
+message ActivitySandbagRewardRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  repeated uint32 seq_list = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message ActivitySandbagHitReq {
+  uint32 activity_id = 1;
+  uint32 npc_id = 2;
+  uint32 hit_count = 3;
+}
+
+message ActivitySandbagHitRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  uint32 npc_id = 3;
+  uint32 hit_count = 4;
+}
+
+message ActivitySandbagDropNotice {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  repeated pb.PlayerActivityDailyBox box_list = 3;
+}
+
+message ActivityRecallNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityRecallData info = 2;
+}
+
+message ActivityRecallRewardClaimReq {
+  uint32 activity_id = 1;
+  uint32 condition_id = 2;
+}
+
+message ActivityRecallRewardClaimRsp {
+  pb.StatusCode status = 1;
+  uint32 activity_id = 2;
+  uint32 condition_id = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message RecallCodeUseReq {
+  string code = 1;
+}
+
+message RecallCodeUseRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail rewards = 2;
+}
+
+message ActivityUploadWishTxtReq {
+  string txt = 1;
+  uint32 activity_id = 2;
+}
+
+message ActivityUploadWishTxtRsp {
+  pb.StatusCode status = 1;
+  string txt = 2;
+  uint32 activity_id = 3;
+}
+
+message ActivityKoiNotice {
+  pb.StatusCode status = 1;
+  repeated pb.PlayerActivityKoiData info = 2;
+}
+
+message ActivityKoiUseItemReq {
+  uint32 num = 1;
+  uint32 activity_id = 2;
+}
+
+message ActivityKoiUseItemRsp {
+  pb.StatusCode status = 1;
+  uint32 num = 2;
+  repeated string codes = 3;
+  uint32 activity_id = 4;
+}
+
+message TreasureDigReq {
+  uint32 treasure_id = 1;
+}
+
+message TreasureDigRsp {
+  pb.StatusCode status = 1;
+  uint32 treasure_id = 2;
+  repeated pb.ItemDetail rewards = 3;
+  bool success = 4;
+}
+
+message TreasureIllustrationInfoReq {
+}
+
+message TreasureIllustrationInfoRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 utensil_reward = 2;
+  repeated uint32 book_reward = 3;
+  repeated pb.TreasureAchieve achieves = 4;
+  repeated uint32 treasure_reward = 5;
+  repeated uint32 shovel_reward = 6;
+}
+
+message TreasureIllustrationRewardReq {
+  pb.EArchaeologyType archaeology_type = 1;
+  uint32 id = 2;
+}
+
+message TreasureIllustrationRewardRsp {
+  pb.StatusCode status = 1;
+  pb.EArchaeologyType archaeology_type = 2;
+  uint32 id = 3;
+  repeated pb.ItemDetail rewards = 4;
+}
+
+message GetTreasureAchieveRewardReq {
+  uint32 achieve_id = 1;
+  pb.EArchaeologyType archaeology_type = 2;
+}
+
+message GetTreasureAchieveRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  repeated uint32 rewarded_achieve_ids = 3;
+}
+
+message PetCaptureReq {
+  uint32 monster_id = 1;
+  uint32 hp = 2;
+  uint32 max_hp = 3;
+  uint32 catcher_id = 4;
+  uint32 catch_area_id = 6;
+}
+
+message PetCaptureRsp {
+  pb.StatusCode status = 1;
+  bool success = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message PetRenameReq {
+  uint32 pet_instance_id = 1;
+  string name = 2;
+}
+
+message PetRenameRsp {
+  pb.StatusCode status = 1;
+  uint32 pet_instance_id = 2;
+  string name = 3;
+}
+
+message PetDecomposeReq {
+  repeated uint32 pet_instance_ids = 1;
+}
+
+message PetDecomposeRsp {
+  pb.StatusCode status = 1;
+  repeated uint32 pet_instance_ids = 2;
+  repeated pb.ItemDetail items = 3;
+}
+
+message PetWarehouseLimitNotice {
+  pb.StatusCode status = 1;
+  uint32 warehouse_limit = 2;
+}
+
+message GetPetReq {
+  uint32 startIndex = 1;
+  uint32 endIndex = 2;
+}
+
+message GetPetRsp {
+  pb.StatusCode status = 1;
+  repeated pb.PetInstance pets = 2;
+  uint32 totalNum = 3;
+  uint32 endIndex = 4;
+}
+
+message ChangePetReq {
+  uint32 pet_instance_id = 1;
+}
+
+message ChangePetRsp {
+  pb.StatusCode status = 1;
+  uint32 pet_instance_id = 2;
+}
+
+message ChooseGachaReq {
+  uint32 choose_gacha_pool = 1;
+  uint32 gacha_id = 2;
+}
+
+message ChooseGachaRsp {
+  pb.StatusCode status = 1;
+  uint32 choose_gacha_pool = 2;
+  uint32 gacha_id = 3;
+}
+
+message GomokuSinglePlayerRewardReq {
+  repeated int32 board = 1;
+  bool is_use_game_coin = 2;
+  int32 self = 3;
+  int32 lastRow = 4;
+  int32 lastCol = 5;
+}
+
+message GomokuSinglePlayerRewardRsp {
+  pb.StatusCode status = 1;
+  repeated pb.ItemDetail items = 2;
+  repeated pb.ItemDetail extraRewards = 3;
+  bool isSelfWin = 4;
+}
+
+message CollapseFailReq {
+}
+
+message CollapseFailRsp {
+  pb.StatusCode status = 1;
+}
+
+message GomokuOnlinePlayerReadyReq {
+  int64 id = 1;
+  uint32 coin_num = 2;
+}
+
+message GomokuOnlinePlayerReadyRsp {
+  pb.StatusCode status = 1;
+}
+
+message CollapseFailNotice {
+  pb.StatusCode status = 1;
+  int64 player_id = 2;
+}
+
+message GomokuOnlinePlayerWatchReq {
+  int64 id = 1;
+}
+
+message GomokuOnlinePlayerWatchRsp {
+  pb.StatusCode status = 1;
+}
+
+message GomokuOnlinePlayerNotice {
+  pb.StatusCode status = 1;
+  int64 first_player_id = 2;
+  int64 player1_id = 3;
+  int64 player2_id = 4;
+}
+
+message GomokuOnlinePlayerWatchNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  uint32 player_id = 3;
+}
+
+message GomokuOnlinePlayerRemoveNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  int64 winner_id = 3;
+  pb.EGomokuOverReason over_reason = 4;
+}
+
+message GetGomokuOnlineChessboardReq {
+  int64 id = 1;
+}
+
+message GetGomokuOnlineChessboardRsp {
+  pb.StatusCode status = 1;
+  pb.EGomokuChessBoardStatus boardState = 2;
+  repeated pb.PlayerBriefInfo chest_players = 3;
+  repeated pb.PlayerBriefInfo watch_players = 4;
+  uint32 next_player_id = 5;
+  int64 turn_deadline = 6;
+  repeated int32 board = 7;
+}
+
+message GomokuOnlinePlayerPlaceStoneReq {
+  int64 id = 1;
+  int32 row = 2;
+  int32 col = 3;
+}
+
+message GomokuOnlinePlayerPlaceStoneRsp {
+  pb.StatusCode status = 1;
+  bool is_win = 2;
+  uint32 next_player_id = 3;
+  int64 turn_deadline = 4;
+}
+
+message GomokuOnlinePlayerPlaceStoneNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  int32 row = 3;
+  int32 col = 4;
+  int32 chess = 5;
+  uint32 next_player_id = 6;
+  int64 turn_deadline = 7;
+  bool is_win = 8;
+}
+
+message GomokuOnlinePlayerLeaveReq {
+  int64 id = 1;
+}
+
+message GomokuOnlinePlayerLeaveRsp {
+  pb.StatusCode status = 1;
+}
+
+message GomokuOnlinePlayerLeaveNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  uint32 player_id = 3;
+  bool is_player = 4;
+}
+
+message GomokuOnlinePlayerStartPlayReq {
+  int64 id = 1;
+}
+
+message GomokuOnlinePlayerStartPlayRsp {
+  pb.StatusCode status = 1;
+  int64 turn_deadline = 2;
+}
+
+message GomokuOnlinePlayerStartPlayNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  uint32 first_player_id = 3;
+  int64 turn_deadline = 4;
+}
+
+message GomokuOnlineSettlementNotice {
+  pb.StatusCode status = 1;
+  int64 id = 2;
+  bool is_win = 3;
+  pb.EGomokuOverReason over_reason = 4;
+  repeated pb.ItemDetail items = 5;
+}

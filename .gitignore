@@ -1,0 +1,21 @@
+# build output (the exe is attached to GitHub Releases instead)
+bin/
+obj/
+dotnet/publish/
+dotnet/dist/OverFieldOffline.exe
+*.exe
+__pycache__/
+*.pyc
+
+# personal data: saves, logs, packet recordings (recordings contain login tokens)
+data/
+logs/
+captures/
+dotnet/dist/OverFieldOffline_data/
+dotnet/test_runs/
+test_runs/
+packets*.jsonl
+replay.json
+save*.json
+capture.log
+*.log

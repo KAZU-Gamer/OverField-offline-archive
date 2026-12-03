@@ -1,0 +1,343 @@
+
+ú]
+üçBuildHashCode91476362
+Player_Level_Max50
+Player_Name_Max_Length18
+Player_Equip_Max_Count3
+"Player_BattleBag_Max_Count30
+*Player_NameChange_CostCurrency102:10
+Gift_Max_Count500
+"Player_Vitality_Max_Count100
+'	Player_Recover_Vitality_Second600
+!
+SupplyBox_Random_Time1030
+Player_Friend_Count200
+"Player_Friend_Apply_Count100
+ ReturnLastSceneDuration600
+"ReturnLastChannelDuration300
+ChannelDefaultPlayerNum30
+ChannelBufferPlayerNum50
+ChannelMaxPlayerNum70
+MaxPublicChannelId10000
+"Character_Clothes_Man4100013
+Character_Hair_Man4100012
+$Character_Clothes_WoMan4200013
+!Character_Hair_WoMan4200012
+!Fashion_ColoringPlan_Count5
+Tod_Diurnal_Cycle1800
+Player_Sign_Text_Cout60
+Chat_Text_MaxCount180
+#Explore_InterVal_ReduceTime10
+#Player_Initial_Scenario_ID100
+"Explore_ProcessIng_MaxCount1
+Init_Character_IDs101001
+Report_PlayeLevel_Limit1
+ Report_Time_Limit1
+(!Player_Default_Umbrella_ItemID4050
+"CampsiteDetectionRadius6
+ #FootResetDetectionRadius25
+$DiceDetectionRadius10
+%ClapDetectionRadius2
+&ClapDotProduct-5
+d'Player_Vitality_Buy_Times	102:50:60
+102:100:60
+102:100:60
+102:150:60
+102:200:60
+102:200:60
+)(Player_GachaRate_Up1000259000
+))FootBallPosition19.71-5.1942.18
+'*Scene_UnitPlatforms_Quest1:100074
+&+MoonCard_Rveryday_Currency102:90
+e,Player_Energy_Buy_Times
+102:30:200
+102:40:200
+102:40:200
+102:50:200102:200:200102:200:200
+&-Player_BackTrack_CostAP_Count100
++.BattlePass_BuyExp_Currency102:50:1000
+#/Player_BattleBag_Tips_Count25
+#0Equip_Disassemble_MaxCount100
+1ShopBuy_Item_MaxNum9999
+$2ChatChannelDefaultPlayerNum200
+#3ChatChannelBufferPlayerNum300
+ 4ChatChannelMaxPlayerNum500
+'5ChatReturnLastChannelDuration1800
+6ChatMsgRecordLimit100
+"7Fashion_dye_ProbabilityAdd10
+8Item_Level_Rule1001
+9Fashion_DyeStuff_Num5
+#:ChannelPublicOnlyPlayerLevel4
+*=!StageSceneChannelDefaultPlayerNum100
+)> StageSceneChannelBufferPlayerNum120
+&?StageSceneChannelMaxPlayerNum150
+@Mail_CollectMax_Count30
+(AFreezePlayerConfig1001101500
+#BBattlePass_Buys_Reward102:100
+!CDungeon_Vitality_Max_Count3
+DWeatherForecastHour12
+EGardenPasswordLen4
+$FGardenPasswordExpireTime259200
+"GBirthday_Email_Item	4610161:1
+HRenamePunishCount50
+"IRegisterRenamePunishCount100
+HJRenamePunishTimeList6060603003003006006006003600
+ KGardenPasswordPunishCount5
+PLGardenPasswordPunishTimeList6060603003003006006006003600
+'MFashion_ColoringPlan_Price102:100
+*NFashion_Customize_Color_Price102:100
+!OMoonCard_MaxRemainingDay180
+ PInheritCode_Day_FailLimit5
+dEncounter_War_Range1020
+$eEncounter_War_Time_Range1015
+fEncounter_War_MaxNum4
+'gEncounter_War_TreasureExistTime60
+$hEncounter_War_MissionDistance9
+"iEncounter_War_ShowModelDis15
+"jEncounter_War_HideModelDis22
+'kEncounter_War_EndTime_Range4575
+%»PolygonColliderCloseWaitTime10
++…!PolygonColliderTimeRecoveryFactor0.1
+$¨AchieveTipsTimeIntervalSec0.2
+≠AchieveTipsMinTimeSec1
+ÆAchieveTipsMaxTimeSec5
+5êMoonStone_UnlockPage_ItemCount08162432
+'ëMoonStone_Page_UnlockCondition 8
+AÙWeaponCorrectionData1.151.0751.051.02510.750.5
+ıInlayUnLockNeedStar3
+#ˆUpgradeStarNeedItem	101:10000
+<˜UpgradeStarLevelTips1000010001100021000310004
+*¯WeaponStrengthNeedItem220221222
+)˘ArmorStrengthNeedItem200201202
+!˙StrengthExpExchangeRate0.6
+$˚InscriptionChangeItem101:1000
+=ÿSpellBreakValueData075100150200325625825
+%ŸMaxUltraAndActionPoint600600
+⁄RollActionPoint100
+!€BaseActionPointRegenBySec0
+-‹ActionAndUltraReconverPointByHp121
+)› DungeonAndBattleLimitActionPoint40
+%ﬁReconverActionPointBySec6040
+(ﬂ AutoRecoverAPWaitingTimeInBattle1
+ ‡AutoRecoverAPWaitingTime1
+,·$AutoRecoverAPSpellSuccessWaitingTime2
+4‚,AutoRecoverAPSpellSuccessWaitingTimeInBattle3
+„UltraSpellResetTime5
+‰UltraSpellInStageScene1
+ºClearCDByItemConfig102:5
+!ΩPlayer_Energy_Max_Count600
+ æLife_Cooking_Fire_Radius5
+øHomeItemPointMax50000
+¿HomeLikesNum10
+¡LikesEmailSendTime512
+¬CoffeeUseItemID1
+√CoffeeDeposeItemID1
+ƒCoffeeDeposeItemNumber1
+.≈BonfireTime1050:1801051:3001052:480
+#∆PublicHomeItemPointMax200000
+$«PrivateHomeItemPointMax200000
+»SpecialSceneID1000
+*…SpecialPublicHomeItemPointMax500000
++ StageSceneOpenDay1234567
+ÀStageSceneOpenTime1924
+XÃSpecialSceneNoticeMsg<ÁΩóÂ°îÂ§ßËàûÂè∞ÁõÆÂâçÂ∑≤ÂºÄÊîæÔºåÊ¨¢ËøéÂêÑ‰ΩçÈòüÈïøÂâçÂæÄ„ÄÇ
+,ÕLife_MakingRate_Up10012530210
+ŒHomeItemHeightLimit500
+†RandomQuestResetGetNum2
+°RandomQuestGetMin1
+¢RandomQuestGetDayNum5
+£RandomQuestGetCD1800
+§RandomQuestGetNum2
+•RandomQuestBonusNum0
+(¶RandomQuestBonusRewardID	999999999
+)Ñ GatherPointAroundPlayerRadiusMax45
+)Ö GatherPointAroundPlayerRadiusMin15
+ ÜGatherPointRadiusNumber15
+áGatherPointRefreshRate2
+$àGatherRefreshRecoverPercent20
+#âGatherRefreshDurationSecond8
+=ä GatherLuckyFinishBaseProbability101010101010
+#ãMainSceneGatherLuckyFinish30
+)Ë RiddleTreasureLimitCountEveryDay10
+'ÈRiddleTreasureLimitRewardPoolID3
+ÍSceneTreasureExistTime60
+ÃSystemRefreshTime5
+ ÕExpressionLearningTimer10
+"ŒExpressionLearningDistance6
+(œExpressionLearningTimerLimited120
+,∞	CharacterLevelUpNeedItem190191192
+ î
+DayFiveQuestRandomID99999
+ï
+DayFiveQuestMaxNum5
+ñ
+DayFiveQuestMaxAdd99999
+!ó
+DayFiveQuestBonus12031
+!ò
+DayFiveQuestBonus21052
+!ô
+DayFiveQuestBonus35105
+ö
+DayFiveQuesBonusNum0
+#õ
+DayFiveQuesRewardID	999999999
+$¯
+Gacha_QuestUnlock1000132000
+˘
+	QuestCook100086
+˙
+ChannelQuestUnlock100025
+˚
+InitialQuest100011
+¸
+InitialReward600
+,‹Gacha_Character_Quality4_Reward111:16
++›Gacha_Character_Quality3_Reward111:3
++ﬁGacha_Character_Quality2_Reward112:1
++ﬂGacha_Character_Quality1_Reward112:1
++‡Gacha_Character_Quality0_Reward112:1
+4·'Gacha_Character_FullStarQuality4_Reward111:40
+4‚'Gacha_Character_FullStarQuality3_Reward111:12
+3„'Gacha_Character_FullStarQuality2_Reward112:1
+3‰'Gacha_Character_FullStarQuality1_Reward112:1
+3Â'Gacha_Character_FullStarQuality0_Reward112:1
+)ÊGacha_Poster_Quality4_Reward111:20
+)ÁGacha_Poster_Quality3_Reward112:15
+(ËGacha_Poster_Quality2_Reward112:1
+(ÈGacha_Poster_Quality1_Reward112:1
+(ÍGacha_Poster_Quality0_Reward112:1
+/Î#Character_FullStarQuality4_Exchange111:8
+/Ï#Character_FullStarQuality3_Exchange111:3
+/Ì#Character_FullStarQuality2_Exchange112:3
+/Ó#Character_FullStarQuality1_Exchange112:3
+/Ô#Character_FullStarQuality0_Exchange112:3
+éGacha_Record_Page_Count5
+!èGacha_OptionalUp_Param55
+¿CheckUltraEffectTime5
+!§SpecialNotice_Quest9001:62
+&âFireworks_Party_StartRealTime20
+&äFireworks_Party_StartGameTime20
+_ãFireworks_Notice_Info10001:0:12:360010002:12:18:180010003:18:20:60010004:21:22:600
+$˜WorldLevel_Flag15401_SceneID1
+3¯WorldLevel_Flag15401_Pos50.13-0.19-82.93
+.˘WorldLevel_Flag15401__Toward0337.50
+$ÅWorldLevel_Flag15402_SceneID2
+4ÇWorldLevel_Flag15402_Pos-33.76225.6541.42
+3ÉWorldLevel_Flag15402__Toward0
+49.60177230
+$ãWorldLevel_Flag15403_SceneID2
+2åWorldLevel_Flag15403_Pos-2.33284.162.61
+-çWorldLevel_Flag15403__Toward089.90
+$ïWorldLevel_Flag15404_SceneID3
+3ñWorldLevel_Flag15404_Pos-72.57-0.19-35.1
+-óWorldLevel_Flag15404__Toward091.90
+$üWorldLevel_Flag15405_SceneID3
+1†WorldLevel_Flag15405_Pos-45.1-0.5-39.1
+,°WorldLevel_Flag15405__Toward02700
+!—BattleDrop_Decay_Ratio0.01
+%“BattleDrop_Decay_LowerLimit0.1
+#”TreasureDrop_Decay_Ratio0.01
+'‘TreasureDrop_Decay_LowerLimit0.1
+µTreasure_Armor_Rarity10
+∂Ascension_Rarity20
+…Backup_A10
+ Backup_B10
+ÀBackup_C10
+ôPhotoWall_Title_Length60
+öPhotoWall_Label_Length24
+*õPhotoWall_Photo_Pattern32018050
+úPhotoWall_Share_Num10
+"ùPhotoWall_Collect_MaxNum300
+ûPhotoWall_Find_MaxNum100
+,üPhotoWall_ChangeTitle_Currency10250
+(†PhotoWall_CopyDye_Currency10250
+$°PhotoWall_Rank_RefreshTime300
+¢PhotoWall_Rank_MaxNum100
+£PhotoWall_Daily_Limit20
+&§PhotoWall_ActivityPhoto_MaxNum2
+$•PhotoWall_Activity_LikeScore1
+$¶PhotoWall_Activity_SaveScore2
+(ß PhotoWall_Activity_DownloadScore5
+(®PhotoWall_Activity_HighGrading150
+&©PhotoWall_Activity_MidGrading30
+$˝Shop_Dispatched_Name_Length20
+(˛Shop_Dispatched_Address_Length180
+-ˇShop_Dispatched_ItemIDList6110169999
+0ÄShop_Dispatched_Timer12025-06-12 00:00:00
+0ÅShop_Dispatched_Timer22025-06-27 23:59:59
+πTeamNameMaxLen20
+∫TeamKickRejoinCD15120
+ªBeaconRange7
+ΩTeamPlayReadyTimeout10
+$æTeamPlayPlatformHideWaitTime5
+øTeamPlayStartCountDown3
+$¿TeamPlayForceStartWaitTime180
+%¡TeamPlayPlatformFinishDelay600
+¬TeamGameMaxTime1800
+√TeamGameRestrictJoin300
+$ƒTeamPlaySpearDropHeightRate10
+≈TeamPlaySpearMinAttack5
+◊GameCoinIni6
+ÿGameCoinMax6
+ŸGameCoinDayRecover0
+⁄GameCoinBuy10251
+€GameCoinTimeRecover10800
+ ÎGameCredits_WeekMax300000
+ÏGameCredits_DayMax0
+ÌGameCredits_WeekBonus
+ÓGameCredits_DayBonus3000
+ÔGameCredits_WeekMag
+GameCredits_DayMag
+ÒGameCredits_ItemId121
+ÚGomoku_SubID100401
+ÛGomoku_SubIndex10040101
+ÙGomoku_OnLine_FailTime15
+$ÅMoonStone_ChangeReward2000650
+ÇDailyTaskRewardMailId20
+*ÉCollectionMoonProgress6540150
+)ÂBanLifeAbility	130100101	130100320
+#…UnLockHomeSet1_Item	104000001
+# UnLockHomeSet2_Item	104000002
+#ÀUnLockHomeSet3_Item	104000003
+≠IntimacyMax99999
+"ÆIntimacyGiftMaxUseNumber999
+ØIntimacyLevelUnLockGift1
+∞IntimacyLevelUnLockTag2
+"±MultiplayerExpressionRange2
+%≤MultiplayerExpressionTimeout60
+ ≥CommodityGiftLimitNumber3
+$¥CommodityGiftFriendLimitTime1
+*µ CommodityGiftIntimacyLimitNumber100
+∂WishListsMaximumNumber30
+.∑#RhombicStoneGiftIntimacyLimitNumber1000
+ ∏WishListsMoonCardStone300
+"πWishListsBattlePassStone680
+!ﬁRestaurantGameBaseWeight10
+"ﬂRestaurantGameWeightNumber3
+"‡RestaurantGameWeightLimit90
+ëMPlandlordScoreItem101
+!íMPLandlordFleePunishTimes4
+'ıCharacter_HomeDisplay_Condition5
+"ŸTurntableFirstOneNeed1086
++°#SecondaryVerificationPasswordLength6
+.¢&SecondaryVerificationPasswordLimitTime5
+Ö RecentNewHomeItemLimit30
+Ü RecentPutHomeItemLimit30
+È SoundFadeOutTime0.8
+Í NearbyPlayerRadius10
+Î RingShrinkDuration1.3
+Ï InputTimingTolerance0.3
+Õ!ReturningUserJudgement15
+Œ!ReturningDurationTime15
+±"PileGrandPrizeRate500
+"≤"PileGrandPrizePityCounter10
+ ≥"PileGrandPrizeDailyLimit2
+¥"PileHitsDailyLimit2000
+µ"PileDropRandomTimes520
+(ï#WishEnd_Timer12026-04-06 23:59:59
+ñ#WishActivityId	260326131
+ó#Wish_Conent_Max_Length50
+˘#PetBagOriginal100
+˙#	PetBagMax3000
+˚#PetBagExpandRadix1

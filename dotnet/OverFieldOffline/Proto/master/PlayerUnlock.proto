@@ -1,0 +1,18 @@
+syntax = "proto3";
+package protocol;
+
+message AllPlayerUnlockDatas {
+  protocol.PlayerUnlockDatas PlayerUnlock = 1;
+}
+
+message PlayerUnlockDatas {
+  repeated protocol.PlayerUnlockConfigure datas = 1;
+}
+
+message PlayerUnlockConfigure {
+  int32 ID = 1;
+  int32 Para = 2;
+  int32 ItemID = 3;
+  bool IsShowTips = 4;
+  int32 NewUnlockFunctionType = 5;
+}

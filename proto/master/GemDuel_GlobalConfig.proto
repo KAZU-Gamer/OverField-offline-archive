@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_GlobalConfigDatas {
+  protocol.GemDuelGlobalConfigDatas GemDuelConfig = 1;
+}
+
+message GemDuelGlobalConfigDatas {
+  repeated protocol.GemDuelGlobalConfigConfigure datas = 1;
+}
+
+message GemDuelGlobalConfigConfigure {
+  int32 ID = 1;
+  string Key = 2;
+  repeated string Values = 3;
+}

@@ -1,0 +1,160 @@
+"""Feature tests for generated accounts (simulated game client against OverFieldOffline.exe).
+
+new player (live-game flow) -> tutorial scene 100 -> mechanism quest -> TutorialReq 9 -> home 9999
+-> open/my channels + decorations + furniture -> pseudo purchase -> gacha -> banner period switch -> relogin
+"""
+import json, os, socket, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PYTOOL = os.path.abspath(os.path.join(HERE, "..", ".."))
+EXE = os.path.abspath(os.path.join(HERE, "..", "dist", "OverFieldOffline.exe"))
+sys.path.insert(0, PYTOOL)
+from ofserver import protocol as P  # noqa: E402
+
+results = []
+
+
+def check(name, cond, detail=""):
+    results.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail != "" else ""))
+
+
+def wait_port(port, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.5).close(); return True
+        except OSError:
+            time.sleep(0.3)
+    return False
+
+
+class Client:
+    def __init__(self):
+        self.s = socket.create_connection(("127.0.0.1", 11001), timeout=5)
+        self.fr = P.FrameReader(); self.pid = 0
+
+    def call(self, msg, wait=1.5):
+        self.pid += 1
+        self.s.sendall(P.encode(msg, packet_id=self.pid, seq_id=self.pid))
+        got = []; end = time.time() + wait
+        self.s.settimeout(0.3)
+        while time.time() < end:
+            try:
+                data = self.s.recv(1 << 20)
+            except socket.timeout:
+                if got: break
+                continue
+            if not data: break
+            got += self.fr.feed(data)
+        return {pk.name: pk.decode() for pk, _ in got} | {"_order": [pk.name for pk, _ in got]}
+
+    def close(self): self.s.close()
+
+
+home = tempfile.mkdtemp(prefix="offeat_")
+env = dict(os.environ, OF_HOME=home, OF_CONFIG=os.path.join(home, "config.json"))
+json.dump({"GameDir": home}, open(os.path.join(home, "config.json"), "w"))  # no launcher needed
+run = lambda *a: subprocess.run([EXE, *a], env=env, capture_output=True)
+run("status")  # creates save.json (UID)
+run("grant", "110", "20")  # gacha tickets for the gacha test
+
+def start():
+    p = subprocess.Popen([EXE, "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait_port(11001); return p
+
+p = start()
+try:
+    c = Client()
+    r = c.call(P.new("VerifyLoginTokenReq", account_type=16666, sdkUid="1", login_token="t"))
+    uid = r["VerifyLoginTokenRsp"].user_id
+    check("UID is 9 digits", 100_000_000 <= uid <= 999_999_999, uid)
+    r = c.call(P.new("PlayerLoginReq"))
+    lg = r["PlayerLoginRsp"]
+    check("new player starts in tutorial scene 100 with initial name", lg.scene_id == 100 and lg.player_name == "旅人", f"{lg.scene_id} '{lg.player_name}'")
+    r = c.call(P.new("PlayerMainDataReq"))
+    md = r["PlayerMainDataRsp"]
+    check("only Fei (101001), team (101001,0,0)", [x.characterId for x in md.characters] == [101001] and md.team.char1 == 101001 and md.team.char2 == 0)
+    check("player_id == player_label == UID", md.player_id == uid and md.player_label == uid)
+    qids = sorted(q.questId for q in md.quest_detail.quests)
+    check("8 initial tutorial quests", len(qids) == 8 and 910121 in qids, qids)
+    pack = r["PackNotice"]
+    outfits = [d for d in pack.items if d.mainItem.HasField("outfit")]
+    check("outfits carry an unlocked dye scheme", outfits and all(len(d.mainItem.outfit.dyeSchemes) == 1 for d in outfits), len(outfits))
+    sd = r["SceneDataNotice"].data
+    sc = sd.players[0].team.char1
+    check("scene 100 player with outfit + dye + born pos", sd.sceneId == 100 and sc.char_id == 101001 and sc.outfitPreset.HasField("clothDyeScheme") and sc.Pos.x != 0)
+
+    r = c.call(P.new("NpcTalkReq", id=9101211, talkType=1))
+    qn = r.get("QuestNotice")
+    check("mechanism interaction completes quest 910121 (immediate-reward quest -> Finish)", qn and qn.quests[0].questId == 910121 and qn.quests[0].status == 3)
+    r = c.call(P.new("TutorialReq", tutorial_id=9, tutorial_name="end"))
+    check("TutorialReq 9 -> reward + unlocks + main quest 100011",
+          "TutorialRsp" in r and "PlayerUnlockFunctionNotice" in r and r.get("QuestNotice") and r["QuestNotice"].quests[0].questId == 100011, r["_order"])
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
+    cr = r["ChangeSceneChannelRsp"]; sd = r["SceneDataNotice"].data
+    check("leave tutorial -> 9999 open channel 1", cr.scene_id == 9999 and cr.channel_id == 1)
+    decor1 = sorted({d.decor_id for d in sd.roomDecorList})
+    check("open channel 1 has official decoration", decor1 == [5050998], decor1)
+    r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))
+    check("name set", r["ChangeNickNameRsp"].nickName == "テスト旅人")
+
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))
+    check("open channel 2 has the other official decoration", sorted({d.decor_id for d in r["SceneDataNotice"].data.roomDecorList}) == [5050999])
+    r = c.call(P.new("PlaceFurnitureReq", furnitureItemId=5044121, pos=P.new("Vector3", x=100), furnitureId=111))
+    r = c.call(P.new("PlaceFurnitureReq", furnitureItemId=5045001, pos=P.new("Vector3", x=200), furnitureId=222))
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))
+    og = r["SceneDataNotice"].data.sceneGardenData
+    check("open channel keeps only one of my furniture", list(og.otherPlayerFurnitureInfoMap.keys()) == [222], list(og.otherPlayerFurnitureInfoMap.keys()))
+
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=uid))
+    d = r["SceneDataNotice"].data
+    check("my channel = UID, no official decor", r["ChangeSceneChannelRsp"].channel_id == uid and len(d.roomDecorList) == 0)
+    for i in range(3):
+        c.call(P.new("PlaceFurnitureReq", furnitureItemId=5044121 + (i % 2), pos=P.new("Vector3", x=i * 50), furnitureId=1000 + i))
+    r = c.call(P.new("SetRoomDecorReq", decor_list=[P.new("RoomDecorData", decor_id=5050998, pos_id=1, item_id=5050998)]))
+    check("my channel room decor saved", r.get("RoomDecorNotice") and r["RoomDecorNotice"].decor_list[0].decor_id == 5050998)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=uid))
+    g = r["SceneDataNotice"].data.sceneGardenData
+    check("my channel furniture persisted", len(g.gardenFurnitureInfoMap) == 3, len(g.gardenFurnitureInfoMap))
+
+    r = c.call(P.new("ShopInfoReq", shopId=100))
+    check("recharge shop grids", len(r["ShopInfoRsp"].grids) >= 1, len(r["ShopInfoRsp"].grids))
+    r = c.call(P.new("CreatePayOrderReq", shopId=100, gridId=1))
+    psn = r.get("PaySendGoodsNotice")
+    got = {d.mainItem.itemId: d.mainItem.baseItem.num for d in psn.items} if psn else {}
+    check("pseudo purchase delivers goods (no payment)", r["CreatePayOrderRsp"].status == 1 and got.get(108, 0) >= 60 and "PackNotice" in r, got)
+
+    r = c.call(P.new("GachaListReq"))
+    ids = [g.gachaId for g in r["GachaListRsp"].gachas]
+    check("gacha list: permanent banners + current limited", 1000 in ids and 2000 in ids and any(3000 <= i < 4000 or 103000 <= i < 104000 for i in ids), ids)
+    lim = next(i for i in ids if 3000 <= i < 4000)
+    r = c.call(P.new("GachaReq", gachaId=lim, isSingle=False))
+    gr = r["GachaRsp"]
+    check("10-pull with tickets", gr.status == 1 and len(gr.items) == 10 and "PackNotice" in r, [d.mainItem.itemId for d in gr.items])
+    r = c.call(P.new("GachaRecordReq", gachaId=lim, page=1))
+    check("gacha history", len(r["GachaRecordRsp"].records) == 5 and r["GachaRecordRsp"].totalPage == 2)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+run("banner", "3000")
+p = start()
+try:
+    c = Client()
+    c.call(P.new("VerifyLoginTokenReq")); lg = c.call(P.new("PlayerLoginReq"))["PlayerLoginRsp"]
+    check("relogin: tutorial done -> home, name kept", lg.scene_id == 9999 and lg.player_name == "テスト旅人", f"{lg.scene_id} {lg.player_name}")
+    md = c.call(P.new("PlayerMainDataReq"))["PlayerMainDataRsp"]
+    # client clock = UtcNow + login bias (real, ~0) overwritten by player_time_offset (DateTimeUtils.SetServerTimeBiasSecond) + ping bias (real, ~0)
+    check("login server_time is the real clock (no double offset)", abs(lg.server_time_ms / 1000 - time.time()) < 60, lg.server_time_ms)
+    ts = time.strftime("%Y-%m-%d", time.localtime(time.time() + md.player_time_offset))
+    check("banner switch moves client clock (player_time_offset) into 2025-11 window", ts.startswith("2025-11"), ts)
+    ids = [g.gachaId for g in c.call(P.new("GachaListReq"))["GachaListRsp"].gachas]
+    check("past limited banner 3000 listed", 3000 in ids, ids)
+    check("characters from gacha kept", len(md.characters) >= 1, [x.characterId for x in md.characters])
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+print(f"\n{sum(results)}/{len(results)} passed -> {'ALL PASS' if all(results) else 'FAILURES'}")
+sys.exit(0 if all(results) else 1)

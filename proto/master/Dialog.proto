@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllDialogDatas {
+  protocol.DialogDatas Dialog = 1;
+}
+
+message DialogDatas {
+  repeated protocol.DialogConfigure datas = 1;
+}
+
+message DialogConfigure {
+  int32 ID = 1;
+  string AssetFullName = 2;
+}

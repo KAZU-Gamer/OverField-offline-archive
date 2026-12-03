@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllWeatherDatas {
+  protocol.WeatherDatas Weather = 1;
+}
+
+message WeatherDatas {
+  repeated protocol.WeatherConfigure datas = 1;
+}
+
+message WeatherConfigure {
+  int32 ID = 1;
+  int32 NewSeasonType = 2;
+}

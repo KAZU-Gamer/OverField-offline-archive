@@ -1,0 +1,32 @@
+syntax = "proto3";
+package protocol;
+
+message AllMiniMapDatas {
+  protocol.SceneMiniMapDatas SceneMiniMap = 1;
+  protocol.MinimapTypeDatas MinimapType = 2;
+}
+
+message SceneMiniMapDatas {
+  repeated protocol.SceneMiniMapConfigure datas = 1;
+}
+
+message SceneMiniMapConfigure {
+  int32 ID = 1;
+  string MiniMapName = 2;
+  int32 MiniMapTypeID = 3;
+}
+
+message MinimapTypeDatas {
+  repeated protocol.MinimapTypeConfigure datas = 1;
+}
+
+message MinimapTypeConfigure {
+  int32 ID = 1;
+  repeated protocol.MiniMapTypeInfo MiniMapTypeInfo = 2;
+}
+
+message MiniMapTypeInfo {
+  int32 ItemID = 1;
+  int32 TextID = 2;
+  int32 NewMiniMapType = 3;
+}

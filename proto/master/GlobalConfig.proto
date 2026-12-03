@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllGlobalConfigDatas {
+  protocol.GlobalConfigDatas Config = 1;
+}
+
+message GlobalConfigDatas {
+  repeated protocol.GlobalConfigConfigure datas = 1;
+}
+
+message GlobalConfigConfigure {
+  int32 ID = 1;
+  string Key = 2;
+  repeated string Values = 3;
+}

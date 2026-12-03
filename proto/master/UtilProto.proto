@@ -1,0 +1,20 @@
+syntax = "proto3";
+package protocol;
+
+message BasePropertyConfigure {
+}
+
+message BasePropertyConfigureFloatItem {
+}
+
+message BasePropertyRandomConfigure {
+}
+
+message BasePropertyRandomConfigureFloatItem {
+}
+
+message Util_ItemIDWithCountConfigure {
+}
+
+message MapMomentsItem {
+}

@@ -1,0 +1,17 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuelAchieveDatas {
+  protocol.GemDuelAchieveDatas GemDuelAchieve = 1;
+}
+
+message GemDuelAchieveDatas {
+  repeated protocol.GemDuelAchieveConfigure datas = 1;
+}
+
+message GemDuelAchieveConfigure {
+  int32 ID = 1;
+  repeated int32 Param = 2;
+  int32 CountParam = 3;
+  int32 NeweGemDuelAchieveCondition = 4;
+}

@@ -1,0 +1,24 @@
+syntax = "proto3";
+package protocol;
+
+message AllShovelDatas {
+  protocol.ShovelDatas Shovel = 1;
+}
+
+message ShovelDatas {
+  repeated protocol.ShovelConfigure datas = 1;
+}
+
+message ShovelConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 ExcavateTime = 3;
+  int32 SuccessRate = 4;
+  int32 CollectionID = 5;
+  repeated protocol.ShovelItem Items = 6;
+}
+
+message ShovelItem {
+  int32 NeedItemID = 1;
+  int32 NeedItemCount = 2;
+}

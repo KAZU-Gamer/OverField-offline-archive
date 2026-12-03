@@ -1,0 +1,23 @@
+syntax = "proto3";
+package protocol;
+
+message AllFashionDatas {
+  protocol.FashionInfoDatas FashionInfo = 1;
+}
+
+message FashionInfoDatas {
+  repeated protocol.FashionInfoConfigure datas = 1;
+}
+
+message FashionInfoConfigure {
+  int32 ID = 1;
+  int32 ItemID = 2;
+  int32 OnlyCharacterID = 3;
+  int32 IsCanSit = 4;
+  string AssetFullName = 5;
+  repeated int32 HideHat = 6;
+  repeated int32 HideOrn = 7;
+  repeated int32 HideBraid = 8;
+  int32 NewSexType = 9;
+  int32 NewFashionType = 10;
+}

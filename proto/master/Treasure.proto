@@ -1,0 +1,15 @@
+syntax = "proto3";
+package protocol;
+
+message AllTreasureDatas {
+  protocol.TreasureDatas Treasure = 1;
+}
+
+message TreasureDatas {
+  repeated protocol.TreasureConfigure datas = 1;
+}
+
+message TreasureConfigure {
+  int32 ID = 1;
+  int32 CollectionID = 2;
+}

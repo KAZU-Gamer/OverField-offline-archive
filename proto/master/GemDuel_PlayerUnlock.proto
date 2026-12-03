@@ -1,0 +1,20 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_PlayerUnlockDatas {
+  protocol.GemDuelPlayeUnlockDatas GemDuelPlayeUnlock = 1;
+}
+
+message GemDuelPlayeUnlockDatas {
+  repeated protocol.GemDuelPlayeUnlockConfigure datas = 1;
+}
+
+message GemDuelPlayeUnlockConfigure {
+  int32 ID = 1;
+  int32 Para = 2;
+  int32 ItemID = 3;
+  bool IsShowTips = 4;
+  bool IsUnlock = 5;
+  string UnlockTime = 6;
+  int32 NewUnlockFunctionType = 7;
+}

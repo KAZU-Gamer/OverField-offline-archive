@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllVoiceRegionDatas {
+  protocol.RegionDatas Region = 1;
+}
+
+message RegionDatas {
+  repeated protocol.RegionConfigure datas = 1;
+}
+
+message RegionConfigure {
+  int32 ID = 1;
+  int32 GuideVoice = 2;
+  int32 NewVoiceRegionRefreshType = 3;
+}

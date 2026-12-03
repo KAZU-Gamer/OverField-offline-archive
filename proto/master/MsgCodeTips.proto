@@ -1,0 +1,35 @@
+syntax = "proto3";
+package protocol;
+
+message AllMsgCodeTipsDatas {
+  protocol.MsgCodeTipsDatas MsgCodeTips = 1;
+  protocol.NetCloseReasonTipsDatas NetCloseReasonTips = 2;
+}
+
+message MsgCodeTipsDatas {
+  repeated protocol.MsgCodeTipsConfigure datas = 1;
+}
+
+message MsgCodeTipsConfigure {
+  int32 ID = 1;
+  string Key = 2;
+  string Chinese_Simplified = 3;
+  string Chinese_Traditional = 4;
+  string English = 5;
+  string Japanese = 6;
+  string Korea = 7;
+}
+
+message NetCloseReasonTipsDatas {
+  repeated protocol.NetCloseReasonTipsConfigure datas = 1;
+}
+
+message NetCloseReasonTipsConfigure {
+  int32 ID = 1;
+  string Key = 2;
+  string Chinese_Simplified = 3;
+  string Chinese_Traditional = 4;
+  string English = 5;
+  string Japanese = 6;
+  string Korea = 7;
+}

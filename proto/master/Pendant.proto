@@ -1,0 +1,17 @@
+syntax = "proto3";
+package protocol;
+
+message AllPendantDatas {
+  protocol.PendantDatas Pendant = 1;
+}
+
+message PendantDatas {
+  repeated protocol.PendantConfigure datas = 1;
+}
+
+message PendantConfigure {
+  int32 ID = 1;
+  string RingPartName = 2;
+  string PendPartName = 3;
+  string MainPartName = 4;
+}

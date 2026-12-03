@@ -1,0 +1,31 @@
+syntax = "proto3";
+package protocol;
+
+message AllBuffDatas {
+  protocol.BuffDatas Buff = 1;
+  protocol.BuffScriptInfoDatas BuffScriptInfo = 2;
+}
+
+message BuffDatas {
+  repeated protocol.BuffConfigure datas = 1;
+}
+
+message BuffConfigure {
+  int32 ID = 1;
+  int32 IconID = 2;
+  int32 TextID = 3;
+  int32 ScriptID = 4;
+  repeated float ScriptParams = 5;
+}
+
+message BuffScriptInfoDatas {
+  repeated protocol.BuffScriptInfoConfigure datas = 1;
+}
+
+message BuffScriptInfoConfigure {
+  int32 ID = 1;
+  string ScriptName = 2;
+  bool cover = 3;
+  string AssetFullName = 4;
+  int32 NewBuffType = 5;
+}

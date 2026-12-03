@@ -1,0 +1,37 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_RewardDatas {
+  protocol.GemDuelRewardPoolDatas GemDuelRewardPool = 1;
+  protocol.GemDuelRewardGroupPoolDatas GemDuelRewardGroupPool = 2;
+}
+
+message GemDuelRewardPoolDatas {
+  repeated protocol.GemDuelRewardPoolConfigure datas = 1;
+}
+
+message GemDuelRewardPoolConfigure {
+  int32 ID = 1;
+  repeated protocol.GemDuelRewardPoolItem Items = 2;
+}
+
+message GemDuelRewardPoolItem {
+  int32 RewardPoolGroupID = 1;
+  float RewardPoolGroupRate = 2;
+}
+
+message GemDuelRewardGroupPoolDatas {
+  repeated protocol.GemDuelRewardGroupPoolConfigure datas = 1;
+}
+
+message GemDuelRewardGroupPoolConfigure {
+  int32 ID = 1;
+  repeated protocol.emDuelRewardGroupPoolItem Items = 2;
+}
+
+message emDuelRewardGroupPoolItem {
+  int32 ItemID = 1;
+  int32 ItemMinCount = 2;
+  int32 ItemMaxCount = 3;
+  int32 Weight = 4;
+}

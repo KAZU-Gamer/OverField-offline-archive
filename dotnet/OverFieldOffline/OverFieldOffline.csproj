@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>OverFieldOffline</AssemblyName>
+    <RootNamespace>OverFieldOffline</RootNamespace>
+    <Version>0.3.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>
+    <NoWarn>CS1591;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.27.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.64.0" PrivateAssets="all" />
+    <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="Proto\*.proto" ProtoRoot="Proto" GrpcServices="None" />
+    <Protobuf Include="Proto\master\*.proto" ProtoRoot="Proto\master" GrpcServices="None" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\msgids.json" LogicalName="msgids.json" />
+    <EmbeddedResource Include="Resources\newplayer_seed.json" LogicalName="newplayer_seed.json" />
+    <EmbeddedResource Include="..\fake_sdk_go\PCSDKUI.exe" LogicalName="PCSDKUI.exe" />
+    <EmbeddedResource Include="Resources\names_ja.json" LogicalName="names_ja.json" />
+    <EmbeddedResource Include="Resources\scene_boxes.json" LogicalName="scene_boxes.json" />
+    <EmbeddedResource Include="Resources\tables\*.bytes" LogicalName="tables.%(Filename).bytes" />
+  </ItemGroup>
+
+</Project>

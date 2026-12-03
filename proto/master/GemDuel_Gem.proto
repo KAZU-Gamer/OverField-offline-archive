@@ -1,0 +1,36 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_GemDatas {
+  protocol.GemDuelGemDatas GemDuelGem = 1;
+  protocol.GemDuelGemModDatas GemDuelGemMod = 2;
+}
+
+message GemDuelGemDatas {
+  repeated protocol.GemDuelGemConfigure datas = 1;
+}
+
+message GemDuelGemConfigure {
+  int32 ID = 1;
+  int32 Text = 2;
+  int32 Icon = 3;
+}
+
+message GemDuelGemModDatas {
+  repeated protocol.GemDuelGemModConfigure datas = 1;
+}
+
+message GemDuelGemModConfigure {
+  int32 ID = 1;
+  repeated int32 Gem_1001 = 2;
+  repeated int32 Gem_1002 = 3;
+  repeated int32 Gem_1003 = 4;
+  repeated int32 Gem_1004 = 5;
+  repeated int32 Gem_1005 = 6;
+  repeated int32 Gem_1006 = 7;
+  repeated int32 Gem_1007 = 8;
+  repeated int32 Gem_1008 = 9;
+  repeated int32 Gem_1009 = 10;
+  repeated int32 Gem_2001 = 11;
+  repeated int32 Gem_2002 = 12;
+}

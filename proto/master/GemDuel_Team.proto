@@ -1,0 +1,16 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_TeamDatas {
+  protocol.GemDuelTeamDatas GemDuelTeam = 1;
+}
+
+message GemDuelTeamDatas {
+  repeated protocol.GemDuelTeamConfigure datas = 1;
+}
+
+message GemDuelTeamConfigure {
+  int32 ID = 1;
+  int32 Param = 2;
+  int32 NewGemDuelTeamUnlock = 3;
+}

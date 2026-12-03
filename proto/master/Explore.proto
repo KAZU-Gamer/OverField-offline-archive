@@ -1,0 +1,70 @@
+syntax = "proto3";
+package protocol;
+
+message AllExploreDatas {
+  protocol.ExploreAreaDatas ExploreArea = 1;
+  protocol.ExploreActivityDatas ExploreActivity = 2;
+  protocol.ExploreIntervalDatas ExploreInterval = 3;
+}
+
+message ExploreAreaDatas {
+  repeated protocol.ExploreAreaConfigure datas = 1;
+}
+
+message ExploreAreaConfigure {
+  int32 ID = 1;
+  int32 NameID = 2;
+  int32 IconID = 3;
+  int32 NeedTime = 4;
+  int32 QuickNeedItem = 5;
+  int32 QuickNeedItemCount = 6;
+  int32 NeedSceneID = 7;
+  int32 NeedPlayerLevel = 8;
+  int32 NeedItem = 9;
+  int32 NeedItemCount = 10;
+  repeated protocol.ExploreAreaItem ExploreAreaItem = 11;
+  int32 NewExploreDifficulty = 12;
+}
+
+message ExploreAreaItem {
+  int32 RewarItemID = 1;
+}
+
+message ExploreActivityDatas {
+  repeated protocol.ExploreActivityConfigure datas = 1;
+}
+
+message ExploreActivityConfigure {
+  int32 ID = 1;
+  int32 NameID = 2;
+  int32 IconID = 3;
+  string StartTime = 4;
+  string EndTime = 5;
+  int32 NeedTime = 6;
+  int32 MaxTimes = 7;
+  int32 QuickNeedItem = 8;
+  int32 QuickNeedItemCount = 9;
+  int32 SpecialRewardItemID = 10;
+  repeated protocol.ExploreActivityItem ExploreActivityItem = 11;
+}
+
+message ExploreActivityItem {
+  int32 RewarItemID = 1;
+}
+
+message ExploreIntervalDatas {
+  repeated protocol.ExploreIntervalConfigure datas = 1;
+}
+
+message ExploreIntervalConfigure {
+  int32 ID = 1;
+  int32 NameID = 2;
+  int32 IconID = 3;
+  int32 RetentionTime = 4;
+  int32 Time = 5;
+  int32 NeedItemID = 6;
+  int32 CaptainCount = 7;
+  int32 MemberCount = 8;
+  int32 QuickNeedItem = 9;
+  int32 QuickNeedItemCount = 10;
+}

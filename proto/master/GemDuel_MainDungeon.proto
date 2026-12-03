@@ -1,0 +1,32 @@
+syntax = "proto3";
+package protocol;
+
+message AllGemDuel_MainDungeonDatas {
+  protocol.GemDuelMainDungeonDatas GemDuelMainDungeon = 1;
+}
+
+message GemDuelMainDungeonDatas {
+  repeated protocol.GemDuelMainDungeonConfigure datas = 1;
+}
+
+message GemDuelMainDungeonConfigure {
+  int32 ID = 1;
+  int32 ChapterIcon = 2;
+  int32 ChapterText = 3;
+  repeated protocol.GemDuelMainDungeonGroupInfo GemDuelMainDungeonGroupInfo = 4;
+}
+
+message GemDuelMainDungeonGroupInfo {
+  int32 DungeonID = 1;
+  int32 ItemID = 2;
+  int32 ItemNum = 3;
+  int32 PreDungeon = 4;
+  int32 SystemLevel = 5;
+  int32 Text = 6;
+  int32 BattleStage = 7;
+  int32 PassReward = 8;
+  int32 Reward = 9;
+  int32 QuestID = 10;
+  int32 QuestReward = 11;
+  int32 NewGemDuelMainDungoenDifficulty = 12;
+}

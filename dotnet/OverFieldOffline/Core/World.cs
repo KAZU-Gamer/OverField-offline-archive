@@ -1,0 +1,351 @@
+using Google.Protobuf;
+using Pb;
+using M = Protocol;
+
+namespace OverFieldOffline.Core;
+
+/// <summary>
+/// Story-side field content for generated accounts (2026-12-02 survey):
+///  * battle missions / scenic spots on map flags (FlagBattleStateUpdateReq) — 95 main-story quests wait for
+///    EAchieveCondition.FinishMission whose Param is the battle ID (= Flag.FlagGroupInfo.RelationID)
+///  * encounter battles, dungeons (DungeonPass), cooking (CookingNum), scene exploration (SceneExplore)
+///  * map flags that a quest opens (FlagUnlockAddNotice) and that a finished battle removes (FlagUnLockRemoveNotice)
+///  * wish moons (CollectMoonReq, one-time), client key/value archive, supply box
+/// Facts from the reference server of-ps (its notes on official captures) are marked "of-ps".
+/// </summary>
+public static class World
+{
+    // ------------------------------------------------------------ master data
+    sealed class FlagRel { public uint Id; public int Icon; public List<uint> Relations = new(); }
+    static readonly Lazy<List<FlagRel>> FlagRels = new(() =>
+        GameData.LoadTable<M.AllFlagDatas>("Flag").Flag.Datas.Select(x => new FlagRel
+        {
+            Id = (uint)x.ID, Icon = x.IconID, Relations = x.FlagGroupInfo.Select(g => (uint)g.RelationID).Where(r => r != 0).ToList(),
+        }).ToList());
+    static readonly Lazy<Dictionary<uint, List<uint>>> FlagsByRelation = new(() =>
+    {
+        var d = new Dictionary<uint, List<uint>>();
+        foreach (var f in FlagRels.Value)
+            foreach (var r in f.Relations) { if (!d.TryGetValue(r, out var l)) d[r] = l = new(); if (!l.Contains(f.Id)) l.Add(f.Id); }
+        return d;
+    });
+    static readonly Lazy<Dictionary<uint, M.ScenicConfigure>> Scenics = new(() =>
+        GameData.LoadTable<M.AllScenicDatas>("Scenic").Scenic.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+    static readonly Lazy<Dictionary<uint, M.DungeonConfigure>> Dungeons = new(() =>
+        GameData.LoadTable<M.AllDungeonDatas>("Dungeon").Dungeon.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+    static readonly Lazy<Dictionary<uint, M.CookFoodConfigure>> Foods = new(() =>
+        GameData.LoadTable<M.AllCookingDatas>("Cooking").CookFood.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+    static readonly Lazy<HashSet<uint>> CollectionIds = new(() =>
+        GameData.LoadTable<M.AllCollectionItemDatas>("CollectionItem").CollectionItem.Datas.Select(x => (uint)x.ID).ToHashSet());
+
+    /// <summary>Box the live server drops after a battle mission (TreasureBox.EncounterTreasureBox, of-ps).</summary>
+    public const uint MissionBoxId = 300000;
+    /// <summary>Wish moon reward: 祈願のかけら(124) ×5 (of-ps: every official sample).</summary>
+    const uint MoonItem = 124; const long MoonNum = 5;
+    const uint Energy = 11;
+
+    // ------------------------------------------------------------ map flags opened by quests
+    /// <summary>Flags a quest opens: rows whose RelationID is a Param of one of its conditions.</summary>
+    static IEnumerable<uint> QuestFlagIds(QuestSave q)
+    {
+        foreach (var c in q.Conds)
+        {
+            if (!GameData.Achieves.TryGetValue((int)c.Id, out var a)) continue;
+            foreach (var p in a.Param)
+                if (FlagsByRelation.Value.TryGetValue((uint)p, out var l))
+                    foreach (var f in l) yield return f;
+        }
+    }
+
+    /// <summary>Flags visible because a running quest needs them (finished battles excluded).</summary>
+    public static IEnumerable<uint> ActiveQuestFlags(PlayerSave s) =>
+        s.Quests.Where(q => q.Status == (int)QuestStatus.InProgress).SelectMany(QuestFlagIds).Where(f => !s.Field.RemovedFlags.Contains(f)).Distinct();
+
+    public static void OnQuestAdded(PlayerSave s, QuestSave q)
+    {
+        foreach (var f in QuestFlagIds(q).Distinct())
+            if (!s.Field.RemovedFlags.Contains(f) && !s.PendingFlagAdd.Contains(f)) s.PendingFlagAdd.Add(f);
+    }
+
+    /// <summary>A finished quest takes its temporary battle entrances away (icon 1, of-ps).</summary>
+    public static void OnQuestFinished(PlayerSave s, QuestSave q)
+    {
+        foreach (var f in QuestFlagIds(q).Distinct())
+            if (FlagRels.Value.FirstOrDefault(x => x.Id == f)?.Icon == 1) RemoveFlag(s, f);
+    }
+
+    static void RemoveFlag(PlayerSave s, uint f)
+    {
+        if (!s.Field.RemovedFlags.Add(f)) return;
+        s.PendingFlagAdd.Remove(f);
+        if (!s.PendingFlagRemove.Contains(f)) s.PendingFlagRemove.Add(f);
+    }
+
+    // ------------------------------------------------------------ battle missions / scenic spots
+    public static List<IMessage> FlagBattle(PlayerSave s, FlagBattleStateUpdateReq req)
+    {
+        var id = req.BattleId;
+        if (!s.Field.Missions.TryGetValue(id, out var m)) m = new MissionSave { Type = (int)req.MissionType };
+        var data = new FlagBattleData { BattleId = id, Type = req.MissionType, State = req.BattleState };
+        var rsp = new FlagBattleStateUpdateRsp { Status = StatusCode.Ok, BattleData = data };
+        var g = new Field.Grants();
+        var quests = new List<QuestSave>();
+        bool first = m.FinishTimes == 0;
+        if (req.MissionType == EMissionType.ScenicSpot)
+        {
+            // a scenic spot sends one request without Finish; the server completes it and gives the photo reward
+            if (!Scenics.Value.TryGetValue(id, out var sc)) return new() { new FlagBattleStateUpdateRsp { Status = StatusCode.CfgNotFound } };
+            data.State = BattleState.Finish;
+            data.VoiceId = (uint)sc.GuideVoice;
+            if (first && sc.FirstRewardID != 0) foreach (var (i, n) in Field.Roll(s, sc.FirstRewardID)) Field.Give(s, i, n, g);
+        }
+        else if (req.BattleState == BattleState.Fail) data.State = BattleState.Fail;
+        bool finished = data.State == BattleState.Finish;
+        if (finished)
+        {
+            m.FinishTimes++;
+            m.State = (int)BattleState.Finish;
+            if (first)
+            {
+                quests.AddRange(Account.Progress(s, EAchieveCondition.FinishMission, id));
+                if (FlagsByRelation.Value.TryGetValue(id, out var fl)) foreach (var f in fl) RemoveFlag(s, f);
+                if (req.MissionType != EMissionType.ScenicSpot)
+                    rsp.DynamicTreasureBoxBaseInfo = Field.NewDynamicBox(s, MissionBoxId, MissionBoxContents());
+                Log.Info($"任務 {id}（{req.MissionType}）を初めて達成");
+            }
+        }
+        else if (data.State != BattleState.Start || m.FinishTimes == 0) m.State = (int)data.State;
+        m.Type = (int)req.MissionType;
+        s.Field.Missions[id] = m;
+        return Field.WithPack(rsp, g, s, quests);
+    }
+
+    /// <summary>
+    /// The contents of the mission box are not in the client tables (server-side config); a small coin reward
+    /// stands in so the box is never empty (estimate, like of-ps's normal box).
+    /// </summary>
+    static List<ItemCount> MissionBoxContents() => new() { new ItemCount { Id = 101, Num = 100 } };
+
+    // ------------------------------------------------------------ encounter battles
+    public static List<IMessage> EncounterInfo(PlayerSave s, BattleEncounterInfoReq req)
+    {
+        var rsp = new BattleEncounterInfoRsp { Status = StatusCode.Ok };
+        foreach (var id in req.EncounterIds)
+            rsp.Encounters.Add(new BattleEncounterData { BattleId = id, State = (BattleState)s.Field.Encounters.GetValueOrDefault(id) });
+        return new() { rsp };
+    }
+
+    public static List<IMessage> EncounterState(PlayerSave s, BattleEncounterStateUpdateReq req)
+    {
+        var state = req.BattleState == BattleState.Fail ? BattleState.Close : req.BattleState; // of-ps: a failed encounter closes
+        var before = (BattleState)s.Field.Encounters.GetValueOrDefault(req.EncounterId);
+        s.Field.Encounters[req.EncounterId] = (int)state;
+        var quests = new List<QuestSave>();
+        if (state == BattleState.Finish && before != BattleState.Finish)
+        {
+            quests.AddRange(Account.Progress(s, EAchieveCondition.FinishTheEncounter, req.EncounterId, requireParam: true));
+            quests.AddRange(Account.Progress(s, EAchieveCondition.FinishEncounter, s.SceneId));
+        }
+        var rsp = new BattleEncounterStateUpdateRsp { Status = StatusCode.Ok, Encounter = new BattleEncounterData { BattleId = req.EncounterId, State = state } };
+        return Field.WithPack(rsp, new Field.Grants(), s, quests);
+    }
+
+    // ------------------------------------------------------------ dungeons
+    public static List<IMessage> DungeonEnter(PlayerSave s, DungeonEnterReq req)
+    {
+        if (!Dungeons.Value.TryGetValue(req.DungeonId, out _)) return new() { new DungeonEnterRsp { Status = StatusCode.CfgNotFound } };
+        if (!s.Field.Dungeons.TryGetValue(req.DungeonId, out var d)) s.Field.Dungeons[req.DungeonId] = d = new DungeonSave();
+        d.Enter++;
+        d.LastEnterMs = Commerce.RealNowMs;
+        s.DungeonId = req.DungeonId;
+        var chars = new[] { req.Char1, req.Char2, req.Char3 };
+        var rsp = new DungeonEnterRsp
+        {
+            Status = StatusCode.Ok,
+            Team = new SceneTeam { Char1 = Account.SceneChar(s, chars[0]), Char2 = Account.SceneChar(s, chars[1]), Char3 = Account.SceneChar(s, chars[2]) },
+            DungeonData = DungeonPb(req.DungeonId, d),
+        };
+        rsp.DungeonData.Char1 = chars[0]; rsp.DungeonData.Char2 = chars[1]; rsp.DungeonData.Char3 = chars[2];
+        if (req.Pos != null) rsp.DungeonData.Pos = req.Pos;
+        if (req.Rot != null) rsp.DungeonData.Rot = req.Rot;
+        Log.Info($"ダンジョン {req.DungeonId} に入場");
+        return new() { rsp };
+    }
+
+    public static List<IMessage> DungeonFinish(PlayerSave s)
+    {
+        if (s.DungeonId == 0 || !s.Field.Dungeons.TryGetValue(s.DungeonId, out var d))
+            return new() { new DungeonFinishRsp { Status = StatusCode.PlayerNotInDungeon } };
+        var quests = new List<QuestSave>();
+        if (d.FinishedRun != d.Enter)
+        {
+            d.FinishedRun = d.Enter;
+            d.Finish++;
+            d.LastFinishMs = Commerce.RealNowMs;
+            quests.AddRange(Account.Progress(s, EAchieveCondition.DungeonPass, s.DungeonId, requireParam: true));
+            Log.Info($"ダンジョン {s.DungeonId} をクリア（{d.Finish} 回目）");
+        }
+        var rsp = new DungeonFinishRsp { Status = StatusCode.Ok, SceneId = s.SceneId, DungeonData = DungeonPb(s.DungeonId, d) };
+        return Field.WithPack(rsp, new Field.Grants(), s, quests);
+    }
+
+    /// <summary>Leaving: DungeonExitRsp, then the field scene again (the caller adds ChangeSceneChannelRsp + SceneDataNotice).</summary>
+    public static DungeonExitRsp DungeonExit(PlayerSave s)
+    {
+        if (s.DungeonId != 0 && s.Field.Dungeons.TryGetValue(s.DungeonId, out var d)) d.Exit++;
+        s.DungeonId = 0;
+        return new DungeonExitRsp { Status = StatusCode.Ok, SceneId = s.SceneId };
+    }
+
+    static DungeonData DungeonPb(uint id, DungeonSave d) => new()
+    {
+        DungeonId = id, EnterTimes = d.Enter, ExitTimes = d.Exit, FinishTimes = d.Finish, LastFinishTime = d.LastFinishMs / 1000, LastEnterTime = d.LastEnterMs / 1000,
+    };
+
+    // ------------------------------------------------------------ cooking
+    public static List<IMessage> Cooking(PlayerSave s, CookingFoodReq req)
+    {
+        CookingFoodRsp Rsp(StatusCode c) => new() { Status = c, LifeCommonResult = new LifeCommonResult { LifeType = LifeType.Cooking } };
+        if (!Foods.Value.TryGetValue(req.FoodId, out var food)) return new() { Rsp(StatusCode.CfgNotFound) };
+        var needs = new Dictionary<uint, long>();
+        void Need(int id, int n) { if (id != 0 && n > 0) needs[(uint)id] = needs.GetValueOrDefault((uint)id) + n; }
+        Need(food.NeedItemID, food.NeedItemCount);
+        foreach (var i in food.CookFoodItems) Need(i.FoodItemID, i.FoodItemCount);
+        Life.DailyRefill(s); // energy (11) is tracked since 2.11: a new account starts with the daily 600
+        if (needs.TryGetValue(Energy, out var en) && s.Items.GetValueOrDefault(Energy) < en) return new() { Rsp(StatusCode.EnergyNotEnough) };
+        if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return new() { Rsp(StatusCode.ItemNotEnough) };
+        var changes = new List<ItemDetail>();
+        foreach (var (id, n) in needs) Account.Consume(s, id, n, changes);
+        var rsp = Rsp(StatusCode.Ok);
+        var used = needs.GetValueOrDefault(Energy);
+        var g = new Field.Grants();
+        bool ok = food.SuccessfulProbability <= 0 || Random.Shared.NextDouble() < food.SuccessfulProbability;
+        rsp.LifeCommonResult.IsSuccess = ok;
+        var quests = new List<QuestSave>();
+        if (ok)
+        {
+            Field.Give(s, (uint)food.GetItemID, 1, g);
+            rsp.LifeCommonResult.ResultItems.AddRange(g.Shown);
+            quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum, 0));
+            quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum01, (uint)food.GetItemID, requireParam: true));
+            quests.AddRange(Account.Progress(s, EAchieveCondition.CookingSuccessNum0, 0));
+        }
+        else quests.AddRange(Account.Progress(s, EAchieveCondition.CookingFailNum0, 0));
+        if (used > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)used));
+        foreach (var c in changes) g.Pack.Insert(0, c);
+        Log.Info($"料理 {GameData.ItemName((int)food.GetItemID)}: {(ok ? "成功" : "失敗")}");
+        return Field.WithPack(rsp, g, s, quests);
+    }
+
+    // ------------------------------------------------------------ exploration
+    /// <summary>SceneExplore (113): exploration of a scene in 1/10000 (quest 100093: scene 1 at 10%).</summary>
+    public static void SyncExploration(PlayerSave s)
+    {
+        foreach (var q in s.Quests.Where(q => q.Status == (int)QuestStatus.InProgress).ToList())
+            foreach (var c in q.Conds.Where(c => c.Status == (int)QuestStatus.InProgress).ToList())
+            {
+                if (!GameData.Achieves.TryGetValue((int)c.Id, out var a) || a.NewAchieveCondition != (int)EAchieveCondition.SceneExplore) continue;
+                var scene = a.Param.Count > 0 ? (uint)a.Param[0] : s.SceneId;
+                var (done, total) = Field.Exploration(s, scene);
+                var v = total == 0 ? 0u : (uint)(done * 10000L / total);
+                if (v > c.Progress) Account.ProgressSet(s, EAchieveCondition.SceneExplore, scene, v);
+            }
+    }
+
+    /// <summary>Completed exploration points per scene (of-ps: the count, not a ratio).</summary>
+    public static List<IMessage> SceneProcessList(PlayerSave s)
+    {
+        var rsp = new SceneProcessListRsp { Status = StatusCode.Ok };
+        foreach (var scene in Field.ExploredScenes(s))
+        {
+            var (done, _) = Field.Exploration(s, scene);
+            if (done > 0) rsp.SceneProcessList.Add(new SceneProcess { SceneId = scene, Process = (uint)done });
+        }
+        return new() { rsp };
+    }
+
+    // ------------------------------------------------------------ wish moons
+    public static List<IMessage> CollectMoon(PlayerSave s, CollectMoonReq req)
+    {
+        // of-ps: a known moon once -> 124 ×5; again or unknown -> BAD_REQ with only the id
+        if (!CollectionIds.Value.Contains(req.MoonId) || !s.Field.Moons.Add(req.MoonId))
+            return new() { new CollectMoonRsp { Status = StatusCode.BadReq, MoonId = req.MoonId } };
+        var g = new Field.Grants();
+        Field.Give(s, MoonItem, MoonNum, g);
+        var rsp = new CollectMoonRsp { Status = StatusCode.Ok, MoonId = req.MoonId };
+        rsp.Rewards.AddRange(g.Shown);
+        Log.Info($"祈願の月 {req.MoonId} を収集");
+        return Field.WithPack(rsp, g, s);
+    }
+
+    public static List<IMessage> CollectMoonInfo(PlayerSave s, GetCollectMoonInfoReq req)
+    {
+        var rsp = new GetCollectMoonInfoRsp { Status = StatusCode.Ok, SceneId = req.SceneId };
+        rsp.CollectedMoonIds.AddRange(s.Field.Moons.Where(id => id / 1000 == 11000 + req.SceneId).OrderBy(x => x)); // 11001001: 11000 + scene
+        foreach (var id in s.Field.EmotionMoons.OrderBy(x => x)) rsp.EmotionMoons.Add(new EmotionMoonInfo { MoonId = id, Interacted = true });
+        return new() { rsp };
+    }
+
+    public static List<IMessage> EmotionMoon(PlayerSave s, EmotionMoonInteractReq req)
+    {
+        s.Field.EmotionMoons.Add(req.EmotionMoonId);
+        return new() { new EmotionMoonInteractRsp { Status = StatusCode.Ok, Info = new EmotionMoonInfo { MoonId = req.EmotionMoonId, Interacted = true } } };
+    }
+
+    // ------------------------------------------------------------ client archive (key/value the client stores on the server)
+    public static List<IMessage> SetArchive(PlayerSave s, SetArchiveInfoReq req)
+    {
+        s.Archive[req.Key] = req.Value;
+        return new() { new SetArchiveInfoRsp { Status = StatusCode.Ok, Key = req.Key, Value = req.Value } };
+    }
+
+    public static List<IMessage> GetArchive(PlayerSave s, GetArchiveInfoReq req) =>
+        new() { new GetArchiveInfoRsp { Status = StatusCode.Ok, Key = req.Key, Value = s.Archive.GetValueOrDefault(req.Key) ?? "" } };
+
+    // ------------------------------------------------------------ supply box
+    /// <summary>
+    /// GlobalConfig SupplyBox_Random_Time = 10-30 min until the next box. Its contents are server-side config
+    /// (not in the client); 1000 コイン is the reference server's placeholder.
+    /// </summary>
+    public static List<IMessage> SupplyBoxInfo(PlayerSave s) => new() { new SupplyBoxInfoRsp { Status = StatusCode.Ok, NextRewardTime = s.SupplyBoxNext } };
+
+    public static List<IMessage> SupplyBoxReward(PlayerSave s)
+    {
+        var now = Commerce.RealNowMs / 1000;
+        if (now < s.SupplyBoxNext) return new() { new SupplyBoxRewardRsp { Status = StatusCode.Fail, NextRewardTime = s.SupplyBoxNext } };
+        var g = new Field.Grants();
+        Field.Give(s, 101, 1000, g);
+        s.SupplyBoxNext = now + Random.Shared.Next(10, 31) * 60;
+        var rsp = new SupplyBoxRewardRsp { Status = StatusCode.Ok, NextRewardTime = s.SupplyBoxNext };
+        rsp.Items.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ scene data
+    public static void FillScene(PlayerSave s, SceneData d)
+    {
+        foreach (var (id, m) in s.Field.Missions.OrderBy(x => x.Key))
+            d.Flags.Add(new FlagBattleData { BattleId = id, State = (BattleState)m.State, Type = (EMissionType)m.Type, FinishTimes = m.FinishTimes });
+        foreach (var (id, st) in s.Field.Encounters.OrderBy(x => x.Key))
+            d.EncounterData.Add(new BattleEncounterData { BattleId = id, State = (BattleState)st });
+        foreach (var (id, dg) in s.Field.Dungeons.OrderBy(x => x.Key)) d.Dungeons.Add(DungeonPb(id, dg));
+    }
+}
+
+public sealed class MissionSave
+{
+    public int State { get; set; }   // pb.BattleState
+    public int Type { get; set; }    // pb.EMissionType
+    public uint FinishTimes { get; set; }
+}
+
+public sealed class DungeonSave
+{
+    public uint Enter { get; set; }
+    public uint Exit { get; set; }
+    public uint Finish { get; set; }
+    /// <summary>Enter count of the run already finished (one DungeonPass per run).</summary>
+    public uint FinishedRun { get; set; }
+    public long LastEnterMs { get; set; }
+    public long LastFinishMs { get; set; }
+}

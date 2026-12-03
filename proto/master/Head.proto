@@ -1,0 +1,18 @@
+syntax = "proto3";
+package protocol;
+
+message AllHeadDatas {
+  protocol.HeadDatas Head = 1;
+}
+
+message HeadDatas {
+  repeated protocol.HeadConfigure datas = 1;
+}
+
+message HeadConfigure {
+  int32 ID = 1;
+  int32 TextID = 2;
+  int32 HeadID = 3;
+  int32 AchieveConditionID = 4;
+  bool IsShow = 5;
+}
