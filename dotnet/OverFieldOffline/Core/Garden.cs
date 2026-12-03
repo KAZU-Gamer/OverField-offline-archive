@@ -16,13 +16,13 @@ public static class Garden
     public static uint ResolveChannel(AppConfig cfg, PlayerSave s, uint sceneId, uint requested)
     {
         if (!IsHome(sceneId)) return requested == 0 ? 1 : requested;
-        if (requested == s.UserId) return s.UserId;
+        if (requested == s.Label) return s.Label;
         if (requested >= 1 && requested <= cfg.OpenChannelCount) return requested;
         if (requested != 0) Log.Info($"チャンネル {requested} は他プレイヤーのマイチャンネル（交流サーバー未対応のためオープンチャンネル1へ）");
         return requested == 0 && s.ChannelId != 0 ? s.ChannelId : 1;
     }
 
-    public static bool IsMyChannel(PlayerSave s, uint channel) => channel == s.UserId;
+    public static bool IsMyChannel(PlayerSave s, uint channel) => channel == s.Label;
 
     /// <summary>Event stage shown in open channel n (config OpenChannelTheme; default channel 1 = the current date (official schedule), 2.. = each event stage, then the plain stage).</summary>
     static List<GameData.HomeTheme>? _available;

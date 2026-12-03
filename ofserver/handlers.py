@@ -90,6 +90,8 @@ def main_data(session, pkt, req):
     st = session.store
     if not rsp.player_id:
         rsp.player_id = int(st.get("user_id", 1000001))
+        # official accounts show a UID (player_label) that differs from the internal player_id
+        rsp.player_label = rsp.player_label or rsp.player_id + 476000
         rsp.level = rsp.level or 1
         rsp.world_level = rsp.world_level or 1
         rsp.create_time = rsp.create_time or int(time.time()) - 86400

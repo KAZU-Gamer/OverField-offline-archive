@@ -22,6 +22,10 @@ public static class CaptureSeed
 {
     static T? Parse<T>(string b64) where T : class, Google.Protobuf.IMessage<T>, new() => Account.FromB64<T>(b64);
 
+    /// <summary>The recorded "UID" shown in game (PlayerMainDataRsp.playerLabel), or null.</summary>
+    public static uint? RecordedLabel(ReplayData replay)
+        => replay.Rsp.TryGetValue("PlayerMainDataRsp", out var b) ? Parse<PlayerMainDataRsp>(b)?.PlayerLabel : null;
+
     public static void Apply(PlayerSave s, ReplayData replay)
     {
         T? Rsp<T>(string name) where T : class, Google.Protobuf.IMessage<T>, new()
@@ -43,6 +47,7 @@ public static class CaptureSeed
         if (md == null) { Log.Warn("記録に PlayerMainDataRsp がないため、記録アカウントをローカル化できません"); return; }
 
         if (md.PlayerId != 0) s.UserId = (uint)md.PlayerId;
+        if (md.PlayerLabel != 0) s.PlayerLabel = md.PlayerLabel; // the UID shown in game (differs from playerId)
         if (!string.IsNullOrEmpty(md.PlayerName) && string.IsNullOrEmpty(s.Name)) s.Name = md.PlayerName;
         s.Level = Math.Max(1, md.Level); s.Exp = md.Exp; s.WorldLevel = Math.Max(1, md.WorldLevel);
         if (md.SceneId != 0) { s.SceneId = md.SceneId; s.ChannelId = Math.Max(1, md.ChannelId); }

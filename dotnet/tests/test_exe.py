@@ -119,11 +119,23 @@ rep = json.load(open(os.path.join(home2, "data", "replay.json"), encoding="utf-8
 check("import built replay sequences", "PlayerMainDataReq" in rep["sequences"] and "ChangeSceneChannelReq" in rep["sequences"], list(rep["sequences"]))
 
 # ---------------------------------------------------------------- 3. replay offline
+# the UID shown in game is playerLabel, not playerId (0.3). Simulate a save imported by an older version:
+# no PlayerLabel and the my-channel number equal to the internal id.
+savep = os.path.join(home2, "data", "save.json")
+sv = json.load(open(savep, encoding="utf-8"))
+check("import keeps the shown UID (playerLabel) apart from playerId", sv.get("PlayerLabel") == sv["UserId"] + 476000, (sv.get("UserId"), sv.get("PlayerLabel")))
+sv.pop("PlayerLabel", None); sv["SceneId"] = 9999; sv["ChannelId"] = sv["UserId"]  # in my channel of ガーデン・ロータ
+json.dump(sv, open(savep, "w", encoding="utf-8"))
+subprocess.run([EXE, "status"], env=dict(os.environ, OF_HOME=home2), capture_output=True)  # loading the save migrates it
+sv2 = json.load(open(savep, encoding="utf-8"))
+check("old save: UID and my-channel number fixed to the label", sv2.get("PlayerLabel") == sv["UserId"] + 476000 and sv2["ChannelId"] == sv2["PlayerLabel"], (sv2.get("PlayerLabel"), sv2.get("ChannelId")))
 p, env = start_exe("run", home2, {})
 try:
     wait_port(11001)
     region, out = client_session(login_reqs()[:3])
-    check("offline replay uses captured player", out["PlayerMainDataReq"][0][2].player_name == "RealPlayer")
+    md = out["PlayerMainDataReq"][0][2]
+    check("offline replay uses captured player", md.player_name == "RealPlayer")
+    check("offline shows the recorded UID (playerLabel), playerId unchanged", md.player_label == sv["UserId"] + 476000 and md.player_id == sv["UserId"], (md.player_id, md.player_label))
 finally:
     p.kill(); p.wait()
 

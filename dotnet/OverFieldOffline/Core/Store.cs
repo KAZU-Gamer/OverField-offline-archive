@@ -251,6 +251,12 @@ public sealed class PlayerSave
     public const int CurrentVersion = 3;
     /// <summary>UID (= PlayerId). 9 digits so that offline accounts of different people rarely collide.</summary>
     public uint UserId { get; set; } = NewUid();
+    /// <summary>
+    /// The number the game shows as "UID" (PlayerMainDataRsp.playerLabel; also the my-channel number and what other
+    /// players search for). Official accounts have a label different from playerId; 0 = same as UserId (generated accounts).
+    /// </summary>
+    public uint PlayerLabel { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public uint Label => PlayerLabel != 0 ? PlayerLabel : UserId;
     public string? Name { get; set; }
     public string? Sign { get; set; }
     public uint? Head { get; set; }
@@ -381,6 +387,14 @@ public sealed class Store
             CaptureSeed.Merge(fresh, Save);
             fresh.UserId = Save.UserId;
             Save = fresh;
+            Persist();
+        }
+        if (HasCapture && Save.PlayerLabel == 0 && CaptureSeed.RecordedLabel(Replay) is uint label && label != 0)
+        {
+            // recorded accounts imported before 0.3: the shown UID (playerLabel) was replaced by playerId
+            if (Save.ChannelId == Save.UserId) Save.ChannelId = label; // the my-channel number follows the label
+            Save.PlayerLabel = label;
+            Log.Info($"記録アカウントの UID を公式の表示どおり {label} にしました（内部 ID {Save.UserId}）");
             Persist();
         }
         if (Save.Version < PlayerSave.CurrentVersion) { Save.Version = PlayerSave.CurrentVersion; Persist(); }

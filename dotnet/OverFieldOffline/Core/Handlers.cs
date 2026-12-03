@@ -273,7 +273,7 @@ public static class Handlers
             rsp.ChannelId = sv.ChannelId;
             rsp.RegisterTime = (uint)sv.CreateTime;
             rsp.AnalysisAccountId = sv.UserId.ToString();
-            Log.Info($"ログイン UID {sv.UserId} シーン {sv.SceneId} チャンネル {sv.ChannelId}{(sv.TutorialDone ? "" : "（初回チュートリアル: 瓶詰めの小道）")}");
+            Log.Info($"ログイン UID {sv.Label}{(sv.Label != sv.UserId ? $"（内部 ID {sv.UserId}）" : "")} シーン {sv.SceneId} チャンネル {sv.ChannelId}{(sv.TutorialDone ? "" : "（初回チュートリアル: 瓶詰めの小道）")}");
         }
         if (rsp.SceneId == 0) rsp.SceneId = sv.SceneId;
         if (rsp.RegisterTime == 0) rsp.RegisterTime = (uint)sv.CreateTime;
@@ -302,7 +302,7 @@ public static class Handlers
             s.Store.Persist();
             sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
             rsp.PlayerId = sv.UserId;
-            rsp.PlayerLabel = sv.UserId;
+            rsp.PlayerLabel = sv.Label;
             rsp.Level = sv.Level;
             rsp.Exp = sv.Exp;
             rsp.WorldLevel = sv.WorldLevel;
