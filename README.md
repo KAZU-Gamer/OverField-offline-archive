@@ -7,43 +7,56 @@
 > 公式サーバーの処理を記録や推測から作り直しているため、未実装の操作（「成功」だけを返し、結果が反映されないもの）や、実機で未確認の画面があります。
 > セーブデータの形式は今後変わる可能性があります。不具合があれば Issues で報告してください。
 
-> **通常は exe 版を使ってください：`dotnet/dist/OverFieldOffline.exe`**（使い方は [README_exe.md](README_exe.md)）。
-> 以下の Python 版は参照実装・テスト用です（ゲームの接続には使えません）。exe の再ビルドは `dotnet/build.bat`（.NET SDK 8+）。
+## ダウンロード
+[Releases](../../releases) から `OverFieldOffline_v0.3.zip` をダウンロードして展開し、`OverFieldOffline.exe` を実行します。
+Windows 10/11 x64 で動き、.NET や Python のインストールは不要です。
+
+## 使い方（概要）
+詳しくは [README_exe.md](README_exe.md)（zip にも README.md として同梱）を見てください。
+
+- **サービス終了前：自分のアカウントを記録する（推奨）**
+  1. `OverFieldOffline.exe` を起動し、**「● 記録を開始」** を押す（ゲームと「記録チェックリスト」が開きます）
+  2. いつも通りログインし、チェックリストの項目をできる範囲で操作する
+  3. ゲームを終了し、**「■ サーバー停止」** を押す → 自動で取り込まれます
+- **サービス終了後：オフラインで遊ぶ**
+  1. `OverFieldOffline.exe` を起動し、**「▶ オフラインで遊ぶ」** を押す
+  2. ゲームが起動し、自動でログインします。遊んでいる間はツールを閉じないでください
+
+> ⚠ ゲームは必ず**このツールのボタンから起動**してください。Steam の「プレイ」から起動すると公式サーバーにつながります。
 >
-> 参考にした公開プロジェクト（コードは流用せず、仕様確認のみ）：
-> [BanterSR/Lolo](https://github.com/BanterSR/Lolo)（Go, Apache-2.0：新規プレイヤー初期化・シーン入場の通知順）、
-> [byzp/of-ps](https://github.com/byzp/of-ps)（Python, AGPL-3.0：対応メッセージ一覧）。
-> メッセージ ID 733 件は Lolo（CN 版）と完全一致することを確認済み。
+> ⚠ 記録データ（`OverFieldOffline_data\captures\`）にはログイントークンが含まれます。**他人に共有しないでください。**
+> また、記録中は公式サーバーにつながっているため、有償の品を買うと実際に課金されます。
+
+## 接続方式
+ゲームを環境変数付きで起動し、通信をツール経由にする**プロキシ方式**です。hosts もゲームのファイルも書き換えず、管理者権限も要りません。
+hosts ファイルを書き換える方式は v0.3 で削除しました。以前の版で使ったことがある場合は、ツールの **「元に戻す」** で hosts の設定と `PCSDKUI.exe` を元に戻してください（起動時に残っていると確認が出ます）。
+
+## ソースからビルドする
+- 必要なもの：.NET SDK 8 以降
+- `dotnet\build.bat` を実行すると `dotnet\dist\OverFieldOffline.exe` ができます
+
+## フォルダ構成
+| フォルダ | 内容 |
+|---|---|
+| `dotnet/OverFieldOffline/` | exe 本体（C# / .NET 8 WinForms） |
+| `dotnet/tests/` | exe のテスト（Python） |
+| `ofserver/`・`ofctl.py` | Python 版の参照実装。テストで「偽の実サーバー」として使います（ゲームの接続には使いません） |
+| `proto/` | 復元した通信定義 |
+| `tools/analysis/` | クライアント解析用スクリプト |
+| `docs/` | 要件定義書・仕様書・解析メモ |
 
 - 要件定義書: [docs/01_要件定義書.md](docs/01_要件定義書.md)
 - 仕様書: [docs/02_仕様書.md](docs/02_仕様書.md)
 - 解析メモ: [docs/03_解析メモ.md](docs/03_解析メモ.md)
-
-## 接続方式
-ゲームの接続は exe 版の**プロキシ方式**だけです（ゲームを環境変数付きで起動し、通信をツール経由にします）。
-hosts ファイルを書き換える方式は v0.3 で削除しました。以前の版で hosts 方式を使ったことがある場合は、
-exe の「元に戻す」（または `restore.bat`）で hosts の設定と `PCSDKUI.exe` を元に戻してください。
-
-## Python 版（参照実装・テスト用）
-- Windows 10/11, Python 3.10+（`pip install -r requirements.txt`）
-- `python ofctl.py run` … オフラインサーバー（テストでは「偽の実サーバー」として使用）
-- `python ofctl.py capture` / `import-capture` … 記録の中継と取り込み（テスト用）
-- `python ofctl.py status` / `restore` … 状態表示と、旧 hosts 方式の後片付け（`status.bat` / `restore.bat`）
-- `python ofctl.py run --log-packets` で全パケットを JSON で記録
-- 機能追加は `ofserver/handlers.py` に `@handler("XxxReq")` 関数を書くだけです。メッセージ定義は `proto/*.proto`
-
-## 設定（config.json：Python 版）
-| キー | 説明 |
-|---|---|
-| `game_dir` | ゲームのインストール先 |
-| `uid` / `username` | オフライン用の SDK アカウント（任意の値でOK） |
-| `player_name` | キャプチャがない場合のプレイヤー名 |
-| `default_scene_id` | キャプチャがない場合の初期シーン |
-| `upstream_dispatch_ip` | キャプチャ時の転送先 |
 
 ## 既知の制約
 - 開発中のため、記録にない操作（強化・購入など）は「成功」応答のみ返り、内容が反映されない場合があります
 - マルチプレイは動作しません
 - 詳しい対応状況は [README_exe.md](README_exe.md) の「制限事項」を参照してください
 
-> `captures/` にはログイントークンなどが含まれます。**他人に共有しないでください。**
+## 参考にした公開プロジェクト
+コードは流用せず、仕様確認のみに使いました。
+- [BanterSR/Lolo](https://github.com/BanterSR/Lolo)（Go, Apache-2.0：新規プレイヤー初期化・シーン入場の通知順）
+- [byzp/of-ps](https://github.com/byzp/of-ps)（Python, AGPL-3.0：対応メッセージ一覧）
+
+メッセージ ID 733 件は Lolo（CN 版）と完全一致することを確認済みです。
