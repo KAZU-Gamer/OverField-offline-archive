@@ -63,7 +63,7 @@ hosts ファイルを書き換える方式は v0.3 で削除しました。以�
 
 ## 参考にした公開プロジェクト
 コードは流用せず、仕様確認のみに使いました。
-- [BanterSR/Lolo](https://github.com/BanterSR/Lolo)（Go, Apache-2.0：新規プレイヤー初期化・シーン入場の通知順）
+- [BanterSR/Lolo](https://github.com/BanterSR/Lolo)（Go：新規プレイヤー初期化・シーン入場の通知順）
 - [byzp/of-ps](https://github.com/byzp/of-ps)（Python, AGPL-3.0：対応メッセージ一覧）
 
 メッセージ ID 733 件は Lolo（CN 版）と完全一致することを確認済みです。
