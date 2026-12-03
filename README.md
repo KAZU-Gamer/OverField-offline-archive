@@ -1,4 +1,4 @@
-# OverField Offline Toolkit v0.3
+# OverField Offline Toolkit
 
 サービス終了後も OverField（Steam 版）を起動して遊ぶための**代替ローカルサーバー**です。
 ゲーム本体は改変せず、通信先をローカルに向けてサーバーの応答を再現します。
