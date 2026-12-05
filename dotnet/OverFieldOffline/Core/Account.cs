@@ -152,9 +152,21 @@ public static class Account
         foreach (var c in s.Characters.Where(c => slot.Get(c.Appearance) == 0))
         {
             slot.Set(c.Appearance, w.Instance);
-            changes.Add(CharacterDetail(c));
+            var d = CharacterDetail(c);
+            EquipUpdates.AddOrUpdate(d, true);
+            changes.Add(d);
         }
     }
+
+    /// <summary>
+    /// Character updates made by AutoEquipTool. They go in PackNotice (the slot changed) but are not obtained: shown in a
+    /// reward list the client handled them as new cards (調査報告 2026-12-05: ラプラスツリー 1-1 「伐採斧」 came with the
+    /// cards 101001 / 102001) and they counted for GetItem conditions.
+    /// </summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ItemDetail, object> EquipUpdates = new();
+    public static bool IsEquipUpdate(ItemDetail d) => EquipUpdates.TryGetValue(d, out _);
+    /// <summary>The entries of a grant to show as obtained (without the characters only updated).</summary>
+    public static IEnumerable<ItemDetail> Shown(IEnumerable<ItemDetail> l) => l.Where(d => !IsEquipUpdate(d));
 
     static WeaponSave NewWeapon(PlayerSave s, uint weaponId)
     {

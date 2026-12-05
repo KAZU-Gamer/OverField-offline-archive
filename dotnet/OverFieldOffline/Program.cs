@@ -43,6 +43,12 @@ static class Program
                     return 0;
                 }
                 case "status": Console.WriteLine(Status(cfg)); return 0;
+                case "update": // 新しい版の確認（GitHub のリリース）
+                {
+                    var r = UpdateCheck.NewerAsync().GetAwaiter().GetResult();
+                    Console.WriteLine(r == null ? $"v{UpdateCheck.Current} は最新です（または確認できませんでした）" : $"新しいバージョン {r.Tag} があります: {r.Url}");
+                    return 0;
+                }
                 case "launch": GameLauncher.Launch(cfg, viaProxy: true); return 0;
                 case "channels":
                     for (uint ch = 1; ch <= cfg.OpenChannelCount; ch++)

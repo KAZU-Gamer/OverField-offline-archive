@@ -142,6 +142,10 @@ try:
         r = c.call(P.new("ShopBuyReq", shopId=15000, gridId=rod[0].gridId, buyTimes=1))
         check("ShopBuy: fishing rod 1006001 arrives as a weapon", r.get("ShopBuyRsp") and r["ShopBuyRsp"].status == 1
               and any(d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == 1006001 for n in r["_all"].get("PackNotice", []) for d in n.items), r.get("ShopBuyRsp"))
+        sb = r.get("ShopBuyRsp")
+        cards_pack = [d.mainItem.itemId for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.itemTag == 7]
+        check("ShopBuy: characters given the rod in an empty slot are not shown as obtained cards (2026-12-05)",
+              sb and all(d.mainItem.itemTag != 7 for d in sb.items), (sb and [(d.mainItem.itemId, d.mainItem.itemTag) for d in sb.items], cards_pack))
 
     # ---- armour strengthen
     r = c.call(P.new("ArmorStrengthReq", armorInstanceId=armors[1]))

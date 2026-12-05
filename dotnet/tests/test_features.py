@@ -125,6 +125,8 @@ try:
     psn = r.get("PaySendGoodsNotice")
     got = {d.mainItem.itemId: d.mainItem.baseItem.num for d in psn.items} if psn else {}
     check("pseudo purchase delivers goods (no payment)", r["CreatePayOrderRsp"].status == 1 and got.get(108, 0) >= 60 and "PackNotice" in r, got)
+    rota = [d.mainItem.baseItem.num for d in r["PackNotice"].items if d.mainItem.itemId == 119] if "PackNotice" in r else []
+    check("charge also gives ROTAポイント 119 = price × 10 (6.00 -> 6000), in the bag only (not in the purchase result)", rota == [6000] and 119 not in got, (rota, got))
 
     r = c.call(P.new("GachaListReq"))
     ids = [g.gachaId for g in r["GachaListRsp"].gachas]

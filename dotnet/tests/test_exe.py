@@ -197,6 +197,28 @@ o = env_with(5 + 6 / 24, 0, 1)   # Saturday 06:00
 check("env: Saturday 06:00 is 冬", "冬・" in o, o.strip())
 open(savep, "w", encoding="utf-8").write(orig)
 
+# ---------------------------------------------------------------- new version notice (GitHub releases/latest, faked locally)
+import http.server, threading
+class _Rel(http.server.BaseHTTPRequestHandler):
+    tag = "v9.9.9"
+    def do_GET(self):
+        body = json.dumps({"tag_name": _Rel.tag, "html_url": "https://example.invalid/releases/tag/" + _Rel.tag}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), _Rel); threading.Thread(target=srv.serve_forever, daemon=True).start()
+envu = dict(os.environ, OF_HOME=home2, OF_UPDATE_URL=f"http://127.0.0.1:{srv.server_port}/latest")
+def upd():
+    return subprocess.run([EXE, "update"], env=envu, capture_output=True).stdout.decode("cp932", "replace")
+o = upd()
+check("update: a newer release on GitHub is reported with its page", "新しいバージョン v9.9.9" in o and "example.invalid" in o, o.strip())
+_Rel.tag = "v0.4"
+o = upd()
+check("update: an older / same release is not reported", "最新" in o, o.strip())
+envu["OF_UPDATE_URL"] = "http://127.0.0.1:1/none"
+o = upd()
+check("update: no network -> no error, nothing reported", "最新" in o, o.strip())
+srv.shutdown()
+
 ok = all(c for _, c in results)
 print(f"\n{sum(c for _, c in results)}/{len(results)} passed -> {'ALL PASS' if ok else 'FAILURES'}")
 sys.exit(0 if ok else 1)

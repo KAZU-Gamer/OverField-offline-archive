@@ -27,7 +27,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "OverField Offline Toolkit v0.4.5";
+        Text = $"OverField Offline Toolkit v{UpdateCheck.Current}";
         Font = new Font("Yu Gothic UI", 9.5f);
         // default fits every row and a usable log (user's adjusted size 2026-12-05: about 1032 x 1206), never larger
         // than the screen's work area
@@ -84,8 +84,24 @@ public sealed class MainForm : Form
         btnGame.Click += (_, _) => LaunchGame();
         FormClosing += (_, _) => { StopServer(); SaveSettings(); };
 
-        Log.Info("OverField Offline Toolkit v0.4.5 起動");
+        Log.Info($"OverField Offline Toolkit v{UpdateCheck.Current} 起動");
         RefreshStatus();
+        _update.LinkClicked += (_, _) => { if (_update.Tag is string u) Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); };
+        top.Controls.Add(_update);
+        top.Controls.SetChildIndex(_update, 0);
+        if (_cfg.CheckUpdate) Shown += async (_, _) => ShowUpdate(await UpdateCheck.NewerAsync());
+    }
+
+    // shown only when GitHub has a newer release (UpdateCheck)
+    readonly LinkLabel _update = new() { AutoSize = true, Visible = false, Font = new Font("Yu Gothic UI", 10.5f, FontStyle.Bold), Margin = new Padding(6, 2, 3, 6) };
+
+    void ShowUpdate(UpdateCheck.Release? r)
+    {
+        if (r == null || IsDisposed) return;
+        _update.Text = $"新しいバージョン {r.Tag} が公開されています（現在 v{UpdateCheck.Current}）。ここを押すとダウンロードページを開きます";
+        _update.Tag = r.Url;
+        _update.Visible = true;
+        Log.Info($"新しいバージョン {r.Tag} が公開されています: {r.Url}");
     }
 
     readonly Label _uid = new() { AutoSize = true, Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold), Margin = new Padding(3, 8, 12, 3) };
@@ -97,6 +113,7 @@ public sealed class MainForm : Form
     readonly NumericUpDown _passLv = new() { Width = 60, Minimum = 1, Maximum = 70, Value = 70 };
     readonly TextBox _itemId = new() { Width = 80, PlaceholderText = "アイテムID" };
     readonly NumericUpDown _itemNum = new() { Width = 80, Minimum = 1, Maximum = 999999, Value = 1 };
+    readonly NumericUpDown _rotaNum = new() { Width = 100, Minimum = 1, Maximum = 99999999, Value = 6000, ThousandsSeparator = true };
 
     sealed record Choice(int Id, string Text) { public override string ToString() => Text; }
 
@@ -167,6 +184,9 @@ public sealed class MainForm : Form
             if (uint.TryParse(_itemId.Text.Trim(), out var id) && GameData.Items.ContainsKey((int)id)) Grant(id, (long)_itemNum.Value);
             else Log.Warn("アイテムIDが不正です");
         };
+        // ROTAポイント (item 119): the currency of ROTAポイントショップ; a charge gives price × 10 (6.00 -> 6000, shown as 60)
+        var btnRota = new Button { Text = "ROTAポイントを付与", AutoSize = true };
+        btnRota.Click += (_, _) => Grant(Commerce.RotaPointItem, (long)_rotaNum.Value);
         var quick = new List<Control>();
         foreach (var (id, n) in new (uint, long)[] { (108, 1000), (102, 1000), (110, 10), (104, 10) })
         {
@@ -231,6 +251,8 @@ public sealed class MainForm : Form
             Row(new Label { Text = "イベント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _event, btnEvent, btnTicket),
             Row(new Label { Text = "付与", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _chara, btnChara, _itemId, _itemNum, btnItem),
             Row(quick.ToArray()),
+            Row(new Label { Text = "ROTAポイント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _rotaNum, btnRota,
+                Hint("ROTAポイントショップの価格と同じ単位。擬似課金でも 1 回ごとに価格×10 が入る（例：6 元の商品で 6000）")),
             Row(new Label { Text = "ロータ環境", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, envDate, btnDate, btnNow, envHour, btnHour, envWeather, btnWeather));
     }
 

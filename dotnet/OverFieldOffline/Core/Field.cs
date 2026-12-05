@@ -222,6 +222,8 @@ public static class Field
         if (id == Account.ExpItem) { g.Shown.Add(Account.BaseDetail(id, num)); return; }
         foreach (var d in g.Pack.Skip(before))
         {
+            // a character only updated (a new tool put in its empty slot) stays in PackNotice, not in the shown rewards
+            if (Account.IsEquipUpdate(d)) continue;
             var c = d.Clone();
             // shown = amount given (a conversion, e.g. a duplicate character -> material, gives the difference)
             if (c.MainItem?.BaseItem != null)

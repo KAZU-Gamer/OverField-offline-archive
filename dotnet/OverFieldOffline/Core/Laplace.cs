@@ -13,7 +13,7 @@ namespace OverFieldOffline.Core;
 ///     analysis/export_laplace.py). A page is complete when UnlockCount boxes are open (reward: 限定募集券 ×10, from the
 ///     page's description). The field's collection achievements (StoneRewardQuestData) give one moon stone each.
 ///   * abilities: an ability unlock item (tag 24, Ability.NeedItemID) opens the ability at level 0 (recording); level-up
-///     follows the flow of OpenField: no unlocked check, CostItemID × CostCount for the next level, the previous
+///     follows the flow of OpenField (only an opened ability since 2.26), CostItemID × CostCount for the next level, the previous
 ///     level's stat item swapped for the new one, PlayerAbilityUnlockNotice then the response.
 ///   * 探索バッグ: in the fields, materials / weapons / modules picked up (boxes, drops, gathering) go into the temporary
 ///     bag (recording: packType TempPack with tempPackIndex). Size 30 + the bag items owned (「探索バッグの容量増加+N」).
@@ -171,8 +171,13 @@ public static class Laplace
         var area = Area(q.Page);
         var box = area == null ? null : Boxes(area).FirstOrDefault(b => b.BoxID == q.BoxId);
         if (box == null || box.ItemID == 0) return new() { Fail(StatusCode.CfgNotFound) };
+        // a field without a reward list (page 4: the field is not in the game) cannot be opened: the moon stones would be lost
+        if (!Data.Value.rewards.ContainsKey(q.Page.ToString())) return new() { Fail(StatusCode.CfgNotFound) };
         var pg = Page(s, q.Page);
         if (pg.Boxes.Contains(q.BoxId)) return new() { Fail(StatusCode.BadReq) };
+        if (!PageOpen(s, area!)) return new() { Fail(StatusCode.BadReq) };
+        // a box is opened after the box it hangs from (StoneUnlockData.RelateBoxIDs, e.g. 1-2 after 1-1)
+        if (box.RelateBoxIDs.Any(r => !pg.Boxes.Contains((uint)r))) return new() { Fail(StatusCode.BadReq) };
         foreach (var aid in box.UnlockAchieveID)
             if (GameData.Achieves.TryGetValue(aid, out var ac) && AchieveCount(s, ac) < Math.Max(1, ac.CountParam)) return new() { Fail(StatusCode.BadReq) };
         var used = new List<ItemDetail>();
@@ -201,6 +206,9 @@ public static class Laplace
         return o;
     }
 
+    /// <summary>The tree is open (StoneAreaData.UnlockItemID 100000008 in the bag, like the client's own check).</summary>
+    static bool PageOpen(PlayerSave s, M.StoneAreaDataConfigure a) => a.UnlockItemID == 0 || Account.Have(s, (uint)a.UnlockItemID) > 0;
+
     // box conditions: player level (50001000: Lv5) or a function opened by another box (50001001: 二段ジャンプ)
     static long AchieveCount(PlayerSave s, M.AchieveConfigure a) => a.NewAchieveCondition switch
     {
@@ -214,7 +222,7 @@ public static class Laplace
         var area = Area(q.Page);
         if (area == null) return new() { new AbilityBadgePageRewardRsp { Status = StatusCode.CfgNotFound, Page = q.Page } };
         var pg = Page(s, q.Page);
-        if (pg.Rewarded || pg.Boxes.Count < area.UnlockCount) return new() { new AbilityBadgePageRewardRsp { Status = StatusCode.BadReq, Page = q.Page } };
+        if (pg.Rewarded || pg.Boxes.Count < area.UnlockCount || !PageOpen(s, area)) return new() { new AbilityBadgePageRewardRsp { Status = StatusCode.BadReq, Page = q.Page } };
         pg.Rewarded = true;
         var g = new Field.Grants();
         Field.Give(s, PageRewardItem, PageRewardNum, g);
@@ -231,7 +239,7 @@ public static class Laplace
         foreach (var id in q.AchieveIds.Distinct())
         {
             var area = Stones.Value.StoneAreaData.Datas.FirstOrDefault(a => AchieveIds(a).Contains(id));
-            if (area == null || s.Ext.BadgeAchRewarded.Contains(id) || !GameData.Achieves.TryGetValue((int)id, out var ac) || Count(s, id) < Math.Max(1, ac.CountParam)) continue;
+            if (area == null || !PageOpen(s, area) || s.Ext.BadgeAchRewarded.Contains(id) || !GameData.Achieves.TryGetValue((int)id, out var ac) || Count(s, id) < Math.Max(1, ac.CountParam)) continue;
             s.Ext.BadgeAchRewarded.Add(id);
             rsp.AchieveIds.Add(id);
             Field.Give(s, (uint)area.ItemID, 1, g);
@@ -258,7 +266,8 @@ public static class Laplace
     {
         var a = Abilities.Value.FirstOrDefault(x => x.ID == q.AbilityId);
         if (a == null) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.CfgNotFound } };
-        var lv = s.Abilities.GetValueOrDefault(q.AbilityId); // the client only offers abilities it shows as unlocked
+        // only an ability opened by its unlock item (OnItem) can be raised
+        if (!s.Abilities.TryGetValue(q.AbilityId, out var lv)) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.BadReq, Ability = new PlayerAbility { AbilityId = q.AbilityId } } };
         var cur = new PlayerAbility { AbilityId = q.AbilityId, Level = lv };
         var next = a.LevelInfo.FirstOrDefault(l => l.Level == lv + 1);
         if (next == null) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.BadReq, Ability = cur } };

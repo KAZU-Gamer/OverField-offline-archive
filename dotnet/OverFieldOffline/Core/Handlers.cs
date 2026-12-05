@@ -690,7 +690,7 @@ public static class Handlers
             Account.AddNext(sv, q, null);
         }
         var rsp = new ClaimQuestRewardRsp { Status = StatusCode.Ok, Quest = Account.QuestPb(q), RandomQuestBonus = new RandomQuestBonus() };
-        rsp.Items.AddRange(got);
+        rsp.Items.AddRange(Account.Shown(got));
         var outList = Out(rsp);
         if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }
         return outList;

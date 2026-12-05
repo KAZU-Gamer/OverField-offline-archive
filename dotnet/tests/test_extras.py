@@ -251,11 +251,19 @@ try:
           (ur and ur.status, sv["Abilities"], sv["Items"].get("103")))
     check("能力: 強化時は OpenField と同じく PlayerAbilityUnlockNotice の後に応答", u["_order"].index("PlayerAbilityUnlockNotice") < u["_order"].index("PlayerAbilityLevelUpRsp")
           if "PlayerAbilityUnlockNotice" in u["_order"] else False, u["_order"])
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=38)).get("AbilityBadgePageBoxActiveRsp")
+    check("ツリー: 前のマス（34）を開く前に 38 は開けない（RelateBoxIDs）", b and b.status != 1, b and b.status)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=4, boxId=1)).get("AbilityBadgePageBoxActiveRsp")
+    check("ツリー: 報酬の定義がないページ 4（ゲームにないフィールド）は開けない（月の石を失わない）", b and b.status != 1 and save()["Items"].get("301", 0) > 0, b and b.status)
+    u = c.call(P.new("PlayerAbilityLevelUpReq", abilityId=10020)).get("PlayerAbilityLevelUpRsp")
+    check("能力: 未解放の能力（10020）は強化できない", u and u.status != 1 and "10020" not in save()["Abilities"], u and u.status)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=34)).get("AbilityBadgePageBoxActiveRsp")
+    check("ツリー: 34 を開く", b and b.status == 1, b and b.status)
     b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=38))
     mx = [n.tempPackMaxSize for n in b["_all"].get("PackNotice", []) if n.tempPackMaxSize]
     check("探索バッグ I（マス 38）で上限 31 の通知", mx == [31], (b["_order"], mx))
     lst = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
-    check("ツリー: 開いたマスが一覧に出る", lst and sorted(lst.abilityBadgePages[0].activeBoxIds) == [11, 31, 38], lst and [list(pg.activeBoxIds) for pg in lst.abilityBadgePages])
+    check("ツリー: 開いたマスが一覧に出る", lst and sorted(lst.abilityBadgePages[0].activeBoxIds) == [11, 31, 34, 38], lst and [list(pg.activeBoxIds) for pg in lst.abilityBadgePages])
     pr = c.call(P.new("AbilityBadgePageRewardReq", page=1)).get("AbilityBadgePageRewardRsp")
     check("ツリー: 全マス前のページ報酬は受け取れない", pr and pr.status != 1, pr and pr.status)
 
@@ -366,6 +374,22 @@ try:
     c.call(P.new("DungeonExitReq"))
     e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11110)).get("DungeonEnterRsp")
     check("イベント: 通常ダンジョンはチケットを使わない", e and e.status == 1 and len(e.updateItem) == 0 and save(h4)["Items"].get("6008") == 1, e and e.status)
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- 伐採斧 (tree 1-1) without the characters (調査報告 2026-12-05)
+run("grant", "301", "5")
+edit_save(lambda d: (d.__setitem__("Level", 10), d.__setitem__("SceneId", 9999)))  # in ガーデン・ロータ (a field would put the axe in the 探索バッグ)
+p = start()
+try:
+    c = Client(); r = login(c)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=1)); br = b.get("AbilityBadgePageBoxActiveRsp")
+    shown = [(d.mainItem.itemId, d.mainItem.itemTag) for d in br.items] if br else []
+    cards = [d.mainItem.itemId for n in b["_all"].get("PackNotice", []) for d in n.items if d.mainItem.itemTag == 7]  # EBagItemTag_Card
+    check("ツリー 1-1: 伐採斧 1002001 と機能 100000013 だけを表示し、既存キャラのカードを入れない（装備の更新は PackNotice）",
+          br and br.status == 1 and sorted(i for i, _ in shown) == [1002001, 100000013] and all(t != 7 for _, t in shown) and cards,
+          (br and br.status, shown, cards))
     c.close()
 finally:
     stop(p)

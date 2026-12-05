@@ -20,6 +20,8 @@ public sealed class AppConfig
     public string ServerId { get; set; } = "31000";
     public uint ServerTimeZone { get; set; } = 32400; // seconds (JST)
     public bool LogPackets { get; set; } = false;
+    /// <summary>Ask GitHub at start whether a newer release exists (UpdateCheck).</summary>
+    public bool CheckUpdate { get; set; } = true;
     /// <summary>ガーデン・ロータ: channels 1..N are open channels with official decorations.</summary>
     public uint OpenChannelCount { get; set; } = 30;
     /// <summary>Open channel -> RoomDecor ids (official decorations). Empty = n-th official decoration on channel n.</summary>

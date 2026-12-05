@@ -424,7 +424,7 @@ public static class Commerce
         Account.Grant(s, (uint)it.ItemID, (long)Math.Max(1, it.ItemNum) * times, got);
         counter.Times += times;
         var rsp = new ShopBuyRsp { Status = StatusCode.Ok, ShopId = req.ShopId, Grids = GridPb(s, req.ShopId, gi, counter.Times) };
-        rsp.Items.AddRange(got);
+        rsp.Items.AddRange(Account.Shown(got));
         var pack = new PackNotice { Status = StatusCode.Ok };
         pack.Items.AddRange(changes.Concat(got));
         return new() { rsp, pack };
@@ -438,6 +438,12 @@ public static class Commerce
     /// Pseudo purchase: CreatePayOrderReq is answered and the goods are delivered at once
     /// (PaySendGoodsNotice + PackNotice). The client's payment SDK call that follows is irrelevant.
     /// </summary>
+    public const uint RotaPointItem = 119;
+
+    /// <summary>ROTAポイント for one charge: the real-money price of the pool (currency 0, in hundredths) × 10.</summary>
+    internal static long RotaPoints(global::Protocol.ShopPoolConfigure? pool) =>
+        pool == null ? 0 : pool.Items.Sum(it => it.ShopCurrencyItem.Where(c => c.CurrencyID == 0).Sum(c => (long)c.Price)) * 10;
+
     public static List<IMessage> CreatePayOrder(PlayerSave s, CreatePayOrderReq req)
     {
         var orderId = $"OFF{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
@@ -463,7 +469,13 @@ public static class Commerce
                 Field.Give(s, (uint)it.ItemID, Math.Max(1, it.ItemNum), g);
                 if (it.AddItemID != 0 && it.AddItemNum > 0) Field.Give(s, (uint)it.AddItemID, it.AddItemNum, g);
             }
-        var got = g.Shown;
+        var got = g.Shown.ToList();
+        // ROTAポイント (item 119, the currency of ROTAポイントショップ shop 1000) come with every charge (Item 119/122:
+        // 「毎回のチャージで追加で獲得できるROTAポイント」). Mail 18: 1 yuan = 10 points since 5.1, and the shop's prices
+        // are in hundredths like the charge price (ShopCurrencyItem.Price 600 = 6.00) -> points = price × 10 (6.00 -> 6000,
+        // shown as 60). Not in the purchase result, only in the bag (PackNotice).
+        var rota = RotaPoints(pool);
+        if (rota > 0) { Account.Grant(s, RotaPointItem, rota, g.Pack); Log.Info($"擬似課金: ROTAポイント +{rota}"); }
         counter.Times++;
         var n = new PaySendGoodsNotice { Status = StatusCode.Ok, ShopId = req.ShopId, OrderId = orderId, Grids = GridPb(s, req.ShopId, gi, counter.Times) };
         n.Items.AddRange(got);
