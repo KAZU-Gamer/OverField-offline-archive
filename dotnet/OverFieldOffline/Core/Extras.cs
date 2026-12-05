@@ -959,7 +959,7 @@ public static class Extras
     }
 
     /// <summary>Keep the rolled colour in the outfit's scheme (shown in the bag and on the character).</summary>
-    public static List<IMessage> DyeSave(PlayerSave s, OutFitDyeSaveReq q)
+    public static List<IMessage> DyeSave(PlayerSave s, OutFitDyeSaveReq q, string? name = null)
     {
         var x = s.Ext;
         var key = $"{q.OutfitId}:{q.SchemeIndex}";
@@ -978,7 +978,11 @@ public static class Extras
         var rsp = new OutFitDyeSaveRsp { Status = StatusCode.Ok, SchemeIndex = q.SchemeIndex, PosColor = c.Pb(), IsSaveDyeResult = q.IsSaveDyeResult };
         rsp.Items.Add(item);
         Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色を保存");
-        return new() { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
+        var o = new List<IMessage> { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
+        // the character in the scene shows the new colour only through UPDATE_FASHION (the live server pushes it on
+        // every change of the look; without it the saved colour did not appear, user report 2026-12-05)
+        if (name != null && Account.Wears(s, q.OutfitId)) o.Add(Account.FashionNoticeOf(s, name));
+        return o;
     }
 
     /// <summary>Colours saved for an outfit's scheme.</summary>

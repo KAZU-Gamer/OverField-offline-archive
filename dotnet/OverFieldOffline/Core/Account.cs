@@ -554,6 +554,7 @@ public static class Account
     public static List<QuestSave> Progress(PlayerSave s, EAchieveCondition type, uint param, uint amount = 1, bool requireParam = false)
     {
         Achievements.Track(s, type, param, amount); // achievements / life tasks of the same condition
+        Laplace.OnEvent(s, type, amount); // ラプラスツリーの収集実績（フィールドごと）
         return Advance(s, type, param, requireParam, c => c + amount);
     }
 
@@ -691,6 +692,16 @@ public static class Account
     }
 
     static void Wear(CharSave c, OutfitPreset p) { c.Hat = p.Hat; c.Hair = p.Hair; c.Cloth = p.Clothes; }
+
+    public static ServerSceneSyncDataNotice FashionNoticeOf(PlayerSave s, string name) => FashionNotice(s, name);
+
+    /// <summary>A character of the save wears the outfit (worn parts or accessories of the preset in use).</summary>
+    public static bool Wears(PlayerSave s, uint outfit) => s.Characters.Any(c =>
+    {
+        if (c.Hat == outfit || c.Hair == outfit || c.Cloth == outfit) return true;
+        var p = OutfitPresetOf(c, InUseOutfitIndex(c));
+        return new[] { p.Ornament, p.PendTop, p.PendChest, p.PendPelvis, p.PendUpFace, p.PendDownFace, p.PendLeftHand, p.PendRightHand, p.PendLeftFoot, p.PendRightFoot }.Contains(outfit);
+    });
 
     static ServerSceneSyncDataNotice FashionNotice(PlayerSave s, string name)
     {

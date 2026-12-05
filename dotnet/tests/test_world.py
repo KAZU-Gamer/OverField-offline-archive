@@ -190,9 +190,15 @@ try:
     check("... rolled like the live server: Lv = Dungeon.MonsterLv 46 -6..+4, propertyIndex = level row, star 1, stats 0-100, sub-properties <= 2 slots",
           40 <= wi.level <= 50 and wi.propertyIndex == wi.level // 10 + 1 and wi.star == 1 and max(wi.attack, wi.damageBalance, wi.criticalRatio) <= 100 and len(wi.randomProperty) <= 2,
           (wi.level, wi.propertyIndex, wi.star, wi.attack, len(wi.randomProperty)))
+    allitems = [d for o in list(box.values()) + [r["TreasureBoxOpenRsp"]] for d in o.items]
+    check("open: every entry but inscriptions is TempStorageArea, weapons / modules carry an instance id and their own body (live shape)",
+          all(d.packType == 2 for d in allitems if d.mainItem.itemTag != 17)
+          and all(d.mainItem.weapon.instanceId for d in allitems if d.mainItem.itemTag == 2)
+          and all(d.mainItem.HasField("armor") and d.mainItem.armor.instanceId and not d.mainItem.HasField("weapon") for d in allitems if d.mainItem.itemTag == 3),
+          [(d.mainItem.itemId, d.mainItem.itemTag, d.packType) for d in allitems])
     r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=5, pickIndex=-1, loc_type=1))
     got = [d.mainItem.weapon for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == 1402303]
-    check("... pickup keeps the stats shown when opened", got and got[0].level == wi.level and got[0].attack == wi.attack and list(got[0].randomProperty) == list(wi.randomProperty) and got[0].instanceId != 0,
+    check("... pickup keeps the stats shown when opened", got and got[0].level == wi.level and got[0].attack == wi.attack and list(got[0].randomProperty) == list(wi.randomProperty) and got[0].instanceId == wi.instanceId != 0,
           got and (got[0].level, got[0].attack, wi.level, wi.attack))
     r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=5, loc_type=1))
     check("... the fixed chest is one-time (empty after pickup state kept)", r["TreasureBoxOpenRsp"].status == 1, r["TreasureBoxOpenRsp"])
@@ -209,7 +215,28 @@ try:
     check("task reward = Dungeon.RewardID 3021141 (exp 325, 102 x60, 101 x1000)", tr.status == 1 and {(x.mainItem.itemId, x.mainItem.baseItem.num) for x in tr.rewards} >= {(1, 325), (102, 60), (101, 1000)}, tr)
     r = c.call(P.new("DungeonTaskFinishRewardReq", dungeon_id=21111))
     check("... only once (AlreadyGotReward 661)", r["DungeonTaskFinishRewardRsp"].status == 661)
+    check("big chest of a non-event field: no event food 6027 / 6028 (bug report 2026-12-05)", not ({6027, 6028} & set(big)), big)
+    r = c.call(P.new("DungeonExitReq"))
+    sd = [d for n in r["_all"].get("SceneDataNotice", []) for d in n.data.dungeons if d.dungeonId == 21111]
+    check("SceneData.dungeons after the task reward: allTaskFinished, taskFinishReward Reward, secret chest (field survey shows n/n)",
+          sd and sd[0].allTaskFinished and sd[0].taskFinishReward == 1 and sd[0].isOpenSecretBox, sd)
+    # 浮き廊 11107: the hidden chest is 211107201 at index 4 (not index 0)
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11107))
+    check("11107 chest list: index 4 = 211107201", (4, 211107201) in [(b.index, b.boxId) for b in r["DungeonEnterRsp"].treasureBoxes], r["DungeonEnterRsp"].treasureBoxes)
+    c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=0, loc_type=1))
+    r = c.call(P.new("DungeonViewReq", dungeon_id=11107))
+    check("... opening chest #0 (a normal chest) does not mark the hidden chest", not r["DungeonViewRsp"].dungeon_data.isOpenSecretBox, r["DungeonViewRsp"])
+    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=4, loc_type=1))
+    check("... the hidden chest holds an inscription (pool 3010761 -> 20301)", [d.mainItem.itemId for d in r["TreasureBoxOpenRsp"].items] == [20301], r["TreasureBoxOpenRsp"])
     c.call(P.new("DungeonExitReq"))
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11107)); e = r["DungeonEnterRsp"]
+    check("... re-entry: isOpenSecretBox and chest #4 open (HUD: hidden chest found)",
+          e.dungeon_data.isOpenSecretBox and [b.state for b in e.treasureBoxes if b.index == 4] == [1], (e.dungeon_data, [(b.index, b.state) for b in e.treasureBoxes]))
+    c.call(P.new("DungeonExitReq"))
+    c.call(P.new("ChangeSceneChannelReq", scene_id=1, channel_label=1))
+    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=0, loc_type=0))
+    lv = [d.mainItem.weapon.level for d in r["TreasureBoxOpenRsp"].items if d.mainItem.HasField("weapon")] + [d.mainItem.armor.level for d in r["TreasureBoxOpenRsp"].items if d.mainItem.HasField("armor")]
+    check("field equipment follows the player level (桜庭 min 1, low-level account): no Lv40+ pieces (bug report 2026-12-05)", lv and max(lv) <= 15, (lv, r["TreasureBoxOpenRsp"]))
     r = c.call(P.new("AbyssInfoReq")); ai = r["AbyssInfoRsp"]
     s9 = ai.abyssInfo.seasonInfo[9000001].dungeonInfo
     check("AbyssInfo: the 99030009 run is recorded (finishTime = consumeTime ms) and the dated season is in progress",
@@ -301,7 +328,7 @@ try:
     check("supply box available at first (nextRewardTime 0)", r["SupplyBoxInfoRsp"].nextRewardTime == 0)
     r = c.call(P.new("SupplyBoxRewardReq"))
     sb = r["SupplyBoxRewardRsp"]
-    check("supply box gives coins and sets the next time 10-30 min ahead", sb.status == 1 and len(sb.items) > 0 and 600 <= sb.nextRewardTime - time.time() <= 1810, sb)
+    check("supply box gives coins and sets the next time 10-30 min ahead", sb.status == 1 and len(sb.items) > 0 and 590 <= sb.nextRewardTime - time.time() <= 1810, sb)  # whole seconds: 10 min can read as 599.x
     r = c.call(P.new("SupplyBoxRewardReq"))
     check("... not again before that time", r["SupplyBoxRewardRsp"].status != 1 and "PackNotice" not in r)
     c.call(P.new("AreaUnlockReq", areaId=100001))

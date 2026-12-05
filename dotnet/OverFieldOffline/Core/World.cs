@@ -257,7 +257,12 @@ public static class World
             Pos = Account.ToPb(d.Pos), Rot = Account.ToPb(d.Rot),
         };
         if (d.Chars is { Length: 3 }) { o.Char1 = d.Chars[0]; o.Char2 = d.Chars[1]; o.Char3 = d.Chars[2]; }
-        o.Coins.AddRange(d.Coins); o.Monsters.AddRange(d.Monsters); o.IsOpenSecretBox = d.SecretBox;
+        o.Coins.AddRange(d.Coins); o.Monsters.AddRange(d.Monsters); o.IsOpenSecretBox = OverFieldOffline.Core.Dungeons.SecretOpened(id, d);
+        // the field survey (フィールド調査) list reads these from SceneData.dungeons: without them it shows 探索度 0/n
+        // and an open task reward (official SceneData carries allTaskFinished and taskFinishReward Reward)
+        o.AllTaskFinished = OverFieldOffline.Core.Dungeons.AllTasksDone(id, d);
+        if (d.TaskRewarded) o.TaskFinishReward = RewardStatus.Reward;
+        if (d.StarRewarded) o.StarReward = RewardStatus.Reward;
         return o;
     }
 

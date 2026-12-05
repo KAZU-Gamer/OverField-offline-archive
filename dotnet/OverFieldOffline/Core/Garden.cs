@@ -6,8 +6,12 @@ namespace OverFieldOffline.Core;
 /// <summary>
 /// ガーデン・ロータ (scene 9999) channels:
 ///   * channel = own UID           -> マイチャンネル: own furniture up to the limit + own room decor
-///   * channel 1..OpenChannelCount -> オープンチャンネル: an official decoration, each player may put one furniture
-///   * other large numbers (another UID) -> reserved for the future room server; falls back to channel 1
+///   * channel 100000+n (n = 1..OpenChannelCount) -> オープンチャンネル n: an official decoration, each player may put
+///     one furniture. Since 2.25 (v0.4.5) the open channels are numbered 100001.. (channelId = channelLabel = 100000+n):
+///     the client's hot fix shows the scene's event furniture (「活动家具」, the Halloween decoration that stays all year)
+///     only while PlayerModel.ChannelId <= 100000 (IFix patch 2026-11-25, SceneBaseController.OnSceneStart), so it no
+///     longer appears. Asking for 1..OpenChannelCount (older saves, typed numbers) goes to 100000+n.
+///   * other large numbers (another UID) -> reserved for the future room server; falls back to open channel 1
 /// </summary>
 public static class Garden
 {
@@ -17,9 +21,11 @@ public static class Garden
     {
         if (!IsHome(sceneId)) return requested == 0 ? 1 : requested;
         if (requested == s.Label || requested == s.UserId) return s.UserId; // asked by the shown UID (label)
-        if (requested >= 1 && requested <= cfg.OpenChannelCount) return requested;
-        if (requested != 0) Log.Info($"チャンネル {requested} は他プレイヤーのマイチャンネル（交流サーバー未対応のためオープンチャンネル1へ）");
-        return requested == 0 && s.ChannelId != 0 ? s.ChannelId : 1;
+        if (requested >= 1 && requested <= cfg.OpenChannelCount) return NoFurnitureBase + requested; // old numbering
+        if (IsNoFurnitureChannel(cfg, requested)) return requested;
+        if (requested == 0 && s.ChannelId != 0) return ResolveChannel(cfg, s, sceneId, s.ChannelId);
+        if (requested != 0) Log.Info($"チャンネル {requested} は他プレイヤーのマイチャンネル（交流サーバー未対応のためオープンチャンネル {NoFurnitureBase + 1} へ）");
+        return NoFurnitureBase + 1;
     }
 
     /// <summary>
@@ -27,6 +33,15 @@ public static class Garden
     /// channel_id = player id / channel_label = shown UID, other gardens alike). Open channels: id = label.
     /// </summary>
     public static bool IsMyChannel(PlayerSave s, uint channel) => channel == s.UserId;
+
+    /// <summary>Open channel n is numbered this + n (2.25; before: n, which showed the event furniture).</summary>
+    public const uint NoFurnitureBase = 100000;
+
+    public static bool IsNoFurnitureChannel(AppConfig cfg, uint channel) =>
+        channel > NoFurnitureBase && channel <= NoFurnitureBase + cfg.OpenChannelCount;
+
+    /// <summary>The open channel whose stage and decor a channel uses (100000+n -> n).</summary>
+    public static uint BaseChannel(AppConfig cfg, uint channel) => IsNoFurnitureChannel(cfg, channel) ? channel - NoFurnitureBase : channel;
 
     public static uint LabelOf(PlayerSave s, uint channel) => channel == s.UserId ? s.Label : channel;
 
@@ -56,6 +71,7 @@ public static class Garden
 
     public static GameData.HomeTheme? ThemeFor(AppConfig cfg, uint channel)
     {
+        channel = BaseChannel(cfg, channel);
         var themes = AvailableThemes(cfg);
         if (cfg.OpenChannelTheme.TryGetValue(channel.ToString(), out var id))
             return themes.FirstOrDefault(t => t.ConfigId == id);
@@ -68,16 +84,17 @@ public static class Garden
     /// </summary>
     public static bool ApplyChannelClock(AppConfig cfg, PlayerSave s)
     {
-        var before = Commerce.Offset(s);
+        var before = Commerce.ClientOffset(s);
         var theme = IsHome(s.SceneId) && !IsMyChannel(s, s.ChannelId) ? ThemeFor(cfg, s.ChannelId) : null;
         s.ChannelClockOffsetMs = theme == null ? null : (long)(theme.At - DateTime.Now).TotalMilliseconds;
         if (theme != null) Log.Info($"チャンネル {s.ChannelId}: イベント装飾「{theme.Label}」（{theme.At:yyyy-MM-dd HH:mm} の状態）");
-        return Math.Abs(Commerce.Offset(s) - before) > 60_000;
+        return Math.Abs(Commerce.ClientOffset(s) - before) > 60_000;
     }
 
     /// <summary>Official decorations assigned to open channel n (config OpenChannelDecor, default: n-th RoomDecor).</summary>
     public static IEnumerable<RoomDecorData> OfficialDecor(AppConfig cfg, uint channel, DateTime? now = null)
     {
+        channel = BaseChannel(cfg, channel);
         List<int> ids;
         if (cfg.OpenChannelDecor.TryGetValue(channel.ToString(), out var conf)) ids = conf;
         else
@@ -120,7 +137,7 @@ public static class Garden
     public static IEnumerable<RoomDecorData> Decor(AppConfig cfg, PlayerSave s, uint channel) =>
         IsMyChannel(s, channel)
             ? s.MyRoomDecor.Select(d => new RoomDecorData { DecorId = d.DecorId, PosId = d.PosId, ItemId = d.ItemId })
-            : OfficialDecor(cfg, channel, Commerce.Now(s));
+            : OfficialDecor(cfg, channel, Commerce.ClientNow(s));
 
     static uint Points(uint itemId) => GameData.HomeItems.TryGetValue((int)itemId, out var h) ? (uint)Math.Max(1, h.HomeItemPointNum) : 1;
 

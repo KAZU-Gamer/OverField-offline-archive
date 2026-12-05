@@ -75,7 +75,64 @@ public static class Laplace
     }
 
     // ------------------------------------------------------------ tree
-    static long Count(PlayerSave s, uint achieveId) => Math.Max(s.AchieveCounts.GetValueOrDefault(achieveId), s.Ext.BadgeCounts.GetValueOrDefault(achieveId));
+    /// <summary>Every collection achievement of the tree's pages (StoneRewardQuestData). Param[0] = the field (scene).</summary>
+    public static IEnumerable<uint> AllAchieveIds() =>
+        Stones.Value.StoneAreaData.Datas.SelectMany(AchieveIds).Distinct();
+
+    static readonly Lazy<List<M.AchieveConfigure>> AllAchieves = new(() =>
+        AllAchieveIds().Select(id => GameData.Achieves.TryGetValue((int)id, out var a) ? a : null).Where(a => a != null).Select(a => a!).ToList());
+
+    /// <summary>
+    /// Collection types counted from the field's collected items (checked against the recording 2026-12-03, field 1:
+    /// File 2 = type 1, Item 5 = type 2, Tape 12 = type 4, Data 7 = type 6, Crystal 210 = type 8).
+    /// </summary>
+    static readonly Dictionary<int, uint> CollectTypes = new()
+    {
+        [(int)EAchieveCondition.CollectFile12] = 1, [(int)EAchieveCondition.CollectItem12] = 2, [(int)EAchieveCondition.CollectBook12] = 3,
+        [(int)EAchieveCondition.CollectTape12] = 4, [(int)EAchieveCondition.CollectPortal12] = 5, [(int)EAchieveCondition.CollectData12] = 6,
+        [(int)EAchieveCondition.CollectCrystal12] = 8,
+    };
+
+    /// <summary>Events counted per field (the field the player is in; inside a dungeon that is still the field).</summary>
+    static readonly Dictionary<EAchieveCondition, EAchieveCondition> EventTypes = new()
+    {
+        [EAchieveCondition.OpenBox] = EAchieveCondition.OpenBox,
+        [EAchieveCondition.KillMonest] = EAchieveCondition.Monster12,
+        [EAchieveCondition.FinishChallenge] = EAchieveCondition.Challenge12,
+        [EAchieveCondition.FinishRiddle] = EAchieveCondition.Riddle12,
+        [EAchieveCondition.FinishEncounter] = EAchieveCondition.BattleEncounter12,
+        [EAchieveCondition.DungeonPass] = EAchieveCondition.Dungeon12,
+    };
+
+    /// <summary>
+    /// An event of the player (Account.Progress): the tree's achievements of that kind for the current field go up.
+    /// Before 2026-12-05 nothing counted them, so the progress stayed 0 (bug report: supply boxes and tapes).
+    /// </summary>
+    public static void OnEvent(PlayerSave s, EAchieveCondition type, uint amount)
+    {
+        if (!EventTypes.TryGetValue(type, out var t)) return;
+        foreach (var a in AllAchieves.Value)
+            if (a.NewAchieveCondition == (int)t && a.Param.Count > 0 && a.Param[0] == s.SceneId)
+                s.Ext.BadgeCounts[(uint)a.ID] = s.Ext.BadgeCounts.GetValueOrDefault((uint)a.ID) + amount;
+    }
+
+    internal static long Count(PlayerSave s, uint achieveId)
+    {
+        long v = Math.Max(s.AchieveCounts.GetValueOrDefault(achieveId), s.Ext.BadgeCounts.GetValueOrDefault(achieveId));
+        if (GameData.Achieves.TryGetValue((int)achieveId, out var a) && CollectTypes.TryGetValue(a.NewAchieveCondition, out var type) && a.Param.Count > 0)
+        {
+            var scene = (uint)a.Param[0];
+            v = Math.Max(v, s.Field.Collected.Keys.Count(id => Field.CollectionType(id) == type && Field.SceneOfCollection(id) == scene));
+        }
+        else if (a != null && a.NewAchieveCondition == (int)EAchieveCondition.OpenBox && a.Param.Count > 0)
+        {
+            // chests opened before the counter existed: those of this field still in their refresh time (a lower bound)
+            var prefix = $"{a.Param[0]}:";
+            v = Math.Max(v, s.Field.Boxes.Count(x => x.Key.StartsWith(prefix) && x.Value.Opened));
+            s.Ext.BadgeCounts[achieveId] = v; // kept, so it does not drop when the chests come back
+        }
+        return a == null ? v : Math.Min(v, Math.Max(1, a.CountParam)); // the recording caps each at its goal
+    }
 
     static readonly Lazy<List<uint>> UnlockAchieveIds = new(() => Stones.Value.StoneUnlockData.Datas
         .SelectMany(u => u.StoneUnlockDataGroupInfo).SelectMany(b => b.UnlockAchieveID).Select(x => (uint)x).Distinct().OrderBy(x => x).ToList());

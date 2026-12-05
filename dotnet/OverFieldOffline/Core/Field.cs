@@ -268,9 +268,12 @@ public static class Field
     /// <summary>A chest / drop entry as the live server shows it before pickup: rolled weapons / modules with their stats.</summary>
     static ItemDetail Shown(ItemCount c)
     {
-        if (c.Raw != null && Account.FromB64<WeaponInstance>(c.Raw) is { WeaponId: not 0 } w && w.WeaponId == c.Id)
+        // decide by the item's own tag: a module's bytes also parse as a WeaponInstance (field 1 = the id), which sent
+        // modules as broken weapons and the client then never picked the box up (user report 2026-12-05)
+        var tag = (EBagItemTag)GameData.Tag((int)c.Id);
+        if (c.Raw != null && tag == EBagItemTag.Weapon && Account.FromB64<WeaponInstance>(c.Raw) is { WeaponId: not 0 } w && w.WeaponId == c.Id)
             return new ItemDetail { ExtraQuality = (uint)Math.Max(0, GameData.Quality((int)c.Id)), MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Weapon, Weapon = w } };
-        if (c.Raw != null && Account.FromB64<ArmorInstance>(c.Raw) is { ArmorId: not 0 } a && a.ArmorId == c.Id)
+        if (c.Raw != null && tag == EBagItemTag.Armor && Account.FromB64<ArmorInstance>(c.Raw) is { ArmorId: not 0 } a && a.ArmorId == c.Id)
             return new ItemDetail { ExtraQuality = (uint)Math.Max(0, GameData.Quality((int)c.Id)), MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Armor, Armor = a } };
         return Shown(c.Id, c.Num);
     }
@@ -321,13 +324,13 @@ public static class Field
         if (q.Conds.Count > 0 && q.Conds.All(c => c.Status == (int)QuestStatus.Finish)) q.Status = (int)QuestStatus.Completed;
     }
 
-    static uint SceneOfCollection(uint id)
+    internal static uint SceneOfCollection(uint id)
     {
         var region = id / 1000 % 100;
         return region switch { 0 => Account.TutorialScene, 99 => Account.HomeScene, _ => region };
     }
 
-    static uint CollectionType(uint id) => CollectionTypes.Value.GetValueOrDefault(id);
+    internal static uint CollectionType(uint id) => CollectionTypes.Value.GetValueOrDefault(id);
 
     // ------------------------------------------------------------ scene data
     public static void FillScene(PlayerSave s, SceneData d)
@@ -572,6 +575,24 @@ public static class Field
     }
 
     /// <summary>DungeonEnterRsp.treasureBoxes: every chest of the dungeon, opened ones as opened (live server lists them all).</summary>
+    /// <summary>
+    /// Index of a dungeon's hidden chest (隠し宝箱, DungeonData.isOpenSecretBox): the chest of kind 2, number 01
+    /// (2 DDDDD 2 01 / 5 DDDD 2 01). Its pool holds an inscription: 221111201 -> 20002 汎用・治癒 (recording 2026-12-03,
+    /// index 0 there), 211107201 -> 20301 射撃型・増傷 (index 4 in 浮き廊 11107). Before 2026-12-05 index 0 was assumed,
+    /// so in 11107 the hidden chest never counted and the HUD said 隠し宝箱が見つかりませんでした (bug report).
+    /// null when the dungeon has no such chest.
+    /// </summary>
+    internal static uint? SecretBoxIndex(uint dungeon)
+    {
+        if (!DungeonBoxes.Value.TryGetValue(dungeon, out var boxes)) return null;
+        foreach (var (index, boxId) in boxes)
+        {
+            var t = boxId.ToString();
+            if ((t.Length == 9 && t[0] == '2' && t[6..] == "201") || (t.Length == 8 && t[0] == '5' && t[5..] == "201")) return index;
+        }
+        return null;
+    }
+
     internal static IEnumerable<TreasureBoxData> DungeonBoxList(PlayerSave s, uint dungeon)
     {
         if (!DungeonBoxes.Value.TryGetValue(dungeon, out var boxes)) yield break;
@@ -687,8 +708,10 @@ public static class Field
     /// Contents of a chest from its reward pool: one draw per group. The chance of each group is not in the client;
     /// estimated from the recording of 2026-12-03 (13 field chests, 6 chests of 21111):
     ///   field chests (10S2xxx): coins always, modules 65 % per group, materials 25 %, drinks 10 %, weapon 5 %;
-    ///   other chests: every group, food (6027 / 6028) 30 %.
+    ///   other chests: every group, food (6027 / 6028) 30 % (event fields only).
     /// </summary>
+    internal static bool IsEventItem(int id) => id is > 6000 and < 6100;
+
     static List<ItemCount> BoxRoll(PlayerSave s, int pool)
     {
         var o = new List<ItemCount>();
@@ -698,6 +721,10 @@ public static class Field
         {
             if (!GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) || ip.RewardItemPoolGroup.Count == 0) continue;
             var first = ip.RewardItemPoolGroup[0].ItemID;
+            // event items (6001-6099: tickets, medals, 火鍋 ingredients 6027 / 6028 …) only in event fields: the pools of
+            // ordinary chests list them, but no official chest gave one (recordings 2026-12-03; bug report 2026-12-05:
+            // 野菜の盛り合わせ from the boss chest of 浮き廊)
+            if (IsEventItem(first) && !(s.DungeonId != 0 && EventField.IsEvent(s.DungeonId))) continue;
             var tag = (EBagItemTag)GameData.Tag(first);
             int chance = first is 6027 or 6028 ? 30
                 : !field || first == 101 ? 100
@@ -756,18 +783,57 @@ public static class Field
             quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, (uint)BoxTypes.Value.GetValueOrDefault((int)boxId, 1)));
             Log.Info($"宝箱 {boxId}（シーン {scene} #{req.TreasureBoxIndex}{(refresh > 0 ? $"、{refresh / 3600.0:0.#}時間で復活" : "、1回限り")}）を開封");
         }
+        // contents left in other chests go to the bag first (they must not be handed out by a later pickup, see TreasureBoxPickup)
+        var stale = new Grants();
+        FlushStaleBoxes(s, key, stale);
+        s.Field.LastOpenedBox = key;
         var rsp = new TreasureBoxOpenRsp { Status = StatusCode.Ok, NextRefreshTime = b.NextRefreshMs };
-        rsp.Items.AddRange(b.Rewards.Select(Shown));
+        // as the live server (recordings 2026-12-02/03): every entry but inscriptions is marked TempStorageArea, and
+        // weapons / modules already carry the instance id they get when picked up (here: the next ids, in order)
+        var next = s.NextInstanceId;
+        foreach (var d in b.Rewards.Select(Shown))
+        {
+            if (d.MainItem?.ItemTag != EBagItemTag.Inscription) d.PackType = ItemDetail.Types.PackType.TempStorageArea;
+            if (d.MainItem?.Weapon != null) d.MainItem.Weapon.InstanceId = next++;
+            else if (d.MainItem?.Armor != null) d.MainItem.Armor.InstanceId = next++;
+            rsp.Items.Add(d);
+        }
+        if (stale.Any) return WithPack(rsp, stale, s, quests);
         var o = new List<IMessage> { rsp };
         if (quests.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var q in quests) n.Quests.Add(Account.QuestPb(q)); o.Add(n); }
         return o;
+    }
+
+    /// <summary>
+    /// Put what is left in opened field / dungeon chests (other than <paramref name="keep"/>) in the bag.
+    /// Bug report 2026-12-05 (「箱を開けたら中身がなかった」): the client may answer a TreasureBoxOpenRsp with a
+    /// TreasureBoxPickupReq naming an EARLIER chest that still held contents (opened #74 at 14:44 -> pickup #126 left from
+    /// 13:40; opened #81 at 17:08 -> pickup #74), so the screen showed one chest and the bag got another's. Keeping only
+    /// the chest just opened non-empty (and redirecting a pickup to it) makes the shown contents the ones received.
+    /// </summary>
+    static void FlushStaleBoxes(PlayerSave s, string keep, Grants g)
+    {
+        foreach (var (k, b) in s.Field.Boxes.Where(x => x.Key != keep && !x.Key.StartsWith("dyn:") && x.Value.Rewards.Count > 0).ToList())
+        {
+            Log.Info($"受け取られていない宝箱 {b.BoxId}（{k}）の中身を持ち物へ：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
+            foreach (var r in b.Rewards) Give(s, r, g);
+            b.Rewards.Clear();
+        }
     }
 
     public static List<IMessage> TreasureBoxPickup(PlayerSave s, TreasureBoxPickupReq req)
     {
         var key = req.BoxType == TreasureBoxType.Dynamic ? DynKey(req.BoxIndex)
             : BoxKey(req.LocType == TreasureBoxLocType.Dungeon && s.DungeonId != 0 ? s.DungeonId : s.SceneId, req.BoxIndex, req.LocType);
-        if (!s.Field.Boxes.TryGetValue(key, out var b) || !b.Opened)
+        s.Field.Boxes.TryGetValue(key, out var b);
+        // the client sometimes names an earlier chest (see FlushStaleBoxes): an empty chest -> the one opened last
+        if (req.BoxType != TreasureBoxType.Dynamic && (b == null || b.Rewards.Count == 0) && s.Field.LastOpenedBox != key
+            && s.Field.Boxes.TryGetValue(s.Field.LastOpenedBox, out var last) && last.Opened && last.Rewards.Count > 0)
+        {
+            Log.Info($"宝箱の受け取り：要求 {key} は空のため、直前に開けた {s.Field.LastOpenedBox} の中身を渡します");
+            b = last;
+        }
+        if (b == null || !b.Opened)
             return new() { new TreasureBoxPickupRsp { Status = StatusCode.TreasureBoxNotExist } };
         var take = new List<ItemCount>();
         if (req.PickIndex < 0) { take.AddRange(b.Rewards); b.Rewards.Clear(); }
@@ -837,6 +903,8 @@ public static class Field
             if (b.Rewards.Count > 0) Log.Info($"未受取の報酬の宝箱 {b.BoxId}（#{k[4..]}）の中身を持ち物へ：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
             s.Field.Boxes.Remove(k);
         }
+        FlushStaleBoxes(s, "", g); // field chests opened but not picked up (client did not send the pickup)
+        s.Field.LastOpenedBox = "";
         if (g.Any) foreach (var q in ItemQuests(s, g)) s.PendingQuests.Add(q.Id);
     }
 
@@ -1042,7 +1110,8 @@ public static class Field
         var drop = new DropItem();
         List<ItemCount>? items = null;
         if (MonsterPools.Value.TryGetValue((int)req.MonsterId, out var pool))
-            items = Roll(s, pool).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
+            items = Roll(s, pool).Where(x => !IsEventItem((int)x.Item) || (s.DungeonId != 0 && EventField.IsEvent(s.DungeonId)))
+                .Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
         else if (s.DungeonId != 0 && World.DungeonMissionType(s.DungeonId) == EliteDungeonType && EliteProfile.TryGetValue(req.MonsterId, out var prof))
             items = EliteDrop(s, prof);
         if (items is { Count: > 0 })

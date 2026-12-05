@@ -119,11 +119,19 @@ public static class Dungeons
             : null).ToList();
     }
 
-    /// <summary>A dungeon chest was opened (index 0 is the secret chest).</summary>
+    /// <summary>
+    /// Whether the hidden chest was opened: its chest index (Field.SecretBoxIndex) among the opened ones. Saves
+    /// written before 2026-12-05 marked index 0 instead, so this is recomputed from the opened chests; a dungeon
+    /// known only from a recording (no chest opened here) keeps the recorded flag.
+    /// </summary>
+    public static bool SecretOpened(uint dungeon, DungeonSave d) =>
+        Field.SecretBoxIndex(dungeon) is { } i && d.Boxes.Count > 0 ? d.Boxes.Contains(i) : d.SecretBox;
+
+    /// <summary>A dungeon chest was opened.</summary>
     public static IEnumerable<IMessage> OnBox(PlayerSave s, uint index)
     {
         if (s.DungeonId == 0 || !s.Field.Dungeons.TryGetValue(s.DungeonId, out var d) || !d.Boxes.Add(index)) return Enumerable.Empty<IMessage>();
-        if (index == 0) d.SecretBox = true;
+        d.SecretBox = SecretOpened(s.DungeonId, d) || (Field.SecretBoxIndex(s.DungeonId) == null && index == 0);
         return Track(s, a => a.NewAchieveCondition == (int)EAchieveCondition.OpenDungeonSpecialTypeTreasureBox ? (uint)d.Boxes.Count : null).ToList();
     }
 

@@ -220,7 +220,7 @@ public static class Handlers
         ["RemoveCampFireReq"] = Gen((s, p, r) => Out(Extras.RemoveCampFire(s.Save, (RemoveCampFireReq)r))),
         ["OutfitColorantSelectReq"] = Gen((s, p, r) => Out(Extras.ColorantSelect(s.Save, (OutfitColorantSelectReq)r))),
         ["OutfitDyeReq"] = Gen((s, p, r) => Out(Extras.Dye(s.Save, (OutfitDyeReq)r))),
-        ["OutFitDyeSaveReq"] = Gen((s, p, r) => Out(Extras.DyeSave(s.Save, (OutFitDyeSaveReq)r))),
+        ["OutFitDyeSaveReq"] = Gen((s, p, r) => Out(Extras.DyeSave(s.Save, (OutFitDyeSaveReq)r, NameOf(s, null)))),
         // ラプラスツリー, abilities, 探索バッグ (Laplace.cs)
         ["BlessTreeReq"] = Gen((s, p, r) => Out(Bless.Info(s.Save, (BlessTreeReq)r))),
         ["BlessTreeUnlockReq"] = Gen((s, p, r) => Out(Bless.Unlock(s.Save, (BlessTreeUnlockReq)r))),
@@ -582,7 +582,7 @@ public static class Handlers
         if (passUnlock != null) outList.Add(OutMsg.Of(passUnlock));
         Flush(sv, outList);
         s.Store.Persist();
-        Log.Info($"シーン {scene} チャンネル {channel}{(Garden.IsHome(scene) ? (Garden.IsMyChannel(sv, channel) ? "（マイチャンネル）" : "（オープンチャンネル）") : "")}");
+        Log.Info($"シーン {scene} チャンネル {channel}{(Garden.IsHome(scene) ? (Garden.IsMyChannel(sv, channel) ? "（マイチャンネル）" : Garden.IsNoFurnitureChannel(s.Cfg, channel) ? $"（オープンチャンネル {Garden.BaseChannel(s.Cfg, channel)}）" : "（オープンチャンネル）") : "")}");
         return outList;
     }
 

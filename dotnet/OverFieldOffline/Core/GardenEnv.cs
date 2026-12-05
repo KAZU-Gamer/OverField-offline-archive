@@ -70,7 +70,7 @@ public static class GardenEnv
     // itself (GetMainCityRewardID) from its own season / hour / weather, i.e. from what this server sends.
     public static readonly string[] SeasonNames = { "春", "夏", "秋", "冬" };
 
-    public static int Season(PlayerSave s) => Commerce.Now(s).AddHours(-5).DayOfWeek switch // the day turns at 05:00 like the daily reset
+    public static int Season(PlayerSave s) => Commerce.ClientNow(s).AddHours(-5).DayOfWeek switch // the day turns at 05:00 like the daily reset
     {
         DayOfWeek.Monday or DayOfWeek.Tuesday => 0,
         DayOfWeek.Wednesday or DayOfWeek.Thursday => 1,

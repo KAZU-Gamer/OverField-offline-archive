@@ -247,6 +247,8 @@ public sealed class FieldSave
     public Dictionary<string, uint> GatherTotal { get; set; } = new();
     /// <summary>Last index given to a dynamic (present) box.</summary>
     public uint NextDynamicIndex { get; set; }
+    /// <summary>Key of the field / dungeon chest opened last (Boxes key). A pickup naming another chest takes this one's contents.</summary>
+    public string LastOpenedBox { get; set; } = "";
     /// <summary>Battle missions / scenic spots on map flags by battle ID (World.cs).</summary>
     public Dictionary<uint, MissionSave> Missions { get; set; } = new();
     /// <summary>Encounter battles by ID -> pb.BattleState.</summary>
@@ -472,6 +474,12 @@ public sealed class Store
         {
             // 0.3 builds of 2026-12-03 moved the my-channel to the label; the official channel id is the player id
             Save.ChannelId = Save.UserId;
+            Persist();
+        }
+        if (Save.OpenChannelFurniture.Keys.Any(k => k is >= 1 and <= Garden.NoFurnitureBase))
+        {
+            // 2.25: open channel n is numbered 100000+n; furniture put there before keeps its channel
+            Save.OpenChannelFurniture = Save.OpenChannelFurniture.ToDictionary(x => x.Key is >= 1 and <= Garden.NoFurnitureBase ? x.Key + Garden.NoFurnitureBase : x.Key, x => x.Value);
             Persist();
         }
         if (Save.Version < PlayerSave.CurrentVersion) { Save.Version = PlayerSave.CurrentVersion; Persist(); }

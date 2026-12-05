@@ -48,8 +48,9 @@ static class Program
                     for (uint ch = 1; ch <= cfg.OpenChannelCount; ch++)
                     {
                         var th = Garden.ThemeFor(cfg, ch);
-                        Console.WriteLine($"{ch}\t{(th == null ? "現在の日付（公式の予定どおり）" : th.Label)}\t{th?.At:yyyy-MM-dd HH:mm}");
+                        Console.WriteLine($"{Garden.NoFurnitureBase + ch}\t{(th == null ? "現在の日付（公式の予定どおり）" : th.Label)}\t{th?.At:yyyy-MM-dd HH:mm}");
                     }
+                    Console.WriteLine($"（1～{cfg.OpenChannelCount} を指定しても {Garden.NoFurnitureBase + 1}～{Garden.NoFurnitureBase + cfg.OpenChannelCount} へ。ロータの常設のイベント家具は出ない）");
                     return 0;
                 case "grant":
                 {
@@ -57,6 +58,29 @@ static class Program
                     Handlers.GrantFromTool(st.Save, uint.Parse(args[1]), args.Length > 2 ? long.Parse(args[2]) : 1);
                     st.Persist();
                     Log.Info($"付与: {GameData.ItemName(int.Parse(args[1]))} x{(args.Length > 2 ? args[2] : "1")}");
+                    return 0;
+                }
+                case "pool": // pool <boxId|poolId>: reward pool of a chest and its groups (debug)
+                {
+                    var sv = new Store().Save;
+                    var id = uint.Parse(args[1]);
+                    var pool = Field.BoxPool(id) is var bp && bp != 0 ? bp : (int)id;
+                    var wl = Field.ByWorldLevel(sv, pool);
+                    Console.WriteLine($"box {id} -> pool {pool} -> WL{sv.WorldLevel} {wl}");
+                    if (GameData.RewardItemPools.TryGetValue((int)id, out var one))
+                        foreach (var i in one.RewardItemPoolGroup) Console.WriteLine($"  {i.ItemID} {GameData.ItemName(i.ItemID)} Lv{i.MinLevelLimit}-{i.MaxLevelLimit}");
+                    if (GameData.RewardPools.TryGetValue(wl, out var rp))
+                        foreach (var g in rp.RewardPoolGroup)
+                            if (GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip))
+                                Console.WriteLine($"  {g.RewardPoolGroupID}: " + string.Join(", ", ip.RewardItemPoolGroup.Select(i => $"{i.ItemID} {GameData.ItemName(i.ItemID)}")));
+                    return 0;
+                }
+                case "laplace": // ラプラスツリーの収集実績と条件・現在値（調査用）
+                {
+                    var sv = new Store().Save;
+                    foreach (var id in Laplace.AllAchieveIds())
+                        if (GameData.Achieves.TryGetValue((int)id, out var a))
+                            Console.WriteLine($"{id}	{(Pb.EAchieveCondition)a.NewAchieveCondition}	[{string.Join(",", a.Param)}]	x{a.CountParam}	now {Laplace.Count(sv, id)}");
                     return 0;
                 }
                 case "env": Console.WriteLine("ロータ: " + GardenEnv.Describe(new Store().Save)); return 0;

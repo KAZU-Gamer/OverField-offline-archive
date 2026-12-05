@@ -93,7 +93,7 @@ try:
           "TutorialRsp" in r and "PlayerUnlockFunctionNotice" in r and r.get("QuestNotice") and r["QuestNotice"].quests[0].questId == 100011, r["_order"])
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
     cr = r["ChangeSceneChannelRsp"]; sd = r["SceneDataNotice"].data
-    check("leave tutorial -> 9999 open channel 1", cr.scene_id == 9999 and cr.channel_id == 1)
+    check("leave tutorial -> 9999 open channel 1 (numbered 100001, 2.25)", cr.scene_id == 9999 and cr.channel_id == 100001 and sd.channelId == 100001, (cr.channel_id, sd.channelId))
     decor1 = sorted({d.decor_id for d in sd.roomDecorList})
     check("open channel 1 (real date, no 火锅 event): no room decoration, like the live server (2.20)", decor1 == [], decor1)
     r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))

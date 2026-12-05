@@ -28,15 +28,22 @@ public static class DropRoll
 
     const int EmptyLastSlotArmor = 28, EmptyLastSlotWeapon = 41; // % (recording)
 
-    /// <summary>Monster level the drops follow.</summary>
+    static readonly Lazy<Dictionary<int, int>> SceneMinLevels = new(() =>
+        GameData.LoadTable<M.AllSceneDatas>("Scene").Scene.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().SceneMonsterMinLevel));
+
+    /// <summary>
+    /// Monster level the drops follow. Fixed-level dungeons use their MonsterLv. Elsewhere the monsters follow the
+    /// player level, at least the scene's SceneMonsterMinLevel (桜庭 1, 2: 10, 3: 15, 4-6: 20) and at most the world
+    /// level's MonsterLevel (WL1 49 …). Before 2026-12-05 the world-level cap itself was used, so a new account
+    /// (Lv5, WL1) found Lv43-53 equipment (bug report).
+    /// </summary>
     public static int PlaceLevel(PlayerSave s)
     {
         if (s.DungeonId != 0 && Dungeons.Value.TryGetValue((int)s.DungeonId, out var d) && !d.DynamicLevel && d.MonsterLv > 0) return d.MonsterLv;
         var row = WorldLevels.Value.FirstOrDefault(w => w.Level == s.WorldLevel);
-        // world level 0: the table says 39, but a new account in 桜庭 meets far weaker monsters; follow the player
-        // level up to that (estimate, no recording of world level 0)
-        if (row == null || s.WorldLevel == 0) return Math.Clamp((int)s.Level, 1, row?.MonsterLevel ?? 39);
-        return row.MonsterLevel;
+        var cap = row?.MonsterLevel ?? 39;
+        var min = SceneMinLevels.Value.GetValueOrDefault((int)s.SceneId);
+        return Math.Clamp(Math.Max((int)s.Level, min), 1, Math.Max(1, cap));
     }
 
     static uint RollLevel(PlayerSave s) => (uint)Math.Clamp(PlaceLevel(s) + Random.Shared.Next(-6, 5), 1, 100);

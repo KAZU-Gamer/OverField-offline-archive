@@ -149,6 +149,13 @@ try:
         check("染色: 破棄では保存色が変わらず、応答は OK のみ（衣装の PackNotice なし。公式どおり）",
               ddr and ddr.status == 1 and not ddr.HasField("posColor") and len(ddr.items) == 0 and "PackNotice" not in dd and saved2 == saved,
               (ddr and ddr.status, dd["_order"], saved2, saved))
+        worn = save()["Characters"][0].get("Hair") or 0
+        if worn:
+            c.call(P.new("OutfitDyeReq", outfitId=worn, pos=1))
+            dw = c.call(P.new("OutFitDyeSaveReq", outfitId=worn, pos=1, isSaveDyeResult=True))
+            fa = [x for x in dw.get("_all", {}).get("ServerSceneSyncDataNotice", [])]
+            check("染色: 着ている衣装の保存では UPDATE_FASHION で見た目を更新",
+                  fa and any(sd.action_type == 4 for d in fa for sd in d.data[0].serverData) and "ServerSceneSyncDataNotice" in dw["_order"], dw["_order"])
     else:
         print("SKIP 染色（衣装なし）")
     c.close()
@@ -271,6 +278,29 @@ try:
           (h["_order"], sv["Items"].get("20100001")))
     g = c.call(P.new("GatherReq", gatherItem={"Index": 6, "Reward": 100100001, "isLucky": False})).get("GatherRsp")
     check("探索バッグ: ガーデンでの入手は直接バッグへ", g is None or all(i.packType == 0 for i in g.items), g and [i.packType for i in g.items])
+    # 2026-12-05: supply boxes / tapes did not count on the tree; a pickup naming an earlier chest gave that chest's contents
+    c.call(P.new("ChangeSceneChannelReq", scene_id=1), wait=1.5)
+    def badge(): 
+        l = c.call(P.new("AbilityBadgeListReq", sceneId=1)).get("AbilityBadgeListRsp")
+        return {x.achieveId: x.count for x in l.abilityBadgeAchieves} if l else {}
+    b0 = badge()
+    o18 = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=18, loc_type=0))["TreasureBoxOpenRsp"]
+    b1 = badge()
+    check("ツリー: 桜庭の宝箱を開けると補給箱の実績 50101010 が +1", b1.get(50101010, 0) == b0.get(50101010, 0) + 1, (b0.get(50101010), b1.get(50101010)))
+    r = c.call(P.new("CollectingReq", itemId=10401025))
+    b2 = badge()
+    check("ツリー: テープ 10401025 を拾うとテープの実績 50101040 が +1", b2.get(50101040, 0) == b0.get(50101040, 0) + 1, (b0.get(50101040), b2.get(50101040)))
+    i18 = sorted(d.mainItem.itemId for d in o18.items)
+    r = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=81, loc_type=0))
+    o81 = r["TreasureBoxOpenRsp"]; i81 = sorted(d.mainItem.itemId for d in o81.items)
+    pk = r["_all"].get("PackNotice", [])
+    check("宝箱: 受け取られていない #18 の中身は次の宝箱を開けたときに持ち物へ（PackNotice）",
+          o81.status == 1 and pk and all(i in [d.mainItem.itemId for n in pk for d in n.items] for i in i18), (i18, r["_order"]))
+    r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=18, pickIndex=-1, loc_type=0))
+    got = sorted(d.mainItem.itemId for d in r["TreasureBoxPickupRsp"].items)
+    check("宝箱: #81 を開けた直後に #18 の受け取りが来ても、画面に出た #81 の中身を渡す", got == i81 and len(got) > 0, (got, i81))
+    r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=81, pickIndex=-1, loc_type=0))
+    check("宝箱: 二重には受け取れない", len(r["TreasureBoxPickupRsp"].items) == 0, r["_order"])
     c.close()
 finally:
     stop(p)

@@ -69,6 +69,18 @@ try:
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=1))
     push = [d for n, _, d in r if n == "PlayerTimeOffsetNotice"]
     check("back to channel 1 -> offset 0 (real date)", push and push[0].player_time_offset == 0, push and push[0].player_time_offset)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=100023))
+    push = [d for n, _, d in r if n == "PlayerTimeOffsetNotice"]; cr = [d for n, _, d in r if n == "ChangeSceneChannelRsp"]
+    sd = [d for n, _, d in r if n == "SceneDataNotice"]
+    check("open channel 23 is numbered 100023 (> 100000: the hot fix hides 活动家具, 2.25); same stage date as asking for 23",
+          cr and cr[0].channel_id == 100023 and sd and sd[0].data.channelId == 100023 and sd[0].data.channel_label == 100023 and cts(push[0]) == dates.get(23) if push else dates.get(23) is None,
+          (cr and cr[0].channel_id, sd and (sd[0].data.channelId, sd[0].data.channel_label), push and cts(push[0]), dates.get(23)))
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=7))
+    cr = [d for n, _, d in r if n == "ChangeSceneChannelRsp"]
+    check("asking for open channel 7 (old numbering) goes to 100007", cr and cr[0].channel_id == 100007, cr and cr[0].channel_id)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=100031))
+    cr = [d for n, _, d in r if n == "ChangeSceneChannelRsp"]
+    check("... 100031 (beyond the open channel count) falls back to open channel 100001", cr and cr[0].channel_id == 100001, cr and cr[0].channel_id)
     c.close()
 finally:
     p.kill(); p.wait()
@@ -89,7 +101,11 @@ try:
     c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=10))
     push = [d for n, _, d in r if n == "PlayerTimeOffsetNotice"]
-    check("picked banner 3003 (2025-12-18): channel 10 (decoration 2025-08-15) does not move the clock", not push or cts(push[0]).startswith("2025-12"), push and cts(push[0]))
+    check("picked banner 3003: channel 10 still shows its own decoration date (2025-08) to the game", push and cts(push[0]).startswith("2025-08"), push and cts(push[0]))
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=12))
+    push = [d for n, _, d in r if n == "PlayerTimeOffsetNotice"]
+    check("... and channel 12 its own (2025-12-18 クリスマス 2.0), so the look changes with the channel", push and cts(push[0]).startswith("2025-12"), push and cts(push[0]))
+    c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=10))
     g = [d for n, _, d in c.call(P.new("GachaListReq")) if n == "GachaListRsp"]
     check("... and the gacha list in channel 10 has banner 3003", g and 3003 in [x.gachaId for x in g[0].gachas], g and [x.gachaId for x in g[0].gachas])
     c.close()

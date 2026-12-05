@@ -8,16 +8,23 @@ public static class Commerce
 {
     // ------------------------------------------------------------ server clock (banner period switch)
     /// <summary>
-    /// Effective clock offset. A period the user picked (gacha / pass / wish tree / event / date: ClockOffsetMs ≠ 0) wins
-    /// over the date of an open channel's event decoration (ChannelClockOffsetMs). Before 2.20 the channel date won, so in
-    /// channel 10 (decoration of 2025-08-15) picking the 2025-12-18 banner changed nothing (investigation 2026-12-05).
-    /// The client has one clock only, so while a period is picked the channel shows that date's look.
+    /// Two clocks (2.21):
+    ///   * Offset: what this server's own logic runs on (gacha list, pass, wish tree, events). A period the user picked
+    ///     (ClockOffsetMs ≠ 0) wins over the date of an open channel's event decoration (ChannelClockOffsetMs): before 2.20
+    ///     the channel date won, so in channel 10 (2025-08-15) the picked 2025-12-18 banner never showed (investigation
+    ///     2026-12-05).
+    ///   * ClientOffset: the clock sent to the game (PlayerTimeOffset), which picks the ロータ stage, season and decor.
+    ///     In an open channel with an event date that date wins, so changing channels changes the look even while a
+    ///     period is picked (2.20 sent the picked date and every channel looked the same, user report 2026-12-05).
     /// </summary>
     public static long Offset(PlayerSave s) => s.ClockOffsetMs != 0 ? s.ClockOffsetMs : s.ChannelClockOffsetMs ?? 0;
+    public static long ClientOffset(PlayerSave s) => s.ChannelClockOffsetMs ?? s.ClockOffsetMs;
+    /// <summary>The date the game itself sees (stage, season, decor).</summary>
+    public static DateTime ClientNow(PlayerSave s) => DateTime.Now.AddMilliseconds(ClientOffset(s));
     public static long NowMs(PlayerSave s) => RealNowMs + Offset(s);
     public static long RealNowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     /// <summary>Virtual clock offset as the client receives it (PlayerTimeOffset, seconds).</summary>
-    public static long OffsetSeconds(PlayerSave s) => Offset(s) / 1000;
+    public static long OffsetSeconds(PlayerSave s) => ClientOffset(s) / 1000;
     /// <summary>Server "now" as the client sees it (local wall-clock, JST on this PC).</summary>
     public static DateTime Now(PlayerSave s) => DateTime.Now.AddMilliseconds(Offset(s));
 

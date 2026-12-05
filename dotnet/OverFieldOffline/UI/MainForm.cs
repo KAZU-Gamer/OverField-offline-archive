@@ -27,9 +27,12 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "OverField Offline Toolkit v0.4";
+        Text = "OverField Offline Toolkit v0.4.5";
         Font = new Font("Yu Gothic UI", 9.5f);
-        Size = new Size(920, 780);
+        // default fits every row and a usable log (user's adjusted size 2026-12-05: about 1032 x 1206), never larger
+        // than the screen's work area
+        var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1040, 1210);
+        Size = new Size(Math.Min(1040, wa.Width), Math.Min(1210, wa.Height));
         MinimumSize = new Size(760, 560);
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -81,7 +84,7 @@ public sealed class MainForm : Form
         btnGame.Click += (_, _) => LaunchGame();
         FormClosing += (_, _) => { StopServer(); SaveSettings(); };
 
-        Log.Info("OverField Offline Toolkit v0.4 起動");
+        Log.Info("OverField Offline Toolkit v0.4.5 起動");
         RefreshStatus();
     }
 
@@ -179,9 +182,10 @@ public sealed class MainForm : Form
             {
                 var th = Garden.ThemeFor(_cfg, ch);
                 var deco = Garden.OfficialDecor(_cfg, ch).Select(d => d.DecorId).Distinct().ToList();
-                lines.Add($"チャンネル {ch,2}: {(th == null ? "現在の日付（公式の予定どおり）" : th.Label + $"（{th.At:yyyy/MM/dd}）")}{(deco.Count > 0 ? "  ＋公式装飾 " + string.Join(",", deco) + "（そのイベントの期間のみ）" : "")}");
+                lines.Add($"チャンネル {Garden.NoFurnitureBase + ch}:{(th == null ? "現在の日付（公式の予定どおり）" : th.Label + $"（{th.At:yyyy/MM/dd}）")}{(deco.Count > 0 ? "  ＋公式装飾 " + string.Join(",", deco) + "（そのイベントの期間のみ）" : "")}");
             }
-            lines.Add(""); lines.Add("チャンネル（自分のUID）: マイチャンネル（家具・装飾を自由に配置）");
+            lines.Add(""); lines.Add($"オープンチャンネルは {Garden.NoFurnitureBase + 1}～{Garden.NoFurnitureBase + _cfg.OpenChannelCount}（1～{_cfg.OpenChannelCount} を指定しても同じ）。ロータの常設のイベント家具（ハロウィンの飾りなど）は出ない");
+            lines.Add("チャンネル（自分のUID）: マイチャンネル（家具・装飾を自由に配置）");
             MessageBox.Show(this, string.Join(Environment.NewLine, lines), "チャンネルの装飾", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         quick.Add(btnChannels);
@@ -190,8 +194,9 @@ public sealed class MainForm : Form
         var btnDate = new Button { Text = "この日時にする", AutoSize = true };
         btnDate.Click += (_, _) => WithSave(sv =>
         {
-            sv.ClockOffsetMs = (long)(envDate.Value - DateTime.Now).TotalMilliseconds;
-            Log.Info($"ロータの日時: {envDate.Value:yyyy-MM-dd HH:mm} にしました（季節・イベントの舞台が切り替わります。ガチャ等の期間もこの日時になります）→ {GardenEnv.Describe(sv)}");
+            var off = (long)(envDate.Value - DateTime.Now).TotalMilliseconds;
+            sv.ClockOffsetMs = Math.Abs(off) < 120_000 ? 0 : off; // the picker starts at "now": that means the real date
+            Log.Info($"ロータの日時: {envDate.Value:yyyy-MM-dd HH:mm} にしました（季節・イベントの舞台が切り替わります。ガチャ等の期間もこの日時になります。イベント装飾のあるオープンチャンネルでは、そのチャンネルの日時の見た目になります）→ {GardenEnv.Describe(sv)}");
             return new List<OutMsg> { Handlers.ClockUpdate(sv) };
         });
         var btnNow = new Button { Text = "現在に戻す", AutoSize = true };
