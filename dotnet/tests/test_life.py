@@ -138,6 +138,17 @@ if os.path.isdir(GAME):
         check("paypatch apply: 状態が「解除済み」", "解除済み" in st1, st1.strip())
         st2 = out("paypatch", "restore")
         check("paypatch restore: 元のファイルに戻る", all(open(f, "rb").read() == b for f, b in before.items()) and "公式" in st2, st2.strip())
+        # offline server: patched while running, put back by a clean stop (2.18)
+        p2 = subprocess.Popen([EXE, "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(4)
+            check("run 中: コードパッチは解除済み", any(open(f, "rb").read() != b for f, b in before.items()), "unchanged")
+            open(os.path.join(home, "data", "stop"), "w").close()
+            p2.wait(timeout=20)
+            check("run の停止でコードパッチが元に戻る", all(open(f, "rb").read() == b for f, b in before.items()), out("paypatch").strip())
+            check("停止後にバックアップが残らない", not glob.glob(os.path.join(fake, r"launcher_Data\yoo\DefaultPackage\CacheFiles\*\*\__data.offline_orig")))
+        finally:
+            if p2.poll() is None: p2.kill(); p2.wait()
     else:
         print("SKIP paypatch (公式のコードパッチなし: " + st0.strip() + ")")
 else:

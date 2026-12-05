@@ -97,6 +97,8 @@ public static class Profile
         var seq = store.HasCapture ? store.SequenceFor("PlayerMainDataReq") ?? new() : new();
         foreach (var name in Recorded)
         {
+            // the events' progress lives in the save from 2.19 (Extras.cs: log-in bonus, missions, daily rewards)
+            if (!store.ReplayOnly && Extras.ActivityNotice(store, name) is { } own) { yield return OutMsg.Of(own); continue; }
             var e = seq.FirstOrDefault(x => x.Name == name); // OutMsg is a struct: no match = default (Name null)
             if (e.Name != null) yield return e;
             else if (name == "PetWarehouseLimitNotice") yield return OutMsg.Of(new PetWarehouseLimitNotice { Status = StatusCode.Ok, WarehouseLimit = 100 });

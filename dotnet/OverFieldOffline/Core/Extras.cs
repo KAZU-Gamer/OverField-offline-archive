@@ -1,0 +1,1121 @@
+using System.Text.Json.Serialization;
+using Google.Protobuf;
+using Pb;
+using M = Protocol;
+
+namespace OverFieldOffline.Core;
+
+/// <summary>
+/// Requests added in 2.19 (仕様書 §31). Every rule here comes from the client tables and the answers of the
+/// official server in the recording of 2026-12-03; nothing is taken over from other server projects.
+///   * crafting: MakePropReq / HandicraftReq / SewingReq (Make / Handicraft / Spin tables)
+///   * EquipDisassembleReq (Weapon / Armor disassemble tables), ItemUseReq (Item.RelateID, GiftBag)
+///   * character achievements (Character.CharacterAchieve / CharacterAchieveReward), 図鑑 posters, world level
+///   * events: log-in bonus (ActivitySign), daily rewards (ActivityRegular), event missions (ActivityQuest),
+///     the daily exchange (DailyTask)
+///   * dispatch (Explore), mail, garden layouts, characters placed in the garden, camp fires, outfit dyeing
+/// A recorded account takes the starting state of these from the recording the first time it is needed
+/// (<see cref="Ensure"/>); a new account starts empty.
+/// </summary>
+public static class Extras
+{
+    // ------------------------------------------------------------ state
+    public static ExtraSave Ensure(Store store)
+    {
+        var s = store.Save;
+        if (!s.Ext.Seeded)
+        {
+            s.Ext.Seeded = true;
+            if (store.HasCapture)
+            {
+                try { Seed(s, store.Replay); }
+                catch (Exception e) { Log.Warn($"記録からの追加状態の取り込みに失敗: {e.Message}"); }
+            }
+        }
+        if (!s.Ext.BadgeSeeded)
+        {
+            s.Ext.BadgeSeeded = true;
+            if (store.HasCapture)
+            {
+                try { Laplace.Seed(s, store.Replay); }
+                catch (Exception e) { Log.Warn($"記録からのラプラスツリーの取り込みに失敗: {e.Message}"); }
+            }
+        }
+        if (!s.Ext.BlessSeeded)
+        {
+            s.Ext.BlessSeeded = true;
+            if (store.HasCapture)
+            {
+                try { Bless.Seed(s, store); }
+                catch (Exception e) { Log.Warn($"記録からの祈願の木の取り込みに失敗: {e.Message}"); }
+            }
+        }
+        return s.Ext;
+    }
+
+    static T? Parse<T>(string b64) where T : class, IMessage<T>, new() => Account.FromB64<T>(b64);
+
+    static void Seed(PlayerSave s, ReplayData r)
+    {
+        var x = s.Ext;
+        // character achievements: the list answers, then later awards (newer)
+        foreach (var (_, a) in CaptureSeed.PairsOf<GetCharacterAchievementListReq, GetCharacterAchievementListRsp>(r, "GetCharacterAchievementListReq"))
+        {
+            if (a.Status != StatusCode.Ok || a.CharacterId == 0) continue;
+            var c = CharAch(x, a.CharacterId);
+            foreach (var v in a.CharacterAchievementLst) c.Counts[v.AchieveId] = Math.Max(c.Counts.GetValueOrDefault(v.AchieveId), (long)v.Count);
+            c.RewardedIndex.UnionWith(a.HasRewardedIds); c.RewardedIds.UnionWith(a.RewardedIdLst);
+            c.Payment |= a.IsUnlockedPayment;
+        }
+        foreach (var (q, a) in CaptureSeed.PairsOf<GetCharacterAchievementAwardReq, GetCharacterAchievementAwardRsp>(r, "GetCharacterAchievementAwardReq"))
+            if (a.Status == StatusCode.Ok) CharAch(x, q.CharacterId).RewardedIndex.UnionWith(a.RewardedIndexLst);
+        foreach (var (q, a) in CaptureSeed.PairsOf<GetCharacterAchievementBadgeAwardReq, GetCharacterAchievementBadgeAwardRsp>(r, "GetCharacterAchievementBadgeAwardReq"))
+            if (a.Status == StatusCode.Ok) CharAch(x, q.CharacterId).RewardedIds.UnionWith(a.RewardedAchievementIdLst);
+        // 図鑑 posters: every recorded illustration was already rewarded
+        foreach (var (_, a) in CaptureSeed.PairsOf<PosterIllustrationListReq, PosterIllustrationListRsp>(r, "PosterIllustrationListReq"))
+            foreach (var p in a.PosterIllustrations) if (p.Status == RewardStatus.Reward) x.PosterRewarded.Add(p.PosterIllustrationId);
+        foreach (var (q, a) in CaptureSeed.PairsOf<PosterIllustrationRewardReq, PosterIllustrationRewardRsp>(r, "PosterIllustrationRewardReq"))
+            if (a.Status == StatusCode.Ok) x.PosterRewarded.Add(q.PosterIllustrationId);
+        x.PosterSeeded = true;
+        // world levels
+        foreach (var (_, a) in CaptureSeed.PairsOf<WorldLevelAchieveListReq, WorldLevelAchieveListRsp>(r, "WorldLevelAchieveListReq"))
+            foreach (var w in a.UnlockWorldLevels) if (!x.WorldLevels.Contains(w)) x.WorldLevels.Add(w);
+        // events (the notices pushed after PlayerMainDataRsp), then the rewards taken later
+        if (r.Sequences.TryGetValue("PlayerMainDataReq", out var seq))
+            foreach (var e in seq)
+            {
+                if (e.Name == nameof(ActivitySignInDataNotice) && Parse<ActivitySignInDataNotice>(e.Body) is { } sn)
+                    foreach (var i in sn.Info)
+                        x.Sign[i.ActivityId] = new SignSave { LoginDay = i.LoginDay, Mask = i.RewardId, Open = i.OpenTime, Close = i.CloseTime, Init = i.InitTime, Day = Today };
+                if (e.Name == nameof(ActivityQuestDataNotice) && Parse<ActivityQuestDataNotice>(e.Body) is { } qn)
+                    foreach (var i in qn.Info)
+                        x.Quest[i.ActivityId] = new ActQuestSave { Open = i.OpenTime, Close = i.CloseTime, Progress = i.ProgressReward, Rewarded = i.RewardAchieve.ToHashSet(), OpenDay = i.OpenDay };
+                if (e.Name == nameof(ActivityRegularDataNotice) && Parse<ActivityRegularDataNotice>(e.Body) is { } rn)
+                    foreach (var i in rn.Info)
+                    {
+                        var g = x.Regular[i.ActivityId] = new RegularSave { Open = i.OpenTime, Close = i.CloseTime, Day = Today };
+                        foreach (var a in i.DailyAchieve.Concat(i.DailyRefreshAchieve)) if (a.IsReward) g.Daily.Add(a.AchieveId);
+                        foreach (var a in i.PoolAchieve) if (a.IsReward) g.Pool.Add(a.AchieveId);
+                    }
+            }
+        foreach (var (q, a) in CaptureSeed.PairsOf<ActivitySignInReq, ActivitySignInRsp>(r, "ActivitySignInReq"))
+            if (a.Status == StatusCode.Ok && x.Sign.TryGetValue(q.ActivityId, out var sg)) sg.Mask |= a.RewardId | (1u << (int)q.Day);
+        foreach (var (q, a) in CaptureSeed.PairsOf<ActivityRegularRewardReq, ActivityRegularRewardRsp>(r, "ActivityRegularRewardReq"))
+            if (a.Status == StatusCode.Ok && x.Regular.TryGetValue(q.ActivityId, out var rg)) (q.PoolType == 1 ? rg.Daily : rg.Pool).Add(q.Param);
+        // mail
+        foreach (var (_, a) in CaptureSeed.PairsOf<GetMailsReq, GetMailsRsp>(r, "GetMailsReq"))
+        {
+            x.Mails.Clear();
+            foreach (var m in a.Mails) x.Mails.Add(new MailSave { Raw = Account.ToB64(m), State = (int)m.MailState });
+        }
+        x.NextMailId = x.Mails.Select(m => MailPb(m).MailId).DefaultIfEmpty(0u).Max() + 1;
+        // dispatch
+        foreach (var (_, a) in CaptureSeed.PairsOf<ExploreInitReq, ExploreInitRsp>(r, "ExploreInitReq"))
+        {
+            x.Explores.Clear();
+            foreach (var e in a.Explore) x.Explores[e.ExploreId] = ExploreSave.Of(e);
+        }
+        foreach (var (_, a) in CaptureSeed.PairsOf<ExploreReq, ExploreRsp>(r, "ExploreReq"))
+            if (a.Status == StatusCode.Ok && a.Explore != null) x.Explores[a.Explore.ExploreId] = ExploreSave.Of(a.Explore);
+        // garden: layout names, placed characters
+        foreach (var (_, a) in CaptureSeed.PairsOf<GardenFurnitureSchemeReq, GardenFurnitureSchemeRsp>(r, "GardenFurnitureSchemeReq"))
+            foreach (var (id, name) in a.Schemes) { if (!x.Schemes.TryGetValue(id, out var sc)) x.Schemes[id] = sc = new SchemeSave(); sc.Name = name; }
+        foreach (var (q, a) in CaptureSeed.PairsOf<GardenPlaceCharacterReq, GardenPlaceCharacterRsp>(r, "GardenPlaceCharacterReq"))
+        {
+            if (a.Status != StatusCode.Ok) continue;
+            if (q.IsRemove) x.Placed.Remove(q.CharacterId); else x.Placed[q.CharacterId] = new PlacedSave { Furniture = q.FurnitureId, Seat = q.SeatId };
+        }
+        Log.Info($"記録から追加の状態を取り込みました：キャラ実績 {x.CharAch.Count} 人、メール {x.Mails.Count} 通、探索派遣 {x.Explores.Count} 件、イベント {x.Sign.Count + x.Quest.Count + x.Regular.Count} 件");
+    }
+
+    static string Today => DateTime.Now.AddHours(-5).ToString("yyyyMMdd"); // daily reset 05:00
+
+    /// <summary>At log-in: a new day counts one more log-in day for the log-in bonuses; daily rewards reset.</summary>
+    public static void OnLogin(Store store)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var now = Commerce.NowMs(s);
+        // log-in bonus events that are open now and not known yet (a new account: the permanent ones and the current ones)
+        foreach (var a in SignActivities(s))
+            if (!x.Sign.ContainsKey((uint)a.ID))
+                x.Sign[(uint)a.ID] = new SignSave { LoginDay = 0, Open = Ms(a.OpeningTime), Close = Ms(a.ClosingTime), Init = now / 1000, Day = "" };
+        foreach (var (id, sg) in x.Sign)
+        {
+            if (sg.Day == Today) continue;
+            sg.Day = Today;
+            var max = SignConfig(id)?.ActivitySignItem.Max(i => (uint)i.Days) ?? 7;
+            if (sg.LoginDay < max) sg.LoginDay++;
+        }
+        foreach (var g in x.Regular.Values)
+            if (g.Day != Today) { g.Day = Today; g.Daily.Clear(); }
+        foreach (var a in RegularActivities(s))
+            if (!x.Regular.ContainsKey((uint)a.ID)) x.Regular[(uint)a.ID] = new RegularSave { Open = Ms(a.OpeningTime), Close = Ms(a.ClosingTime), Day = Today };
+        foreach (var a in QuestActivities(s))
+            if (!x.Quest.ContainsKey((uint)a.ID)) x.Quest[(uint)a.ID] = new ActQuestSave { Open = Ms(a.OpeningTime), Close = Ms(a.ClosingTime), OpenDay = 1 };
+    }
+
+    static long Ms(string t) => GameData.ParseTime(t) is { } d ? new DateTimeOffset(d).ToUnixTimeMilliseconds() : 0;
+
+    // ------------------------------------------------------------ tables
+    static readonly Lazy<List<M.ActivityConfigure>> Activities = new(() => GameData.LoadTable<M.AllActivityDatas>("Activity").Activity.Datas.ToList());
+    static readonly Lazy<Dictionary<int, M.ActivitySignConfigure>> Signs = new(() => GameData.LoadTable<M.AllActivitySignDatas>("ActivitySign").ActivitySign.Datas.ToDictionary(x => x.ID));
+    static readonly Lazy<M.AllActivityRegularDatas> Regulars = new(() => GameData.LoadTable<M.AllActivityRegularDatas>("ActivityRegular"));
+    static readonly Lazy<M.AllActivityQuestDatas> Quests = new(() => GameData.LoadTable<M.AllActivityQuestDatas>("ActivityQuest"));
+    static readonly Lazy<List<M.DailyTaskRewardConfigure>> DailySteps = new(() => GameData.LoadTable<M.AllDailyTaskDatas>("DailyTask").DailyTaskReward.Datas.OrderBy(x => x.ID).ToList());
+    static readonly Lazy<Dictionary<int, M.GiftBagConfigure>> GiftBags = new(() => GameData.LoadTable<M.AllGiftBagDatas>("GiftBag").GiftBag.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First()));
+    static readonly Lazy<Dictionary<int, M.ExploreAreaConfigure>> ExploreAreas = new(() => GameData.LoadTable<M.AllExploreDatas>("Explore").ExploreArea.Datas.ToDictionary(x => x.ID));
+    static readonly Lazy<M.AllCharacterDatas> CharTables = new(() => GameData.LoadTable<M.AllCharacterDatas>("Character"));
+    static readonly Lazy<M.AllPosterDatas> PosterTables = new(() => GameData.LoadTable<M.AllPosterDatas>("Poster"));
+    static readonly Lazy<List<M.WorldLevelConfigure>> WorldLevelRows = new(() => GameData.LoadTable<M.AllLevelDatas>("Level").WorldLevel.Datas.ToList());
+    static readonly Lazy<M.AllWeaponDatas> WeaponTables = new(() => GameData.LoadTable<M.AllWeaponDatas>("Weapon"));
+    static readonly Lazy<M.AllArmorDatas> ArmorTables = new(() => GameData.LoadTable<M.AllArmorDatas>("Armor"));
+    static readonly Lazy<Dictionary<int, M.WeaponDisassembleConfigure>> WeaponDis = new(() => WeaponTables.Value.WeaponDisassemble.Datas.ToDictionary(x => x.ID));
+    static readonly Lazy<Dictionary<int, M.ArmorDisassembleConfigure>> ArmorDis = new(() => ArmorTables.Value.ArmorDisassemble.Datas.ToDictionary(x => x.ID));
+
+    static M.ActivityConfigure? ActivityRow(uint id) => Activities.Value.FirstOrDefault(a => a.ID == id);
+    static M.ActivitySignConfigure? SignConfig(uint activityId) =>
+        ActivityRow(activityId) is { } a && Signs.Value.TryGetValue(a.ActivityID != 0 ? a.ActivityID : a.ID, out var c) ? c : Signs.Value.GetValueOrDefault((int)activityId);
+
+    static bool OpenNow(PlayerSave s, M.ActivityConfigure a)
+    {
+        var now = Commerce.Now(s);
+        if (GameData.ParseTime(a.OpeningTime) is { } o && now < o) return false;
+        if (GameData.ParseTime(a.ClosingTime) is { } c && now > c) return false;
+        return true;
+    }
+
+    // permanent log-in bonuses have no times; limited ones only while open
+    static IEnumerable<M.ActivityConfigure> SignActivities(PlayerSave s) =>
+        Activities.Value.Where(a => a.NewActivityType == 1 && Signs.Value.ContainsKey(a.ActivityID != 0 ? a.ActivityID : a.ID) && OpenNow(s, a));
+    static IEnumerable<M.ActivityConfigure> RegularActivities(PlayerSave s) =>
+        Activities.Value.Where(a => a.NewActivityType == 4 && Regulars.Value.ActivityRegular.Datas.Any(r => r.ID == (a.ActivityID != 0 ? a.ActivityID : a.ID)) && OpenNow(s, a) && !string.IsNullOrEmpty(a.OpeningTime));
+    static IEnumerable<M.ActivityConfigure> QuestActivities(PlayerSave s) =>
+        Activities.Value.Where(a => Quests.Value.ActivityQuest.Datas.Any(q => q.ID == (a.ActivityID != 0 ? a.ActivityID : a.ID)) && OpenNow(s, a));
+
+    // ------------------------------------------------------------ crafting
+    /// <summary>One recipe row of Make / Handicraft / Spin.</summary>
+    sealed record Recipe(uint Id, int Level, uint Energy, long EnergyNum, List<(uint Item, long Num)> Needs, float Rate, uint Product, bool Process);
+
+    static readonly Lazy<Dictionary<int, Dictionary<uint, Recipe>>> Recipes = new(() =>
+    {
+        var d = new Dictionary<int, Dictionary<uint, Recipe>>();
+        d[3] = GameData.LoadTable<M.AllMakeDatas>("Make").MakeItem.Datas.GroupBy(x => (uint)x.ID).ToDictionary(g => g.Key, g => { var x = g.First(); return new Recipe((uint)x.ID, x.MakeLevel, (uint)x.NeedItemID, x.NeedItemCount, x.MakeItems.Select(i => ((uint)i.ItemID, (long)i.ItemCount)).ToList(), x.SuccessfulProbability, (uint)x.GetItemID, x.NewMakeType == 1); });
+        d[4] = GameData.LoadTable<M.AllHandicraftDatas>("Handicraft").HandicraftItem.Datas.GroupBy(x => (uint)x.ID).ToDictionary(g => g.Key, g => { var x = g.First(); return new Recipe((uint)x.ID, x.HandicraftLevel, (uint)x.NeedItemID, x.NeedItemCount, x.HandicraftItems.Select(i => ((uint)i.ItemID, (long)i.ItemCount)).ToList(), x.SuccessfulProbability, (uint)x.GetItemID, x.NewHandicraftType == 1); });
+        d[5] = GameData.LoadTable<M.AllSpinDatas>("Spin").SpinItem.Datas.GroupBy(x => (uint)x.ID).ToDictionary(g => g.Key, g => { var x = g.First(); return new Recipe((uint)x.ID, x.SpinLevel, (uint)x.NeedItemID, x.NeedItemCount, x.SpinItems.Select(i => ((uint)i.ItemID, (long)i.ItemCount)).ToList(), x.SuccessfulProbability, (uint)x.GetItemID, x.NewSpinType == 1); });
+        return d;
+    });
+
+    static readonly Dictionary<int, (EAchieveCondition Success, EAchieveCondition Process, EAchieveCondition Num, LifeType Type, string Label)> Kinds = new()
+    {
+        [3] = (EAchieveCondition.MakeSuccess1, EAchieveCondition.MakeProcess1, EAchieveCondition.MakeNum01, LifeType.Making, "制作"),
+        [4] = (EAchieveCondition.HandicraftSuccess1, EAchieveCondition.HandicraftProcess1, EAchieveCondition.HandicraftNum01, LifeType.Handicraft, "手芸"),
+        [5] = (EAchieveCondition.SpinSuccess1, EAchieveCondition.SpinProcess1, EAchieveCondition.SpinNum01, LifeType.Sewing, "裁縫"),
+    };
+
+    /// <summary>
+    /// Same flow as cooking: check level, energy (item 11) and materials, use them, roll the success rate, give the
+    /// product, then count the life conditions (they raise proficiency and the life achievements).
+    /// </summary>
+    static (StatusCode Status, LifeCommonResult Result, Field.Grants G, List<QuestSave> Quests) Craft(PlayerSave s, int life, uint id)
+    {
+        var k = Kinds[life];
+        var res = new LifeCommonResult { LifeType = k.Type };
+        var g = new Field.Grants(); var quests = new List<QuestSave>();
+        if (!Recipes.Value[life].TryGetValue(id, out var r)) return (StatusCode.CfgNotFound, res, g, quests);
+        var level = s.Life.TryGetValue(life, out var ls) ? Math.Max(1u, ls.Level) : 1u;
+        if (r.Level > level) return (StatusCode.BadReq, res, g, quests);
+        var needs = new Dictionary<uint, long>();
+        void Need(uint item, long n) { if (item != 0 && n > 0) needs[item] = needs.GetValueOrDefault(item) + n; }
+        Need(r.Energy, r.EnergyNum);
+        foreach (var (i, n) in r.Needs) Need(i, n);
+        Life.DailyRefill(s);
+        if (needs.TryGetValue(11, out var en) && s.Items.GetValueOrDefault(11u) < en) return (StatusCode.EnergyNotEnough, res, g, quests);
+        if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
+        var used = new List<ItemDetail>();
+        foreach (var (i, n) in needs) Account.Consume(s, i, n, used);
+        bool ok = r.Rate <= 0 || Random.Shared.NextDouble() < r.Rate;
+        res.IsSuccess = ok;
+        if (ok)
+        {
+            Field.Give(s, r.Product, 1, g);
+            res.ResultItems.AddRange(g.Shown);
+            quests.AddRange(Account.Progress(s, r.Process ? k.Process : k.Success, 0));
+            quests.AddRange(Account.Progress(s, k.Num, r.Id, requireParam: true));
+            if (r.Product != r.Id) quests.AddRange(Account.Progress(s, k.Num, r.Product, requireParam: true));
+        }
+        if (needs.TryGetValue(11, out var e2)) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)e2));
+        foreach (var c in used) g.Pack.Insert(0, c);
+        Log.Info($"{k.Label} {GameData.ItemName((int)r.Product)}: {(ok ? "成功" : "失敗")}");
+        return (StatusCode.Ok, res, g, quests);
+    }
+
+    public static List<IMessage> MakeProp(PlayerSave s, MakePropReq q) { var (st, res, g, qs) = Craft(s, 3, q.MakeId); return Field.WithPack(new MakePropRsp { Status = st, LifeCommonResult = res }, g, s, qs); }
+    public static List<IMessage> Handicraft(PlayerSave s, HandicraftReq q) { var (st, res, g, qs) = Craft(s, 4, q.HandicraftId); return Field.WithPack(new HandicraftRsp { Status = st, LifeCommonResult = res }, g, s, qs); }
+    public static List<IMessage> Sewing(PlayerSave s, SewingReq q) { var (st, res, g, qs) = Craft(s, 5, q.SewingId); return Field.WithPack(new SewingRsp { Status = st, LifeCommonResult = res }, g, s, qs); }
+
+    // ------------------------------------------------------------ equipment / items
+    // the disassemble row hangs off the property group of the equipment's level (as the upgrade rows do)
+    static int WeaponDisassembleId(WeaponSave w)
+    {
+        if (!GameData.Weapons.TryGetValue((int)w.WeaponId, out var cfg)) return 0;
+        var prop = WeaponTables.Value.WeaponProperty.Datas.FirstOrDefault(x => x.ID == cfg.WeaponPropertyID);
+        var g = prop?.WeaponPropertyGroupInfo.FirstOrDefault(x => x.MinLevel <= w.Level && w.Level <= x.MaxLevel) ?? prop?.WeaponPropertyGroupInfo.FirstOrDefault();
+        return g?.DisassembleID ?? 0;
+    }
+
+    static int ArmorDisassembleId(ArmorSave a)
+    {
+        var cfg = Equipment.ArmorConfig(a.ArmorId);
+        var prop = cfg == null ? null : ArmorTables.Value.ArmorProperty.Datas.FirstOrDefault(x => x.ID == cfg.ArmorPropertyID);
+        var g = prop?.ArmorPropertyGroupInfo.FirstOrDefault(x => x.MinLevel <= a.Level && a.Level <= x.MaxLevel) ?? prop?.ArmorPropertyGroupInfo.FirstOrDefault();
+        return g?.DisassembleID ?? 0;
+    }
+
+    /// <summary>Disassemble unequipped, unlocked weapons / modules: the disassemble row's items (rate, min..max).</summary>
+    public static List<IMessage> Disassemble(PlayerSave s, EquipDisassembleReq q)
+    {
+        var rsp = new EquipDisassembleRsp { Status = StatusCode.Ok };
+        var weapons = q.WeaponIds.Select(id => s.Weapons.FirstOrDefault(w => w.Instance == id)).ToList();
+        var armors = q.ArmorIds.Select(id => s.Armors.FirstOrDefault(a => a.Instance == id)).ToList();
+        if (weapons.Any(w => w == null || w.Wearer != 0 || w.Lock) || armors.Any(a => a == null || a.Wearer != 0 || a.Lock)
+            || s.Characters.Any(c => q.WeaponIds.Contains(c.WeaponInstance)))
+            return new() { new EquipDisassembleRsp { Status = StatusCode.BadReq } };
+        var gains = new Dictionary<uint, long>();
+        void Roll(IEnumerable<(int Item, int Min, int Max, float Rate)> rows)
+        {
+            foreach (var (item, min, max, rate) in rows)
+            {
+                if (item == 0 || (rate > 0 && rate < 1 && Random.Shared.NextDouble() >= rate)) continue;
+                var n = Random.Shared.Next(Math.Max(0, min), Math.Max(min, max) + 1);
+                if (n > 0) gains[(uint)item] = gains.GetValueOrDefault((uint)item) + n;
+            }
+        }
+        foreach (var w in weapons)
+        {
+            var dis = WeaponDisassembleId(w!);
+            if (WeaponDis.Value.TryGetValue(dis, out var row)) Roll(row.WeaponDisassembleItem.Select(i => (i.ItemID, i.ItemMinCount, i.ItemMaxCount, i.ItemRate)));
+            s.Weapons.Remove(w); rsp.WeaponIds.Add(w.Instance);
+        }
+        foreach (var a in armors)
+        {
+            var dis = ArmorDisassembleId(a!);
+            if (ArmorDis.Value.TryGetValue(dis, out var row)) Roll(row.ArmorDisassembleItem.Select(i => (i.ItemID, i.ItemMinCount, i.ItemMaxCount, i.ItemRate)));
+            s.Armors.Remove(a); rsp.ArmorIds.Add(a.Instance);
+        }
+        var g = new Field.Grants();
+        foreach (var (i, n) in gains) Field.Give(s, i, n, g);
+        rsp.Items.AddRange(g.Shown);
+        var quests = new List<QuestSave>();
+        if (weapons.Count > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.DisassembleWeaponNum, 0, (uint)weapons.Count));
+        if (armors.Count > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.DisassembleArmorNum, 0, (uint)armors.Count));
+        Log.Info($"分解: 武器 {weapons.Count}・モジュール {armors.Count} → {string.Join("、", gains.Select(x => $"{GameData.ItemName((int)x.Key)}×{x.Value}"))}");
+        return Field.WithPack(rsp, g, s, quests);
+    }
+
+    /// <summary>
+    /// Items used from the bag. Recording: 180 (Vitality) gives RelateID (30) of item 10, 170 (Energy) gives
+    /// RelateID (50) of item 11, food is used up. Gift boxes open their GiftBag reward groups (chooseItemId picks one).
+    /// </summary>
+    public static List<IMessage> ItemUse(PlayerSave s, ItemUseReq q)
+    {
+        var num = Math.Max(1u, q.Num);
+        if (!GameData.Items.TryGetValue((int)q.ItemId, out var item)) return new() { new ItemUseRsp { Status = StatusCode.CfgNotFound } };
+        if (s.Items.GetValueOrDefault(q.ItemId) < num) return new() { new ItemUseRsp { Status = StatusCode.ItemNotEnough } };
+        var tag = (EBagItemTag)item.NewBagItemTag;
+        var g = new Field.Grants();
+        var used = new List<ItemDetail>();
+        switch (tag)
+        {
+            case EBagItemTag.Vitality:
+                Account.Consume(s, q.ItemId, num, used);
+                Field.Give(s, 10, (long)item.RelateID * num, g);
+                break;
+            case EBagItemTag.Energy:
+                Account.Consume(s, q.ItemId, num, used);
+                Field.Give(s, 11, (long)item.RelateID * num, g);
+                break;
+            case EBagItemTag.Gift:
+            {
+                if (!GiftBags.Value.TryGetValue(item.RelateID != 0 ? item.RelateID : item.ID, out var bag) && !GiftBags.Value.TryGetValue(item.ID, out bag))
+                    return new() { new ItemUseRsp { Status = StatusCode.CfgNotFound } };
+                if (bag.PlayerLv > 0 && s.Level < bag.PlayerLv) return new() { new ItemUseRsp { Status = StatusCode.PlayerLevelLimit } };
+                if (bag.UseItemID != 0 && s.Items.GetValueOrDefault((uint)bag.UseItemID) < (long)bag.UseItemCount * num) return new() { new ItemUseRsp { Status = StatusCode.ItemNotEnough } };
+                var choices = bag.GiftBagGroup.SelectMany(x => Field.Roll(s, x.RewardPoolGroupID)).ToList();
+                if (q.ChooseItemId != 0 && !choices.Any(c => c.Item == q.ChooseItemId)) return new() { new ItemUseRsp { Status = StatusCode.BadReq } };
+                Account.Consume(s, q.ItemId, num, used);
+                if (bag.UseItemID != 0) Account.Consume(s, (uint)bag.UseItemID, (long)bag.UseItemCount * num, used);
+                for (int i = 0; i < num; i++)
+                {
+                    var roll = i == 0 ? choices : bag.GiftBagGroup.SelectMany(x => Field.Roll(s, x.RewardPoolGroupID)).ToList();
+                    foreach (var (it, n) in q.ChooseItemId != 0 ? roll.Where(c => c.Item == q.ChooseItemId).Take(1) : roll) Field.Give(s, it, n, g);
+                }
+                break;
+            }
+            case EBagItemTag.Food:
+            case EBagItemTag.Agentia:
+                Account.Consume(s, q.ItemId, num, used); // the effect (a buff) is applied by the client
+                break;
+            default:
+                return new() { new ItemUseRsp { Status = StatusCode.BadReq } };
+        }
+        foreach (var c in used) g.Pack.Insert(0, c);
+        var rsp = new ItemUseRsp { Status = StatusCode.Ok };
+        rsp.Items.AddRange(g.Shown);
+        Log.Info($"アイテム使用 {GameData.ItemName((int)q.ItemId)}×{num}");
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ character achievements
+    static CharAchSave CharAch(ExtraSave x, uint charId)
+    {
+        if (!x.CharAch.TryGetValue(charId, out var c)) x.CharAch[charId] = c = new CharAchSave();
+        return c;
+    }
+
+    static long CharCount(PlayerSave s, CharAchSave c, uint achieveId)
+    {
+        long v = Math.Max(c.Counts.GetValueOrDefault(achieveId), s.AchieveCounts.GetValueOrDefault(achieveId));
+        if (GameData.Achieves.TryGetValue((int)achieveId, out var a) && a.NewAchieveCondition == (int)EAchieveCondition.CharacterLv && a.Param.Count > 0)
+            v = Math.Max(v, s.Characters.FirstOrDefault(x => x.Id == (uint)a.Param[0])?.Level ?? 0);
+        return v;
+    }
+
+    static List<Pb.Achieve> CharAchieves(PlayerSave s, uint charId)
+    {
+        var c = CharAch(s.Ext, charId);
+        var row = CharTables.Value.CharacterAchieve.Datas.FirstOrDefault(x => x.ID == charId);
+        return row == null ? new() : row.AchieveInfo.Select(i => new Pb.Achieve { AchieveId = (uint)i.AchieveID, Count = (ulong)Math.Max(0, CharCount(s, c, (uint)i.AchieveID)) }).ToList();
+    }
+
+    public static List<IMessage> CharAchList(PlayerSave s, GetCharacterAchievementListReq q)
+    {
+        var c = CharAch(s.Ext, q.CharacterId);
+        var rsp = new GetCharacterAchievementListRsp { Status = StatusCode.Ok, CharacterId = q.CharacterId, IsUnlockedPayment = c.Payment };
+        rsp.CharacterAchievementLst.AddRange(CharAchieves(s, q.CharacterId));
+        rsp.HasRewardedIds.AddRange(c.RewardedIndex.OrderBy(x => x));
+        rsp.RewardedIdLst.AddRange(c.RewardedIds.OrderBy(x => x));
+        return new() { rsp };
+    }
+
+    /// <summary>A reached achievement gives its badge (CharacterAchieve: ItemID × ItemCount), once.</summary>
+    public static List<IMessage> CharBadgeAward(PlayerSave s, GetCharacterAchievementBadgeAwardReq q)
+    {
+        var c = CharAch(s.Ext, q.CharacterId);
+        var info = CharTables.Value.CharacterAchieve.Datas.FirstOrDefault(x => x.ID == q.CharacterId)?.AchieveInfo.FirstOrDefault(i => i.AchieveID == q.AchievementId);
+        if (info == null || !GameData.Achieves.TryGetValue((int)q.AchievementId, out var a)) return new() { new GetCharacterAchievementBadgeAwardRsp { Status = StatusCode.CfgNotFound } };
+        if (c.RewardedIds.Contains(q.AchievementId) || CharCount(s, c, q.AchievementId) < Math.Max(1, a.CountParam))
+            return new() { new GetCharacterAchievementBadgeAwardRsp { Status = StatusCode.BadReq } };
+        c.RewardedIds.Add(q.AchievementId);
+        var g = new Field.Grants();
+        Field.Give(s, (uint)info.ItemID, Math.Max(1, info.ItemCount), g);
+        var rsp = new GetCharacterAchievementBadgeAwardRsp { Status = StatusCode.Ok };
+        rsp.UpdateItems.AddRange(g.Shown);
+        rsp.Achieves.AddRange(CharAchieves(s, q.CharacterId));
+        rsp.RewardedAchievementIdLst.AddRange(c.RewardedIds.OrderBy(x => x));
+        return Field.WithPack(rsp, g, s);
+    }
+
+    /// <summary>
+    /// Rewards by badge count (CharacterAchieveReward: Num = index, UnlockItemID × UnlockItemCount badges needed,
+    /// the badges are kept). NewRewardPriceType 1 = the paid row, only when it is unlocked.
+    /// </summary>
+    public static List<IMessage> CharAward(PlayerSave s, GetCharacterAchievementAwardReq q)
+    {
+        var c = CharAch(s.Ext, q.CharacterId);
+        var row = CharTables.Value.CharacterAchieveReward.Datas.FirstOrDefault(x => x.ID == q.CharacterId)?.AchieveRewardInfo.FirstOrDefault(i => i.Num == q.RewardIndex);
+        if (row == null) return new() { new GetCharacterAchievementAwardRsp { Status = StatusCode.CfgNotFound, CharacterId = q.CharacterId } };
+        if (c.RewardedIndex.Contains(q.RewardIndex) || (row.NewRewardPriceType == 1 && !c.Payment)
+            || s.Items.GetValueOrDefault((uint)row.UnlockItemID) < row.UnlockItemCount)
+            return new() { new GetCharacterAchievementAwardRsp { Status = StatusCode.BadReq, CharacterId = q.CharacterId } };
+        c.RewardedIndex.Add(q.RewardIndex);
+        var g = new Field.Grants();
+        Field.Give(s, (uint)row.RewardItemID, Math.Max(1, row.RewardItemCount), g);
+        var rsp = new GetCharacterAchievementAwardRsp { Status = StatusCode.Ok, CharacterId = q.CharacterId };
+        rsp.Items.AddRange(g.Shown);
+        rsp.RewardedIndexLst.AddRange(c.RewardedIndex.OrderBy(x => x));
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ 図鑑 posters
+    public const uint PosterRewardItem = 102, PosterRewardNum = 10; // recording: 10 × 102 per illustration
+
+    static Dictionary<uint, uint> IllustrationOf() =>
+        PosterTables.Value.Poster.Datas.Where(x => x.IllustrationID != 0).GroupBy(x => (uint)x.ItemID).ToDictionary(g => g.Key, g => (uint)g.First().IllustrationID);
+
+    /// <summary>Illustrations of owned posters: Reward once the reward was taken, NotReward before.</summary>
+    public static List<IMessage> PosterIllustrations(PlayerSave s)
+    {
+        var rsp = new PosterIllustrationListRsp { Status = StatusCode.Ok };
+        var ill = IllustrationOf();
+        bool legacy = !s.Ext.PosterSeeded; // saves from before 2.19 (no record of rewards): shown as taken, as before
+        foreach (var id in s.Posters.Select(p => p.PosterId).Distinct().Where(ill.ContainsKey).Select(p => ill[p]).Distinct().OrderBy(x => x))
+            rsp.PosterIllustrations.Add(new PosterIllustration { PosterIllustrationId = id, Status = legacy || s.Ext.PosterRewarded.Contains(id) ? RewardStatus.Reward : RewardStatus.NotReward });
+        return new() { rsp };
+    }
+
+    public static List<IMessage> PosterReward(PlayerSave s, PosterIllustrationRewardReq q)
+    {
+        var owned = IllustrationOf().Where(x => s.Posters.Any(p => p.PosterId == x.Key)).Select(x => x.Value).ToHashSet();
+        if (!owned.Contains(q.PosterIllustrationId) || s.Ext.PosterRewarded.Contains(q.PosterIllustrationId))
+            return new() { new PosterIllustrationRewardRsp { Status = StatusCode.BadReq } };
+        s.Ext.PosterRewarded.Add(q.PosterIllustrationId);
+        var g = new Field.Grants();
+        Field.Give(s, PosterRewardItem, PosterRewardNum, g);
+        var rsp = new PosterIllustrationRewardRsp { Status = StatusCode.Ok, PosterIllustration = new PosterIllustration { PosterIllustrationId = q.PosterIllustrationId, Status = RewardStatus.Reward } };
+        rsp.Items.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s, Account.Progress(s, EAchieveCondition.PosterCollectRewardsNum, 0));
+    }
+
+    // ------------------------------------------------------------ world level
+    /// <summary>World level n (Level.WorldLevel ID) needs its achievements: player level (36) and a dungeon cleared (6).</summary>
+    static long WorldAchieveCount(PlayerSave s, uint achieveId)
+    {
+        if (!GameData.Achieves.TryGetValue((int)achieveId, out var a)) return 0;
+        return (EAchieveCondition)a.NewAchieveCondition switch
+        {
+            EAchieveCondition.PlayerLv => s.Level,
+            EAchieveCondition.DungeonPass => a.Param.Count > 0 && s.Field.Dungeons.TryGetValue((uint)a.Param[0], out var d) && d.Finish > 0 ? 1 : s.AchieveCounts.GetValueOrDefault(achieveId),
+            _ => s.AchieveCounts.GetValueOrDefault(achieveId),
+        };
+    }
+
+    static List<uint> UnlockedWorldLevels(PlayerSave s)
+    {
+        var l = s.Ext.WorldLevels.ToList();
+        if (!l.Contains(1)) l.Insert(0, 1);
+        if (s.WorldLevel != 0 && !l.Contains(s.WorldLevel)) l.Add(s.WorldLevel);
+        return l.OrderBy(x => x).ToList();
+    }
+
+    public static List<IMessage> WorldLevelList(PlayerSave s)
+    {
+        var rsp = new WorldLevelAchieveListRsp { Status = StatusCode.Ok };
+        foreach (var w in WorldLevelRows.Value)
+            foreach (var i in w.WorldLevelInfo)
+                rsp.Achieves.Add(new Pb.Achieve { AchieveId = (uint)i.AchieveID, Count = (ulong)Math.Max(0, WorldAchieveCount(s, (uint)i.AchieveID)) });
+        rsp.UnlockWorldLevels.AddRange(UnlockedWorldLevels(s));
+        return new() { rsp };
+    }
+
+    public static List<IMessage> UnlockWorldLevel(PlayerSave s, UnlockWorldLevelReq q)
+    {
+        var row = WorldLevelRows.Value.FirstOrDefault(w => w.ID == q.WorldLevel);
+        if (row == null) return new() { new UnlockWorldLevelRsp { Status = StatusCode.CfgNotFound, WorldLevel = q.WorldLevel } };
+        bool ok = row.WorldLevelInfo.All(i => GameData.Achieves.TryGetValue(i.AchieveID, out var a) && WorldAchieveCount(s, (uint)i.AchieveID) >= Math.Max(1, a.CountParam));
+        if (!ok) return new() { new UnlockWorldLevelRsp { Status = StatusCode.BadReq, WorldLevel = q.WorldLevel } };
+        if (!s.Ext.WorldLevels.Contains(q.WorldLevel)) s.Ext.WorldLevels.Add(q.WorldLevel);
+        Log.Info($"世界レベル {q.WorldLevel} を解放");
+        return new() { new UnlockWorldLevelRsp { Status = StatusCode.Ok, WorldLevel = q.WorldLevel } };
+    }
+
+    public static List<IMessage> ChangeWorldLevel(PlayerSave s, ChangeWorldLevelReq q)
+    {
+        if (!UnlockedWorldLevels(s).Contains(q.WorldLevel)) return new() { new ChangeWorldLevelRsp { Status = StatusCode.BadReq, WorldLevel = s.WorldLevel } };
+        s.WorldLevel = q.WorldLevel;
+        Log.Info($"世界レベルを {q.WorldLevel} に変更");
+        return new() { new ChangeWorldLevelRsp { Status = StatusCode.Ok, WorldLevel = q.WorldLevel } };
+    }
+
+    // ------------------------------------------------------------ events
+    static List<ItemDetail> GiveAll(PlayerSave s, IEnumerable<(uint Item, long Num)> items, Field.Grants g)
+    {
+        foreach (var (i, n) in items) Field.Give(s, i, n, g);
+        return g.Shown;
+    }
+
+    /// <summary>Log-in bonus: day d once, when d ≤ log-in days. rewardId is the bit set of days taken (recording: 254 = days 1-7).</summary>
+    public static List<IMessage> SignIn(Store store, ActivitySignInReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var cfg = SignConfig(q.ActivityId);
+        if (cfg == null || !x.Sign.TryGetValue(q.ActivityId, out var sg)) return new() { new ActivitySignInRsp { Status = StatusCode.CfgNotFound, Day = q.Day } };
+        var bit = 1u << (int)q.Day;
+        var day = cfg.ActivitySignItem.FirstOrDefault(i => i.Days == q.Day);
+        if (day == null || q.Day > sg.LoginDay || (sg.Mask & bit) != 0) return new() { new ActivitySignInRsp { Status = StatusCode.BadReq, Day = q.Day, RewardId = sg.Mask } };
+        sg.Mask |= bit;
+        var g = new Field.Grants();
+        var rsp = new ActivitySignInRsp { Status = StatusCode.Ok, Day = q.Day, RewardId = sg.Mask };
+        rsp.Rewards.AddRange(GiveAll(s, day.ActivitySignRewardItem.Select(i => ((uint)i.ItemID, (long)i.ItemNum)), g));
+        Log.Info($"ログインボーナス {q.ActivityId} {q.Day} 日目を受取");
+        return Field.WithPack(rsp, g, s);
+    }
+
+    /// <summary>Daily / pool rewards of a regular event (ActivityRegular → pool row with the achieve id).</summary>
+    public static List<IMessage> RegularReward(Store store, ActivityRegularRewardReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var act = ActivityRow(q.ActivityId);
+        var cfg = Regulars.Value.ActivityRegular.Datas.FirstOrDefault(r => r.ID == (act?.ActivityID is > 0 ? act.ActivityID : (int)q.ActivityId));
+        if (cfg == null) return new() { new ActivityRegularRewardRsp { Status = StatusCode.CfgNotFound, Param = q.Param, PoolType = q.PoolType } };
+        int pool = q.PoolType switch { 1 => cfg.DailyPoolID, 2 => cfg.RandomPoolID, 3 => cfg.PoolID, 4 => cfg.DailyRefreshPoolID, _ => cfg.DailyPoolID };
+        var item = Regulars.Value.ActivityRegularPool.Datas.FirstOrDefault(p => p.ID == pool)?.ActivityRegularPoolItem.FirstOrDefault(i => i.AchieveID == q.Param);
+        if (!x.Regular.TryGetValue(q.ActivityId, out var st)) x.Regular[q.ActivityId] = st = new RegularSave { Day = Today };
+        var taken = q.PoolType is 1 or 4 ? st.Daily : st.Pool;
+        if (item == null || taken.Contains(q.Param)) return new() { new ActivityRegularRewardRsp { Status = StatusCode.BadReq, Param = q.Param, PoolType = q.PoolType } };
+        taken.Add(q.Param);
+        var g = new Field.Grants();
+        var rsp = new ActivityRegularRewardRsp { Status = StatusCode.Ok, Param = q.Param, PoolType = q.PoolType };
+        rsp.Rewards.AddRange(GiveAll(s, item.ActivityRegularPoolRewardItem.Select(i => ((uint)i.ItemID, (long)i.ItemNum)), g));
+        return Field.WithPack(rsp, g, s);
+    }
+
+    static bool AchieveDone(PlayerSave s, uint achieveId)
+    {
+        if (!GameData.Achieves.TryGetValue((int)achieveId, out var a)) return false;
+        if (s.AchieveCounts.GetValueOrDefault(achieveId) >= Math.Max(1, a.CountParam)) return true;
+        return s.Quests.Any(qs => qs.Conds.Any(c => c.Id == achieveId && c.Status == (int)QuestStatus.Finish))
+            || s.Quests.Any(qs => qs.Conds.Any(c => c.Id == achieveId) && qs.Status != (int)QuestStatus.InProgress);
+    }
+
+    /// <summary>
+    /// Event missions (ActivityQuest). param = the day: every finished, untaken mission of that day is paid
+    /// (recording: day 2 paid 80100202 only). isProgress: param = progress reward index, needs the event points.
+    /// rewardId is the bit set of progress rewards taken.
+    /// </summary>
+    public static List<IMessage> QuestReward(Store store, ActivityQuestRewardReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var act = ActivityRow(q.ActivityId);
+        var cfg = Quests.Value.ActivityQuest.Datas.FirstOrDefault(r => r.ID == (act?.ActivityID is > 0 ? act.ActivityID : (int)q.ActivityId));
+        if (cfg == null) return new() { new ActivityQuestRewardRsp { Status = StatusCode.CfgNotFound, Param = q.Param, IsProgress = q.IsProgress } };
+        if (!x.Quest.TryGetValue(q.ActivityId, out var st)) x.Quest[q.ActivityId] = st = new ActQuestSave { OpenDay = 1 };
+        var g = new Field.Grants();
+        if (q.IsProgress)
+        {
+            var row = Quests.Value.ActivityQuestReward.Datas.FirstOrDefault(r => r.ID == cfg.ActivityQuestRewardID)?.ActivityQuestRewardItem.FirstOrDefault(i => i.Index == q.Param);
+            var bit = 1u << (int)q.Param;
+            if (row == null || (st.Progress & bit) != 0 || s.Items.GetValueOrDefault((uint)row.ConditionItemID) < row.ConditionItemNum)
+                return new() { new ActivityQuestRewardRsp { Status = StatusCode.BadReq, Param = q.Param, IsProgress = true, RewardId = st.Progress } };
+            st.Progress |= bit;
+            Field.Give(s, (uint)row.RewardItemID, row.RewardItemNum, g);
+        }
+        else
+        {
+            var due = cfg.ActivityQuestAchieveItems.Where(a => a.Days == q.Param && !st.Rewarded.Contains((uint)a.AchieveID) && AchieveDone(s, (uint)a.AchieveID)).ToList();
+            if (due.Count == 0) return new() { new ActivityQuestRewardRsp { Status = StatusCode.BadReq, Param = q.Param, RewardId = st.Progress } };
+            foreach (var a in due)
+            {
+                st.Rewarded.Add((uint)a.AchieveID);
+                foreach (var i in a.ActivityQuestItem) Field.Give(s, (uint)i.ItemID, i.ItemNum, g);
+            }
+        }
+        var rsp = new ActivityQuestRewardRsp { Status = StatusCode.Ok, Param = q.Param, IsProgress = q.IsProgress, RewardId = st.Progress };
+        rsp.Rewards.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s);
+    }
+
+    /// <summary>The event notices after log-in, built from the save (Profile.LoginNotices).</summary>
+    public static IMessage? ActivityNotice(Store store, string name)
+    {
+        var x = Ensure(store);
+        switch (name)
+        {
+            case nameof(BlessTreeNotice):
+                return Bless.Notice(store.Save);
+            case nameof(ActivitySignInDataNotice):
+            {
+                var n = new ActivitySignInDataNotice { Status = StatusCode.Ok };
+                foreach (var (id, sg) in x.Sign) n.Info.Add(new PlayerActivitySignIn { ActivityId = id, OpenTime = sg.Open, CloseTime = sg.Close, LoginDay = sg.LoginDay, RewardId = sg.Mask, InitTime = sg.Init });
+                return n;
+            }
+            case nameof(ActivityQuestDataNotice):
+            {
+                var n = new ActivityQuestDataNotice { Status = StatusCode.Ok };
+                foreach (var (id, q) in x.Quest)
+                {
+                    var i = new PlayerActivityQuest { ActivityId = id, OpenTime = q.Open, CloseTime = q.Close, ProgressReward = q.Progress, OpenDay = q.OpenDay };
+                    i.RewardAchieve.AddRange(q.Rewarded);
+                    n.Info.Add(i);
+                }
+                return n;
+            }
+            case nameof(ActivityRegularDataNotice):
+            {
+                var n = new ActivityRegularDataNotice { Status = StatusCode.Ok };
+                foreach (var (id, g) in x.Regular)
+                {
+                    var i = new PlayerActivityRegular { ActivityId = id, OpenTime = g.Open, CloseTime = g.Close };
+                    var act = ActivityRow(id);
+                    var cfg = Regulars.Value.ActivityRegular.Datas.FirstOrDefault(r => r.ID == (act?.ActivityID is > 0 ? act.ActivityID : (int)id));
+                    var daily = Regulars.Value.ActivityRegularPool.Datas.FirstOrDefault(p => p.ID == cfg?.DailyPoolID)?.ActivityRegularPoolItem.Select(p => (uint)p.AchieveID) ?? g.Daily;
+                    foreach (var a in daily.Union(g.Daily)) i.DailyAchieve.Add(new ActivityRegularAchieve { AchieveId = a, IsReward = g.Daily.Contains(a) });
+                    foreach (var a in g.Pool) i.PoolAchieve.Add(new ActivityRegularAchieve { AchieveId = a, IsReward = true });
+                    n.Info.Add(i);
+                }
+                return n;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Daily exchange: each exchange takes the next step's cost of item 124 (DailyTask: step = exchanges done today)
+    /// and gives one item 125; exchangeAll repeats while it can be paid.
+    /// </summary>
+    public static List<IMessage> DailyExchange(PlayerSave s, DailyTaskExchangeReq q)
+    {
+        var x = s.Ext;
+        if (x.DailyDay != Today) { x.DailyDay = Today; x.DailyConverted = 0; }
+        var g = new Field.Grants(); var used = new List<ItemDetail>();
+        int n = 0;
+        while (x.DailyConverted < DailySteps.Value.Count)
+        {
+            var step = DailySteps.Value[(int)x.DailyConverted];
+            if (!Account.Consume(s, (uint)step.CostItemID, step.CostItemNum, used)) break;
+            x.DailyConverted++; n++;
+            if (!q.ExchangeAll) break;
+        }
+        if (n == 0) return new() { new DailyTaskExchangeRsp { Status = StatusCode.ItemNotEnough, TodayConverted = x.DailyConverted } };
+        Field.Give(s, 125, n, g);
+        foreach (var c in used) g.Pack.Insert(0, c);
+        var rsp = new DailyTaskExchangeRsp { Status = StatusCode.Ok, TodayConverted = x.DailyConverted, ExchangeTimesLeft = (uint)Math.Max(0, DailySteps.Value.Count - (int)x.DailyConverted) };
+        rsp.Rewards.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ dispatch (探索派遣)
+    static PlayerExploreInfo ExplorePb(ExploreSave e)
+    {
+        var i = new PlayerExploreInfo { ExploreId = e.Id, Times = e.Times, StartTime = e.Start, IsQuickFinish = e.Quick, CollectReward = e.CollectReward };
+        i.CollectItemId.AddRange(e.Items);
+        return i;
+    }
+
+    public static List<IMessage> ExploreInit(Store store)
+    {
+        var rsp = new ExploreInitRsp { Status = StatusCode.Ok };
+        foreach (var e in Ensure(store).Explores.Values.OrderBy(e => e.Id)) rsp.Explore.Add(ExplorePb(e));
+        return new() { rsp };
+    }
+
+    /// <summary>Start a dispatch: the area's level / item conditions; it lists the area's reward items.</summary>
+    public static List<IMessage> ExploreStart(Store store, ExploreReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        if (q.IsActivity || !ExploreAreas.Value.TryGetValue((int)q.ExploreId, out var area)) return new() { new ExploreRsp { Status = StatusCode.CfgNotFound, IsActivity = q.IsActivity } };
+        if (x.Explores.TryGetValue(q.ExploreId, out var cur) && cur.Start > 0) return new() { new ExploreRsp { Status = StatusCode.ExploreNumLimit } };
+        if (area.NeedPlayerLevel > 0 && s.Level < area.NeedPlayerLevel) return new() { new ExploreRsp { Status = StatusCode.PlayerLevelLimit } };
+        var used = new List<ItemDetail>();
+        if (area.NeedItem != 0 && !Account.Consume(s, (uint)area.NeedItem, area.NeedItemCount, used)) return new() { new ExploreRsp { Status = StatusCode.ItemNotEnough } };
+        var e = x.Explores[q.ExploreId] = new ExploreSave
+        {
+            Id = q.ExploreId, Start = Commerce.NowMs(s), Times = (cur?.Times ?? 0) + 1, CollectReward = true,
+            Items = area.ExploreAreaItem.Select(i => (uint)i.RewarItemID).Where(i => i != 0).ToList(),
+        };
+        var g = new Field.Grants(); g.Pack.AddRange(used);
+        Log.Info($"探索派遣 {q.ExploreId} を開始（{area.NeedTime / 60} 分）");
+        return Field.WithPack(new ExploreRsp { Status = StatusCode.Ok, Explore = ExplorePb(e) }, g, s, Account.Progress(s, EAchieveCondition.ExploreNum, 0));
+    }
+
+    public static List<IMessage> ExploreCancel(Store store, ExploreCancelReq q)
+    {
+        var x = Ensure(store);
+        if (!x.Explores.TryGetValue(q.ExploreId, out var e) || e.Start == 0) return new() { new ExploreCancelRsp { Status = StatusCode.BadReq, ExploreId = q.ExploreId } };
+        e.Start = 0; e.Quick = false;
+        return new() { new ExploreCancelRsp { Status = StatusCode.Ok, ExploreId = q.ExploreId, Explore = ExplorePb(e) } };
+    }
+
+    public static List<IMessage> ExploreQuick(Store store, ExploreQuickFinishReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        if (!x.Explores.TryGetValue(q.ExploreId, out var e) || e.Start == 0 || !ExploreAreas.Value.TryGetValue((int)q.ExploreId, out var area))
+            return new() { new ExploreQuickFinishRsp { Status = StatusCode.BadReq } };
+        var used = new List<ItemDetail>();
+        if (!Finished(s, e, area) && area.QuickNeedItem != 0 && !Account.Consume(s, (uint)area.QuickNeedItem, area.QuickNeedItemCount, used))
+            return new() { new ExploreQuickFinishRsp { Status = StatusCode.ItemNotEnough } };
+        e.Quick = true;
+        var g = new Field.Grants(); g.Pack.AddRange(used);
+        return Field.WithPack(new ExploreQuickFinishRsp { Status = StatusCode.Ok, Explore = ExplorePb(e) }, g, s);
+    }
+
+    static bool Finished(PlayerSave s, ExploreSave e, M.ExploreAreaConfigure area) => e.Quick || Commerce.NowMs(s) >= e.Start + area.NeedTime * 1000L;
+
+    /// <summary>
+    /// Rewards of a finished dispatch. The tables list only which items; the amounts are not recorded yet, so
+    /// each listed item gives one per 10 minutes of the area's time (an estimate, 仕様書 §31).
+    /// </summary>
+    public static List<IMessage> ExploreReward(Store store, uint exploreId, bool collect)
+    {
+        var s = store.Save; var x = Ensure(store);
+        IMessage Fail(StatusCode c) => collect ? new ExploreCollectRewardRsp { Status = c, ExploreId = exploreId } : new ExploreRewardRsp { Status = c, ExploreId = exploreId };
+        if (!x.Explores.TryGetValue(exploreId, out var e) || e.Start == 0 || !ExploreAreas.Value.TryGetValue((int)exploreId, out var area)) return new() { Fail(StatusCode.BadReq) };
+        if (!Finished(s, e, area)) return new() { Fail(StatusCode.BadReq) };
+        var g = new Field.Grants();
+        var each = Math.Max(1, area.NeedTime / 600);
+        foreach (var i in e.Items) Field.Give(s, i, each, g);
+        e.Start = 0; e.Quick = false;
+        IMessage rsp;
+        if (collect) { var r = new ExploreCollectRewardRsp { Status = StatusCode.Ok, ExploreId = exploreId, Explore = ExplorePb(e) }; r.RewardItem.AddRange(g.Shown); rsp = r; }
+        else { var r = new ExploreRewardRsp { Status = StatusCode.Ok, ExploreId = exploreId, Explore = ExplorePb(e) }; r.RewardItem.AddRange(g.Shown); rsp = r; }
+        Log.Info($"探索派遣 {exploreId} の報酬を受取");
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ mail
+    static MailBriefData MailPb(MailSave m)
+    {
+        var d = Account.FromB64<MailBriefData>(m.Raw) ?? new MailBriefData();
+        d.MailState = (MailState)m.State;
+        return d;
+    }
+
+    static bool HasAttachment(MailBriefData d) => d.Reward.Count > 0 || d.Items.Count > 0;
+
+    public static List<IMessage> GetMails(Store store)
+    {
+        var rsp = new GetMailsRsp { Status = StatusCode.Ok };
+        foreach (var m in Ensure(store).Mails) rsp.Mails.Add(MailPb(m));
+        return new() { rsp };
+    }
+
+    /// <summary>Read / take attachments / delete read mail. Attachments are given once (state CLAIMED).</summary>
+    public static List<IMessage> OperateMails(Store store, OperateMailsReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var rsp = new OperateMailsRsp { Status = StatusCode.Ok, OperateType = q.OperateType };
+        var g = new Field.Grants();
+        var targets = x.Mails.Where(m => q.MailId == 0 || MailPb(m).MailId == q.MailId).ToList();
+        if (q.MailId != 0 && targets.Count == 0) return new() { new OperateMailsRsp { Status = StatusCode.BadReq, OperateType = q.OperateType } };
+        foreach (var m in targets)
+        {
+            var d = MailPb(m);
+            switch (q.OperateType)
+            {
+                case MailOperateType.Read:
+                    if (m.State == (int)MailState.Unread) m.State = (int)(HasAttachment(d) ? MailState.Unclaim : MailState.Readed);
+                    rsp.Mails.Add(MailPb(m));
+                    break;
+                case MailOperateType.Claim:
+                case MailOperateType.ClaimAll:
+                    if (m.State == (int)MailState.Claimed || !HasAttachment(d)) break;
+                    foreach (var r in d.Reward)
+                    {
+                        var id = r.MainItem?.ItemId ?? 0;
+                        long n = r.MainItem?.BaseItem?.Num ?? 1;
+                        Field.Give(s, id, Math.Max(1, n), g);
+                    }
+                    foreach (var b in d.Items) Field.Give(s, b.ItemId, Math.Max(1, b.Num), g);
+                    m.State = (int)MailState.Claimed;
+                    rsp.Mails.Add(MailPb(m));
+                    break;
+                case MailOperateType.DeleteAllReaded:
+                    if (m.State == (int)MailState.Readed || m.State == (int)MailState.Claimed) { x.Mails.Remove(m); rsp.DeletedMailIds.Add(d.MailId); }
+                    break;
+            }
+        }
+        rsp.ClaimResult.AddRange(g.Shown);
+        if (g.Any) Log.Info($"メールの添付を受取: {g.Shown.Count} 件");
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ garden: layouts, placed characters, camp fires
+    public static List<IMessage> SchemeList(Store store)
+    {
+        var x = Ensure(store);
+        foreach (var id in new uint[] { 0, 1 }) if (!x.Schemes.ContainsKey(id)) x.Schemes[id] = new SchemeSave();
+        var rsp = new GardenFurnitureSchemeRsp { Status = StatusCode.Ok };
+        foreach (var (id, sc) in x.Schemes) rsp.Schemes[id] = sc.Name;
+        return new() { rsp };
+    }
+
+    public static List<IMessage> SchemeSaveCurrent(Store store, GardenFurnitureSaveReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        if (!x.Schemes.TryGetValue(q.SchemeId, out var sc)) x.Schemes[q.SchemeId] = sc = new SchemeSave();
+        sc.Furniture = s.MyFurniture.Select(f => new FurnitureSave { Id = f.Id, ItemId = f.ItemId, Pos = f.Pos, Rot = f.Rot, Layer = f.Layer }).ToList();
+        Log.Info($"ガーデンの配置案 {q.SchemeId} を保存（家具 {sc.Furniture.Count} 個）");
+        return new() { new GardenFurnitureSaveRsp { Status = StatusCode.Ok } };
+    }
+
+    public static List<IMessage> SchemeFurniture(Store store, GardenSchemeFurnitureListReq q)
+    {
+        var rsp = new GardenSchemeFurnitureListRsp { Status = StatusCode.Ok, SchemeId = q.SchemeId };
+        if (Ensure(store).Schemes.TryGetValue(q.SchemeId, out var sc)) rsp.FurnitureItemId.AddRange(sc.Furniture.Select(f => f.ItemId));
+        return new() { rsp };
+    }
+
+    /// <summary>Apply a saved layout in the own channel: the current furniture is removed, the layout's is placed (as far as owned).</summary>
+    public static List<IMessage> SchemeApply(Store store, GardenFurnitureApplySchemeReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        if (!Garden.IsMyChannel(s, s.ChannelId) || !x.Schemes.TryGetValue(q.SchemeId, out var sc))
+            return new() { new GardenFurnitureApplySchemeRsp { Status = StatusCode.BadReq, SchemeId = q.SchemeId } };
+        var o = new List<IMessage> { new GardenFurnitureApplySchemeRsp { Status = StatusCode.Ok, SchemeId = q.SchemeId } };
+        foreach (var f in s.MyFurniture) o.Add(new SceneGardenFurnitureRemoveNotice { Status = StatusCode.Ok, FurnitureId = f.Id, ItemId = f.ItemId });
+        s.MyFurniture = new();
+        foreach (var f in sc.Furniture)
+        {
+            var owned = s.Items.GetValueOrDefault(f.ItemId);
+            if (owned > 0 && s.MyFurniture.Count(y => y.ItemId == f.ItemId) >= owned) continue;
+            var nf = new FurnitureSave { Id = f.Id, ItemId = f.ItemId, Pos = f.Pos, Rot = f.Rot, Layer = f.Layer };
+            s.MyFurniture.Add(nf);
+            o.Add(new SceneGardenFurnitureUpdateNotice { Status = StatusCode.Ok, FurnitureInfo = Account.FurniturePb(nf) });
+        }
+        Log.Info($"ガーデンの配置案 {q.SchemeId} を適用（家具 {s.MyFurniture.Count} 個）");
+        return o;
+    }
+
+    public static List<IMessage> SchemeName(Store store, GardenFurnitureSchemeSetNameReq q)
+    {
+        var x = Ensure(store);
+        if (!x.Schemes.TryGetValue(q.SchemeId, out var sc)) x.Schemes[q.SchemeId] = sc = new SchemeSave();
+        sc.Name = q.Name ?? "";
+        return new() { new GardenFurnitureSchemeSetNameRsp { Status = StatusCode.Ok, SchemeId = q.SchemeId, Name = sc.Name } };
+    }
+
+    public static IEnumerable<ScenePlacedCharacter> PlacedCharacters(PlayerSave s)
+    {
+        foreach (var (id, p) in s.Ext.Placed)
+        {
+            var c = s.Characters.FirstOrDefault(x => x.Id == id);
+            if (c == null) continue;
+            yield return new ScenePlacedCharacter { CharacterId = id, FurnitureId = p.Furniture, SeatId = p.Seat, OutfitPreset = Account.SceneOutfitOf(s, c) };
+        }
+    }
+
+    public static List<IMessage> PlaceCharacter(Store store, GardenPlaceCharacterReq q)
+    {
+        var s = store.Save; var x = Ensure(store);
+        var rsp = new GardenPlaceCharacterRsp { CharacterId = q.CharacterId, FurnitureId = q.FurnitureId, SeatId = q.SeatId, IsRemove = q.IsRemove };
+        if (q.IsRemove)
+        {
+            if (!x.Placed.Remove(q.CharacterId)) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
+            rsp.Status = StatusCode.Ok;
+            return new() { rsp, new GardenPlaceCharacterNotice { Status = StatusCode.Ok, RemoveCharacterId = q.CharacterId } };
+        }
+        var c = s.Characters.FirstOrDefault(y => y.Id == q.CharacterId);
+        if (c == null || !s.MyFurniture.Any(f => f.Id == q.FurnitureId)) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
+        // a seat holds one character
+        foreach (var other in x.Placed.Where(p => p.Value.Furniture == q.FurnitureId && p.Value.Seat == q.SeatId && p.Key != q.CharacterId).Select(p => p.Key).ToList()) x.Placed.Remove(other);
+        x.Placed[q.CharacterId] = new PlacedSave { Furniture = q.FurnitureId, Seat = q.SeatId };
+        rsp.Status = StatusCode.Ok;
+        var n = new GardenPlaceCharacterNotice { Status = StatusCode.Ok, Character = new ScenePlacedCharacter { CharacterId = c.Id, FurnitureId = q.FurnitureId, SeatId = q.SeatId, OutfitPreset = Account.SceneOutfitOf(s, c) } };
+        return new() { n, rsp };
+    }
+
+    public const uint CampFireItem = 2050; // recording: one 2050 used per camp fire
+
+    public static IEnumerable<CampFire> CampFires(PlayerSave s) =>
+        s.Ext.CampFires.Where(f => f.Scene == s.SceneId).Select(f => new CampFire { Id = f.Id, PlayerId = s.UserId, Pos = Account.ToPb(f.Pos), Rot = Account.ToPb(f.Rot), PlaceTime = f.Time, ActionId = f.Action });
+
+    /// <summary>One camp fire per player: a new one replaces the previous.</summary>
+    public static List<IMessage> PlaceCampFire(PlayerSave s, PlaceCampFireReq q)
+    {
+        var x = s.Ext;
+        var used = new List<ItemDetail>();
+        if (s.Items.GetValueOrDefault(CampFireItem) > 0) Account.Consume(s, CampFireItem, 1, used);
+        var o = new List<IMessage>();
+        if (x.CampFires.Count > 0)
+        {
+            var rn = new RemoveCampFireNotice { Status = StatusCode.Ok };
+            rn.CampFireId.AddRange(x.CampFires.Where(f => f.Scene == s.SceneId).Select(f => f.Id));
+            if (rn.CampFireId.Count > 0) o.Add(rn);
+            x.CampFires.Clear();
+        }
+        var fire = new CampFireSave { Id = ++x.NextCampFire, Scene = s.SceneId, Pos = Account.FromPb(q.Pos), Rot = Account.FromPb(q.Rot), Time = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Action = q.ActionId };
+        x.CampFires.Add(fire);
+        var g = new Field.Grants(); g.Pack.AddRange(used);
+        var res = Field.WithPack(new PlaceCampFireRsp { Status = StatusCode.Ok }, g, s);
+        var n = new PlaceCampFireNotice { Status = StatusCode.Ok };
+        n.CampFires.AddRange(CampFires(s));
+        res.InsertRange(1, o);
+        res.Add(n);
+        return res;
+    }
+
+    public static List<IMessage> RemoveCampFire(PlayerSave s, RemoveCampFireReq q)
+    {
+        if (s.Ext.CampFires.RemoveAll(f => f.Id == q.CampFireId) == 0) return new() { new RemoveCampFireRsp { Status = StatusCode.BadReq } };
+        var n = new RemoveCampFireNotice { Status = StatusCode.Ok }; n.CampFireId.Add(q.CampFireId);
+        return new() { new RemoveCampFireRsp { Status = StatusCode.Ok }, n };
+    }
+
+    // ------------------------------------------------------------ outfit dyeing
+    /// <summary>Choosing a colourant shows its colour picture (pictureId 2 and 64 values in the recording; generated here).</summary>
+    public static List<IMessage> ColorantSelect(PlayerSave s, OutfitColorantSelectReq q)
+    {
+        if (!s.Outfits.Contains(q.OutfitId) || s.Items.GetValueOrDefault(q.ColorantItemId) <= 0) return new() { new OutfitColorantSelectRsp { Status = StatusCode.BadReq } };
+        s.Ext.Colorant[q.OutfitId] = q.ColorantItemId;
+        var p = new OutfitDyeParam { PictureId = 2 };
+        for (int i = 0; i < 64; i++) p.Params.Add(Math.Round(Random.Shared.NextDouble() * 2 - 1, 2));
+        return new() { new OutfitColorantSelectRsp { Status = StatusCode.Ok, Param = p } };
+    }
+
+    /// <summary>Dye one part: one of the chosen colourant is used and a colour is rolled (or the colour asked for).</summary>
+    public static List<IMessage> Dye(PlayerSave s, OutfitDyeReq q)
+    {
+        var x = s.Ext;
+        if (!s.Outfits.Contains(q.OutfitId) || !x.Colorant.TryGetValue(q.OutfitId, out var colorant)) return new() { new OutfitDyeRsp { Status = StatusCode.BadReq, OutfitId = q.OutfitId } };
+        var used = new List<ItemDetail>();
+        if (!Account.Consume(s, colorant, 1, used)) return new() { new OutfitDyeRsp { Status = StatusCode.ItemNotEnough, OutfitId = q.OutfitId } };
+        var pos = q.Pos != 0 ? q.Pos : Math.Max(1u, q.AddRateColorIndex);
+        var c = q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0
+            ? new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue }
+            : new ColorSave { Pos = pos, R = (uint)Random.Shared.Next(256), G = (uint)Random.Shared.Next(256), B = (uint)Random.Shared.Next(256) };
+        x.PendingDye[$"{q.OutfitId}:{q.SchemeIndex}"] = c;
+        x.DyeCount++;
+        var g = new Field.Grants(); g.Pack.AddRange(used);
+        return Field.WithPack(new OutfitDyeRsp { Status = StatusCode.Ok, OutfitId = q.OutfitId, PosColor = c.Pb(), TotalGuaranteeDyeNum = x.DyeCount }, g, s);
+    }
+
+    /// <summary>Keep the rolled colour in the outfit's scheme (shown in the bag and on the character).</summary>
+    public static List<IMessage> DyeSave(PlayerSave s, OutFitDyeSaveReq q)
+    {
+        var x = s.Ext;
+        var key = $"{q.OutfitId}:{q.SchemeIndex}";
+        if (!x.PendingDye.Remove(key, out var c)) return new() { new OutFitDyeSaveRsp { Status = StatusCode.Ok, SchemeIndex = q.SchemeIndex } };
+        // 破棄 (isSaveDyeResult false): drop the rolled colour only. The live server answered OK with nothing else
+        // (recording 2026-12-03); ≤ 2.19 saved it anyway and the outfit kept the discarded colour (investigation 2026-12-05).
+        if (!q.IsSaveDyeResult)
+        {
+            Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色結果を破棄");
+            return new() { new OutFitDyeSaveRsp { Status = StatusCode.Ok } };
+        }
+        if (!x.Dyes.TryGetValue(key, out var l)) x.Dyes[key] = l = new();
+        l.RemoveAll(y => y.Pos == c.Pos);
+        l.Add(c);
+        var item = Account.OutfitDetail(q.OutfitId, s);
+        var rsp = new OutFitDyeSaveRsp { Status = StatusCode.Ok, SchemeIndex = q.SchemeIndex, PosColor = c.Pb(), IsSaveDyeResult = q.IsSaveDyeResult };
+        rsp.Items.Add(item);
+        Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色を保存");
+        return new() { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
+    }
+
+    /// <summary>Colours saved for an outfit's scheme.</summary>
+    public static IEnumerable<PosColor> DyeColors(PlayerSave s, uint outfit, uint scheme) =>
+        s.Ext.Dyes.TryGetValue($"{outfit}:{scheme}", out var l) ? l.OrderBy(c => c.Pos).Select(c => c.Pb()) : Enumerable.Empty<PosColor>();
+
+    public static IEnumerable<uint> DyeSchemes(PlayerSave s, uint outfit) =>
+        s.Ext.Dyes.Keys.Where(k => k.StartsWith(outfit + ":")).Select(k => uint.Parse(k[(k.IndexOf(':') + 1)..]));
+}
+
+// ------------------------------------------------------------ save types
+public sealed class ExtraSave
+{
+    /// <summary>Set once the recorded starting state was taken (a new account: nothing to take).</summary>
+    public bool Seeded { get; set; }
+    public Dictionary<uint, CharAchSave> CharAch { get; set; } = new();
+    public HashSet<uint> PosterRewarded { get; set; } = new();
+    public bool PosterSeeded { get; set; }
+    public List<uint> WorldLevels { get; set; } = new();
+    public Dictionary<uint, SignSave> Sign { get; set; } = new();
+    public Dictionary<uint, ActQuestSave> Quest { get; set; } = new();
+    public Dictionary<uint, RegularSave> Regular { get; set; } = new();
+    public string DailyDay { get; set; } = "";
+    public uint DailyConverted { get; set; }
+    public List<MailSave> Mails { get; set; } = new();
+    public uint NextMailId { get; set; } = 1;
+    public Dictionary<uint, ExploreSave> Explores { get; set; } = new();
+    public Dictionary<uint, SchemeSave> Schemes { get; set; } = new();
+    public Dictionary<uint, PlacedSave> Placed { get; set; } = new();
+    public List<CampFireSave> CampFires { get; set; } = new();
+    public uint NextCampFire { get; set; }
+    /// <summary>Saved dye colours: "outfit:scheme" -> colours by part.</summary>
+    public Dictionary<string, List<ColorSave>> Dyes { get; set; } = new();
+    public uint DyeCount { get; set; }
+    /// <summary>ラプラスツリー (Laplace.cs): pages by scene, collection achievements counted / rewarded.</summary>
+    public bool BadgeSeeded { get; set; }
+    public bool BlessSeeded { get; set; }
+    /// <summary>祈願の木: defId -> opened nodes (BoxID).</summary>
+    public Dictionary<uint, HashSet<uint>> Bless { get; set; } = new();
+    /// <summary>GamePlayReward ids given directly (no box): story rewards such as 1003, once per account.</summary>
+    public HashSet<uint> GamePlayRewarded { get; set; } = new();
+    public Dictionary<uint, BadgePageSave> Badge { get; set; } = new();
+    public Dictionary<uint, long> BadgeCounts { get; set; } = new();
+    public HashSet<uint> BadgeAchRewarded { get; set; } = new();
+    /// <summary>探索バッグ: what was picked up in the field and not brought back yet.</summary>
+    public List<TempSlot> Temp { get; set; } = new();
+    [JsonIgnore] public Dictionary<uint, uint> Colorant { get; set; } = new();
+    [JsonIgnore] public Dictionary<string, ColorSave> PendingDye { get; set; } = new();
+}
+
+public sealed class CharAchSave
+{
+    public Dictionary<uint, long> Counts { get; set; } = new();
+    public HashSet<uint> RewardedIds { get; set; } = new();
+    public HashSet<uint> RewardedIndex { get; set; } = new();
+    public bool Payment { get; set; }
+}
+
+public sealed class SignSave
+{
+    public uint LoginDay { get; set; }
+    public uint Mask { get; set; }
+    public long Open { get; set; }
+    public long Close { get; set; }
+    public long Init { get; set; }
+    /// <summary>Day (yyyyMMdd, 05:00) of the last log-in counted.</summary>
+    public string Day { get; set; } = "";
+}
+
+public sealed class ActQuestSave
+{
+    public long Open { get; set; }
+    public long Close { get; set; }
+    public uint Progress { get; set; }
+    public HashSet<uint> Rewarded { get; set; } = new();
+    public uint OpenDay { get; set; }
+}
+
+public sealed class RegularSave
+{
+    public long Open { get; set; }
+    public long Close { get; set; }
+    public HashSet<uint> Daily { get; set; } = new();
+    public HashSet<uint> Pool { get; set; } = new();
+    public string Day { get; set; } = "";
+}
+
+public sealed class MailSave
+{
+    /// <summary>The mail as recorded (pb.MailBriefData, base64); the state is kept apart.</summary>
+    public string Raw { get; set; } = "";
+    public int State { get; set; }
+}
+
+public sealed class ExploreSave
+{
+    public uint Id { get; set; }
+    public uint Times { get; set; }
+    /// <summary>Start (Unix ms); 0 = not running.</summary>
+    public long Start { get; set; }
+    public bool Quick { get; set; }
+    public bool CollectReward { get; set; }
+    public List<uint> Items { get; set; } = new();
+
+    public static ExploreSave Of(PlayerExploreInfo e) => new()
+    {
+        Id = e.ExploreId, Times = e.Times, Start = e.StartTime, Quick = e.IsQuickFinish, CollectReward = e.CollectReward, Items = e.CollectItemId.ToList(),
+    };
+}
+
+public sealed class SchemeSave
+{
+    public string Name { get; set; } = "";
+    public List<FurnitureSave> Furniture { get; set; } = new();
+}
+
+public sealed class PlacedSave
+{
+    public long Furniture { get; set; }
+    public int Seat { get; set; }
+}
+
+public sealed class CampFireSave
+{
+    public uint Id { get; set; }
+    public uint Scene { get; set; }
+    public Vec3? Pos { get; set; }
+    public Vec3? Rot { get; set; }
+    public long Time { get; set; }
+    public uint Action { get; set; }
+}
+
+public sealed class ColorSave
+{
+    public uint Pos { get; set; }
+    public uint R { get; set; }
+    public uint G { get; set; }
+    public uint B { get; set; }
+    public PosColor Pb() => new() { Pos = Pos, Red = R, Green = G, Blue = B };
+}

@@ -128,6 +128,14 @@ public static class Field
         return raw.ToDictionary(k => uint.Parse(k.Key), k => k.Value.GroupBy(x => x[0]).ToDictionary(g => g.Key, g => g.First()[1]));
     });
 
+    /// <summary>Chests inside dungeons (異変フィールド etc.): dungeon -> (index, box id) from ScenesConfigAsset.Dungeons.</summary>
+    static readonly Lazy<Dictionary<uint, Dictionary<uint, uint>>> DungeonBoxes = new(() =>
+    {
+        using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("dungeon_boxes.json")!;
+        var raw = JsonSerializer.Deserialize<Dictionary<string, List<uint[]>>>(st)!;
+        return raw.ToDictionary(k => uint.Parse(k.Key), k => k.Value.GroupBy(x => x[0]).ToDictionary(g => g.Key, g => g.First()[1]));
+    });
+
     static readonly Lazy<M.AllTreasureBoxDatas> BoxTables = new(() => GameData.LoadTable<M.AllTreasureBoxDatas>("TreasureBox"));
     static readonly Lazy<Dictionary<int, List<int>>> BoxRefresh = new(() =>
         BoxTables.Value.CollectionTreasureBox.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().RefreshTime.ToList()));
@@ -165,6 +173,15 @@ public static class Field
     static readonly Lazy<M.AllGatherDatas> GatherTables = new(() => GameData.LoadTable<M.AllGatherDatas>("Gather"));
     static readonly Lazy<Dictionary<int, M.GatherRewardConfigure>> GatherRewards = new(() =>
         GatherTables.Value.GatherReward.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First()));
+    /// <summary>ロータ: GatherReward id -> the MainCityGather periods (Time 1…16) it belongs to.</summary>
+    static readonly Lazy<Dictionary<int, HashSet<int>>> MainCityPeriods = new(() =>
+    {
+        var d = new Dictionary<int, HashSet<int>>();
+        foreach (var m in GatherTables.Value.MainCityGather.Datas)
+            foreach (var t in m.GatherRewardGroupWithTime)
+                (d.TryGetValue(t.GatherRewardID, out var h) ? h : d[t.GatherRewardID] = new()).Add(t.Time);
+        return d;
+    });
     /// <summary>GatherReward id -> (gather group id, weapon type).</summary>
     static readonly Lazy<Dictionary<int, (uint Group, int WeaponType)>> GatherNodes = new(() =>
     {
@@ -189,16 +206,26 @@ public static class Field
         public bool Any => Shown.Count > 0;
     }
 
+    /// <summary>Give a chest / drop entry: a rolled weapon / module keeps the stats shown when it was opened.</summary>
+    public static void Give(PlayerSave s, ItemCount c, Grants g)
+    {
+        Account.Rolled = c.Raw;
+        try { Give(s, c.Id, c.Num, g); } finally { Account.Rolled = null; }
+    }
+
     public static void Give(PlayerSave s, uint id, long num, Grants g)
     {
         if (id == 0 || num <= 0) return;
         int before = g.Pack.Count;
+        var had = new Dictionary<uint, long>(s.Items);
         Account.Grant(s, id, num, g.Pack);
         if (id == Account.ExpItem) { g.Shown.Add(Account.BaseDetail(id, num)); return; }
         foreach (var d in g.Pack.Skip(before))
         {
             var c = d.Clone();
-            if (c.MainItem?.BaseItem != null) c.MainItem.BaseItem.Num = c.MainItem.ItemId == id ? num : c.MainItem.BaseItem.Num;
+            // shown = amount given (a conversion, e.g. a duplicate character -> material, gives the difference)
+            if (c.MainItem?.BaseItem != null)
+                c.MainItem.BaseItem.Num = c.MainItem.ItemId == id ? num : Math.Max(0, c.MainItem.BaseItem.Num - had.GetValueOrDefault(c.MainItem.ItemId));
             g.Shown.Add(c);
         }
     }
@@ -216,6 +243,7 @@ public static class Field
             foreach (var it in items.RewardItemPoolGroup)
             {
                 if (it.ItemID == 0) continue;
+                if (items.RewardItemPoolGroup.Count > 1 && Locked(s, it.ItemID)) continue; // fixed-chest weapon not obtained yet
                 if (it.MinLevelLimit > 0 && s.Level < it.MinLevelLimit) continue;
                 if (it.MaxLevelLimit > 0 && s.Level > it.MaxLevelLimit) continue;
                 var lo = Math.Max(1, Math.Min(it.ItemMinCount, Math.Max(it.ItemMinCount, it.ItemMaxCount)));
@@ -237,11 +265,21 @@ public static class Field
         return d;
     }
 
+    /// <summary>A chest / drop entry as the live server shows it before pickup: rolled weapons / modules with their stats.</summary>
+    static ItemDetail Shown(ItemCount c)
+    {
+        if (c.Raw != null && Account.FromB64<WeaponInstance>(c.Raw) is { WeaponId: not 0 } w && w.WeaponId == c.Id)
+            return new ItemDetail { ExtraQuality = (uint)Math.Max(0, GameData.Quality((int)c.Id)), MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Weapon, Weapon = w } };
+        if (c.Raw != null && Account.FromB64<ArmorInstance>(c.Raw) is { ArmorId: not 0 } a && a.ArmorId == c.Id)
+            return new ItemDetail { ExtraQuality = (uint)Math.Max(0, GameData.Quality((int)c.Id)), MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Armor, Armor = a } };
+        return Shown(c.Id, c.Num);
+    }
+
     internal static List<IMessage> WithPack(IMessage rsp, Grants g, PlayerSave s, IEnumerable<QuestSave>? quests = null)
     {
         var o = new List<IMessage> { rsp };
         if (g.Pack.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(g.Pack.Where(x => x.MainItem?.ItemId != Account.ExpItem)); if (pack.Items.Count > 0) o.Add(pack); }
-        var q = (quests ?? Enumerable.Empty<QuestSave>()).Concat(ItemQuests(s, g)).DistinctBy(x => x.Id).ToList();
+        var q = (quests ?? Enumerable.Empty<QuestSave>()).Concat(ItemQuests(s, g)).Distinct().ToList(); // by reference: abyss quests all have id 0
         if (q.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var x in q) n.Quests.Add(Account.QuestPb(x)); o.Add(n); }
         return o;
     }
@@ -255,7 +293,7 @@ public static class Field
             var id = d.MainItem?.ItemId ?? 0; if (id == 0) continue;
             var n = (uint)Math.Max(1, d.MainItem?.BaseItem?.Num ?? 1);
             changed.AddRange(Account.Progress(s, EAchieveCondition.GetItem, id, n, requireParam: true));
-            changed.AddRange(Account.ProgressSet(s, EAchieveCondition.ItemNum, id, (uint)Math.Min(uint.MaxValue, s.Items.GetValueOrDefault(id))));
+            changed.AddRange(Account.ProgressSet(s, EAchieveCondition.ItemNum, id, (uint)Math.Min(uint.MaxValue, Account.Have(s, id))));
         }
         return changed;
     }
@@ -270,7 +308,7 @@ public static class Field
             ulong v = (EAchieveCondition)a.NewAchieveCondition switch
             {
                 EAchieveCondition.AreaUlockNum => (ulong)s.Field.Areas.Count(x => x.Value.Rewarded && (p == 0 || x.Value.SceneId == p)),
-                EAchieveCondition.ItemNum => (ulong)Math.Max(0, s.Items.GetValueOrDefault(p)),
+                EAchieveCondition.ItemNum => (ulong)Math.Max(0, Account.Have(s, p)),
                 EAchieveCondition.DeliveryPointNum => (ulong)s.Field.Flags.Count,
                 EAchieveCondition.ManualIdnum => p != 0 && s.Field.Flags.ContainsKey(p) ? 1UL : 0,
                 EAchieveCondition.ActivationArea => p != 0 ? (s.Field.Areas.TryGetValue(p, out var ar) && ar.Rewarded ? 1UL : 0) : (ulong)s.Field.Areas.Count(x => x.Value.Rewarded),
@@ -358,7 +396,7 @@ public static class Field
         var lv = info.Levels.FirstOrDefault(x => x.Level == level);
         if (lv.MissionPool == 0 || !AreaMissions.Value.TryGetValue(lv.MissionPool, out var conds)) return o;
         foreach (var c in conds)
-            o.Add(new Achieve { AchieveId = (uint)c, Count = AchieveCount(s, areaId, c) });
+            o.Add(new Achieve { AchieveId = (uint)c, Count = Math.Max(AchieveCount(s, areaId, c), s.AreaAchieveRecorded.GetValueOrDefault((uint)c)) });
         return o;
     }
 
@@ -533,6 +571,17 @@ public static class Field
         }
     }
 
+    /// <summary>DungeonEnterRsp.treasureBoxes: every chest of the dungeon, opened ones as opened (live server lists them all).</summary>
+    internal static IEnumerable<TreasureBoxData> DungeonBoxList(PlayerSave s, uint dungeon)
+    {
+        if (!DungeonBoxes.Value.TryGetValue(dungeon, out var boxes)) yield break;
+        foreach (var (index, boxId) in boxes.OrderBy(x => x.Key))
+        {
+            if (s.Field.Boxes.TryGetValue(BoxKey(dungeon, index, TreasureBoxLocType.Dungeon), out var b)) { yield return BoxPb(index, b); continue; }
+            yield return new TreasureBoxData { Index = index, BoxId = boxId, Type = (ETreasureBoxType)BoxTypes.Value.GetValueOrDefault((int)boxId, 1) };
+        }
+    }
+
     static TreasureBoxData BoxPb(uint index, BoxSave b)
     {
         var d = new TreasureBoxData
@@ -545,12 +594,135 @@ public static class Field
     }
 
     /// <summary>
-    /// Chest contents. Tutorial / reference chests are fixed. The live server's tables for other chests are
-    /// not in the client, so: one-time chests give 100 コイン + 5 無償晶石, refreshing chests 10 コイン.
+    /// Reward pool of a chest. The client has no column for it, but the pool ids follow the box ids (2026-12-05,
+    /// checked against all 6 chests of 異変フィールド 21111 in the recording of 2026-12-03):
+    ///   * 2 DDDDD T NN (dungeon chest, T = kind)       -> 30 W DD (T+4) NN   (221111201 -> 3021161 汎用・治癒)
+    ///   * 2 W 11 DD 01 (big chest of 異変フィールド DD)  -> 30 W DD 21         (22111101 -> 3021121)
+    ///   * 2 W 11 DD 02 (fixed chest: map or weapon)    -> 3000 (W-1) DD      (22111102 -> 3000111 ラブレター;
+    ///     even DD = the minimap items of the field, e.g. 3000002 ファイルマップ)
+    ///   * 5 DDDD T NN  (world 5 dungeon chest)         -> 30 5 DD (T+4) NN
+    ///   * 1 0S NNN     (one-time red chest of field S) -> 160S NNN           (101001 -> pool 1601001 = マジカルロッド 1403303)
+    ///   * 1 0S NN      (refreshing field chest)        -> 10 S 2 NN 1 (or ..0)
+    /// 0 = no pool known (the chest keeps the old placeholder contents).
     /// </summary>
-    static List<ItemCount> BoxContents(uint boxId, bool oneTime)
+    /// <summary>
+    /// Reward.WorldLevelPool: the pool of the player's world level (the row with the highest WorldLevel not above it).
+    /// Field supply boxes use it (10S2NN0 -> 10S2NN0 … 10S2NN6); the world-level pools hold the same items, only
+    /// the module group ID differs. A pool without a row is used as it is.
+    /// </summary>
+    internal static int ByWorldLevel(PlayerSave s, int pool)
+    {
+        if (pool == 0 || !GameData.WorldLevelPools.TryGetValue(pool, out var rows) || rows.Count == 0) return pool;
+        var pick = rows.LastOrDefault(r => r.WorldLevel <= s.WorldLevel);
+        var id = pick.Pool != 0 ? pick.Pool : rows[0].Pool;
+        return GameData.RewardPools.ContainsKey(id) ? id : pool;
+    }
+
+    internal static int BoxPool(uint boxId)
+    {
+        var s = boxId.ToString();
+        int P(int id) => GameData.RewardPools.ContainsKey(id) ? id : 0;
+        if (s.Length == 9 && s[0] == '2')
+        {
+            int d = int.Parse(s[1..6]), t = s[6] - '0', nn = int.Parse(s[7..9]);
+            return P(3000000 + d / 10000 * 10000 + d % 100 * 100 + (t + 4) * 10 + nn);
+        }
+        if (s.Length == 8 && s[0] == '2')
+        {
+            int w = s[1] - '0', dd = int.Parse(s[4..6]), k = int.Parse(s[6..8]);
+            return k == 1 ? P(3000000 + w * 10000 + dd * 100 + 21) : P(3000000 + (w - 1) * 100 + dd);
+        }
+        if (s.Length == 8 && s[0] == '5')
+        {
+            int d = int.Parse(s[0..5]), t = s[5] - '0', nn = int.Parse(s[6..8]);
+            return P(3000000 + d / 10000 * 10000 + d % 100 * 100 + (t + 4) * 10 + nn);
+        }
+        if (s.Length == 6 && s[0] == '1') return P(1500000 + (int)boxId);
+        if (s.Length == 5 && s[0] == '1')
+        {
+            int sc = int.Parse(s[1..3]), nn = int.Parse(s[3..5]);
+            var b = 1000000 + sc * 10000 + 2000 + nn * 10;
+            return GameData.WorldLevelPools.ContainsKey(b) ? b : P(b + 1) is var a and not 0 ? a : P(b);
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Weapons (and other items) that only a fixed chest gives: the red chests of the fields (160xxxx) and the fixed
+    /// chests of 異変フィールド (3000xxx). Until one is obtained it never comes out of a random draw (user, 2026-12-05:
+    /// 「赤い箱で入手するまではどこからもドロップしない。解放後はフィールドの箱や装備ダンジョンから入手可能」).
+    /// </summary>
+    static readonly Lazy<HashSet<int>> FixedChestItems = new(() =>
+    {
+        var o = new HashSet<int>();
+        foreach (var p in GameData.RewardPools.Values.Where(p => p.ID is >= 1600000 and < 1700000 or >= 3000000 and < 3001000))
+            foreach (var g in p.RewardPoolGroup)
+                if (GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) && ip.RewardItemPoolGroup.Count == 1)
+                {
+                    var id = ip.RewardItemPoolGroup[0].ItemID;
+                    if ((EBagItemTag)GameData.Tag(id) == EBagItemTag.Weapon) o.Add(id);
+                }
+        return o;
+    });
+
+    internal static bool Locked(PlayerSave s, int itemId) =>
+        FixedChestItems.Value.Contains(itemId) && !s.ObtainedIds.Contains((uint)itemId) && !s.Weapons.Any(w => w.WeaponId == itemId);
+
+    /// <summary>
+    /// One draw from an item pool: the entries allowed at the player level, without fixed-chest weapons not yet
+    /// obtained. Tiers of the same item (コイン 10 … 90) are picked by world level (recording: world level 3 -> 70 each time).
+    /// </summary>
+    internal static ItemCount? DrawOne(PlayerSave s, int itemPool)
+    {
+        if (!GameData.RewardItemPools.TryGetValue(itemPool, out var p)) return null;
+        var c = p.RewardItemPoolGroup.Where(i => i.ItemID != 0 && (i.MinLevelLimit == 0 || s.Level >= i.MinLevelLimit) && (i.MaxLevelLimit == 0 || s.Level <= i.MaxLevelLimit)).ToList();
+        if (c.Count > 1) c = c.Where(i => !Locked(s, i.ItemID)).ToList();
+        if (c.Count == 0) return null;
+        var it = c.Select(i => i.ItemID).Distinct().Count() == 1 ? c[(int)Math.Min(c.Count - 1, s.WorldLevel)] : c[Random.Shared.Next(c.Count)];
+        var lo = Math.Max(1, Math.Min(it.ItemMinCount, it.ItemMaxCount));
+        return new ItemCount { Id = (uint)it.ItemID, Num = Random.Shared.Next(lo, Math.Max(lo, it.ItemMaxCount) + 1) };
+    }
+
+    /// <summary>
+    /// Contents of a chest from its reward pool: one draw per group. The chance of each group is not in the client;
+    /// estimated from the recording of 2026-12-03 (13 field chests, 6 chests of 21111):
+    ///   field chests (10S2xxx): coins always, modules 65 % per group, materials 25 %, drinks 10 %, weapon 5 %;
+    ///   other chests: every group, food (6027 / 6028) 30 %.
+    /// </summary>
+    static List<ItemCount> BoxRoll(PlayerSave s, int pool)
+    {
+        var o = new List<ItemCount>();
+        if (!GameData.RewardPools.TryGetValue(pool, out var p)) return o;
+        bool field = pool is >= 1000000 and < 1600000;
+        foreach (var g in p.RewardPoolGroup)
+        {
+            if (!GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) || ip.RewardItemPoolGroup.Count == 0) continue;
+            var first = ip.RewardItemPoolGroup[0].ItemID;
+            var tag = (EBagItemTag)GameData.Tag(first);
+            int chance = first is 6027 or 6028 ? 30
+                : !field || first == 101 ? 100
+                : tag == EBagItemTag.Armor ? 65
+                : tag == EBagItemTag.Weapon ? 5
+                : first is 190 or 191 ? 10 : 25;
+            if (Random.Shared.Next(100) >= chance) continue;
+            if (DrawOne(s, g.RewardPoolGroupID) is { } x)
+            {
+                var same = o.FirstOrDefault(y => y.Id == x.Id && GameData.Tag((int)x.Id) is not ((int)EBagItemTag.Weapon or (int)EBagItemTag.Armor));
+                if (same != null) same.Num += x.Num; else o.Add(x);
+            }
+        }
+        return o;
+    }
+
+    /// <summary>
+    /// Chest contents: tutorial / reference chests fixed, otherwise the chest's reward pool (BoxPool). Chests without a
+    /// known pool keep the old placeholder: one-time 100 コイン + 5 無償晶石, refreshing 10 コイン.
+    /// </summary>
+    static List<ItemCount> BoxContents(PlayerSave s, uint boxId, bool oneTime)
     {
         if (FixedBoxRewards.TryGetValue(boxId, out var f)) return f.Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
+        var pool = ByWorldLevel(s, BoxPool(boxId));
+        if (pool != 0 && BoxRoll(s, pool) is { Count: > 0 } r) return r;
         return oneTime
             ? new() { new ItemCount { Id = 101, Num = 100 }, new ItemCount { Id = 102, Num = 5 } }
             : new() { new ItemCount { Id = 101, Num = 10 } };
@@ -559,9 +731,11 @@ public static class Field
     public static List<IMessage> TreasureBoxOpen(PlayerSave s, TreasureBoxOpenReq req)
     {
         if (req.BoxType == TreasureBoxType.Dynamic) return DynamicOpen(s, req.TreasureBoxIndex);
-        var scene = s.SceneId;
+        // dungeon chests are kept per dungeon (the field scene id stays the same while inside)
+        var scene = req.LocType == TreasureBoxLocType.Dungeon && s.DungeonId != 0 ? s.DungeonId : s.SceneId;
         uint boxId = 0;
-        if (SceneBoxes.Value.TryGetValue(scene, out var boxes)) boxes.TryGetValue(req.TreasureBoxIndex, out boxId);
+        var table = req.LocType == TreasureBoxLocType.Dungeon ? DungeonBoxes.Value : SceneBoxes.Value;
+        if (table.TryGetValue(scene, out var boxes)) boxes.TryGetValue(req.TreasureBoxIndex, out boxId);
         var key = BoxKey(scene, req.TreasureBoxIndex, req.LocType);
         s.Field.Boxes.TryGetValue(key, out var b);
         if (boxId == 0 && b == null && req.LocType == TreasureBoxLocType.Scene)
@@ -576,14 +750,14 @@ public static class Field
             b = new BoxSave
             {
                 BoxId = boxId, Opened = true, NextRefreshMs = refresh > 0 ? now + refresh * 1000L : 0,
-                Rewards = BoxContents(boxId, refresh <= 0),
+                Rewards = DropRoll.Apply(s, BoxContents(s, boxId, refresh <= 0)),
             };
             s.Field.Boxes[key] = b;
             quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, (uint)BoxTypes.Value.GetValueOrDefault((int)boxId, 1)));
             Log.Info($"宝箱 {boxId}（シーン {scene} #{req.TreasureBoxIndex}{(refresh > 0 ? $"、{refresh / 3600.0:0.#}時間で復活" : "、1回限り")}）を開封");
         }
         var rsp = new TreasureBoxOpenRsp { Status = StatusCode.Ok, NextRefreshTime = b.NextRefreshMs };
-        rsp.Items.AddRange(b.Rewards.Select(r => Shown(r.Id, r.Num)));
+        rsp.Items.AddRange(b.Rewards.Select(Shown));
         var o = new List<IMessage> { rsp };
         if (quests.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var q in quests) n.Quests.Add(Account.QuestPb(q)); o.Add(n); }
         return o;
@@ -591,7 +765,8 @@ public static class Field
 
     public static List<IMessage> TreasureBoxPickup(PlayerSave s, TreasureBoxPickupReq req)
     {
-        var key = req.BoxType == TreasureBoxType.Dynamic ? DynKey(req.BoxIndex) : BoxKey(s.SceneId, req.BoxIndex, req.LocType);
+        var key = req.BoxType == TreasureBoxType.Dynamic ? DynKey(req.BoxIndex)
+            : BoxKey(req.LocType == TreasureBoxLocType.Dungeon && s.DungeonId != 0 ? s.DungeonId : s.SceneId, req.BoxIndex, req.LocType);
         if (!s.Field.Boxes.TryGetValue(key, out var b) || !b.Opened)
             return new() { new TreasureBoxPickupRsp { Status = StatusCode.TreasureBoxNotExist } };
         var take = new List<ItemCount>();
@@ -603,7 +778,7 @@ public static class Field
             take.Add(b.Rewards[i]); b.Rewards.RemoveAt(i);
         }
         var g = new Grants();
-        foreach (var t in take) Give(s, t.Id, t.Num, g);
+        foreach (var t in take) Give(s, t, g);
         var rsp = new TreasureBoxPickupRsp { Status = StatusCode.Ok };
         rsp.Items.AddRange(g.Shown);
         return WithPack(rsp, g, s);
@@ -623,6 +798,7 @@ public static class Field
     internal static DynamicTreasureBoxBaseData NewDynamicBox(PlayerSave s, uint boxId, List<ItemCount> contents)
     {
         var index = ++s.Field.NextDynamicIndex;
+        contents = DropRoll.Apply(s, contents);
         s.Field.Boxes[DynKey(index)] = new BoxSave { BoxId = boxId, Opened = false, Rewards = contents, Scene = s.SceneId };
         var q = contents.Count == 0 ? 1 : contents.Max(c => GameData.Quality((int)c.Id));
         Log.Info($"報酬の宝箱 {boxId}（#{index}）が出現：{string.Join("、", contents.Select(c => $"{GameData.ItemName((int)c.Id)}×{c.Num}"))}");
@@ -640,7 +816,7 @@ public static class Field
             quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, (uint)BoxTypes.Value.GetValueOrDefault((int)b.BoxId, 4)));
         }
         var rsp = new TreasureBoxOpenRsp { Status = StatusCode.Ok };
-        rsp.Items.AddRange(b.Rewards.Select(r => Shown(r.Id, r.Num)));
+        rsp.Items.AddRange(b.Rewards.Select(Shown));
         var o = new List<IMessage> { rsp };
         if (quests.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var q in quests) n.Quests.Add(Account.QuestPb(q)); o.Add(n); }
         return o;
@@ -657,7 +833,7 @@ public static class Field
         foreach (var k in keys)
         {
             var b = s.Field.Boxes[k];
-            foreach (var r in b.Rewards) Give(s, r.Id, r.Num, g);
+            foreach (var r in b.Rewards) Give(s, r, g);
             if (b.Rewards.Count > 0) Log.Info($"未受取の報酬の宝箱 {b.BoxId}（#{k[4..]}）の中身を持ち物へ：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
             s.Field.Boxes.Remove(k);
         }
@@ -690,6 +866,8 @@ public static class Field
     static IEnumerable<uint> VisibleFlags(PlayerSave s, uint scene)
     {
         var set = new SortedSet<uint>();
+        // the recorded Garden Rota scene data carries no map flags: the generic ones would show other content's guides
+        if (scene != Account.HomeScene)
         foreach (var f in Flags.Value.Where(x => x.Scene == scene))
             if (ManualFlags.Value.TryGetValue(f.Id, out var m) ? true : f.Icon == 3 && f.Id != 10002) set.Add(f.Id);
         foreach (var id in s.Field.Flags.Keys) if (Flags.Value.Any(x => x.Id == id && x.Scene == scene)) set.Add(id);
@@ -792,6 +970,10 @@ public static class Field
         if (!GatherRewards.Value.TryGetValue(it.Reward, out var reward))
             return new() { new GatherRsp { Status = StatusCode.Fail, Index = it.Index } };
         GatherNodes.Value.TryGetValue(it.Reward, out var node);
+        // the client chose this ロータ reward by its season / day-night / rain (GetMainCityRewardID); a mismatch with
+        // this server's state means the client has not taken a change yet (nodes already spawned keep their reward)
+        if (MainCityPeriods.Value.TryGetValue(it.Reward, out var periods) && !periods.Contains(GardenEnv.Period(s)))
+            Log.Info($"ロータの採取 {it.Reward}: 区分 {string.Join("/", periods.Order())} の品（サーバーの現在: {GardenEnv.Describe(s)}）");
         var type = GatherType(node.WeaponType);
         var (limit, luckyLimit) = GatherLimit(type);
         foreach (var k in s.Field.GatherDaily.Keys.Where(k => !k.StartsWith(Today + ":")).ToList()) s.Field.GatherDaily.Remove(k);
@@ -807,6 +989,9 @@ public static class Field
         s.Field.GatherTotal[tk] = s.Field.GatherTotal.GetValueOrDefault(tk) + 1;
         var entries = reward.GatherRewardGroupInfo.Where(x => x.Lucky == it.IsLucky && x.ItemID != 0).ToList();
         if (entries.Count == 0) entries = reward.GatherRewardGroupInfo.Where(x => !x.Lucky && x.ItemID != 0).ToList();
+        // the rows are candidates: one of them per gather (official recording 2026-12-03: rock 300000101 / wood
+        // 200000101 list 普通 and 高級 but each gather gave one of them, ×1, or ×3 when lucky)
+        if (entries.Count > 1) entries = new() { entries[Random.Shared.Next(entries.Count)] };
         foreach (var e in entries) Give(s, (uint)e.ItemID, Math.Max(1, e.Count), g);
         // gather count per tool (EAchieveCondition 61..66) and gains per item (67..72)
         var gq = Account.Progress(s, (EAchieveCondition)(61 + type), 0);
@@ -818,31 +1003,98 @@ public static class Field
             GroupGatherLimit = new GroupGatherLimit { GatherGroupId = node.Group, GatherLimit = gl },
             SceneGatherLimit = new SceneGatherLimit { SceneId = s.SceneId },
         };
-        rsp.SceneGatherLimit.GatherLimits.AddRange(GatherLimits(s, s.SceneId));
-        rsp.Items.AddRange(g.Shown);
+        // only the gathered type, like the live server: the client (GatheringSystem.OnGatheringCallback) plays
+        // GatheringVoice(gatherType, gatherNum) for every entry of this list, so listing all six types made a rock or
+        // wood gather also play the voices of the other tools (the サンプル瓶 line of type 4, user report 2026-12-05)
+        rsp.SceneGatherLimit.GatherLimits.Add(gl.Clone());
+        // the live GatherRsp shows the gathered count without tempPackIndex (the PackNotice carries the slot)
+        foreach (var d in g.Shown)
+        {
+            var c = d.Clone();
+            if (c.PackType == ItemDetail.Types.PackType.TempPack && c.MainItem != null)
+            {
+                c.MainItem.TempPackIndex = 0;
+                var got = entries.FirstOrDefault(e => (uint)e.ItemID == c.MainItem.ItemId);
+                if (got != null && c.MainItem.BaseItem != null) c.MainItem.BaseItem.Num = Math.Max(1, got.Count);
+            }
+            rsp.Items.Add(c);
+        }
         return WithPack(rsp, g, s, gq);
     }
 
     // ------------------------------------------------------------ monsters and drops
     /// <summary>Drops waiting for PickupReq (per session; lost on logout like the live temp drops).</summary>
     static readonly Dictionary<uint, List<ItemCount>> Drops = new();
+    /// <summary>The live server numbers drops itself (recording 2026-12-03: 256, 257, ... whatever monsterIndex was).</summary>
+    static uint _dropIndex = 255;
+
+    /// <summary>
+    /// Monsters seen dropping in the recording of 2026-12-03, by drop profile (no client column tells them apart:
+    /// 1103 has the same NewTag as 1106 and never dropped). Only in dungeons of NewMissionType 5 (21111); the
+    /// dungeons 120301 (type 7) and 99030009 (type 8) gave no drops.
+    /// </summary>
+    static readonly Dictionary<uint, int> EliteProfile = new() { [1106] = 1, [1110] = 2, [1107] = 3 };
+    const int EliteDungeonType = 5;
 
     public static List<IMessage> MonsterDead(PlayerSave s, MonsterDeadReq req)
     {
         var quests = Account.Progress(s, EAchieveCondition.KillMonest, req.MonsterId);
-        var drop = new DropItem { Index = req.MonsterIndex };
+        var drop = new DropItem();
+        List<ItemCount>? items = null;
         if (MonsterPools.Value.TryGetValue((int)req.MonsterId, out var pool))
+            items = Roll(s, pool).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
+        else if (s.DungeonId != 0 && World.DungeonMissionType(s.DungeonId) == EliteDungeonType && EliteProfile.TryGetValue(req.MonsterId, out var prof))
+            items = EliteDrop(s, prof);
+        if (items is { Count: > 0 })
         {
-            var items = Roll(s, pool).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
-            if (items.Count > 0)
-            {
-                lock (Drops) Drops[req.MonsterIndex] = items;
-                drop.Items.AddRange(items.Select(x => Shown(x.Id, x.Num)));
-            }
+            items = DropRoll.Apply(s, items);
+            lock (Drops) { drop.Index = ++_dropIndex; Drops[drop.Index] = items; }
+            drop.Items.AddRange(items.Select(Shown));
+            Log.Info($"ドロップ #{drop.Index}：{string.Join("、", items.Select(x => $"{GameData.ItemName((int)x.Id)}×{x.Num}"))}");
         }
         // no drop -> leave dropItem out (the client skips its drop handling when it is null; an empty one shows an empty drop)
         var o = new List<IMessage> { new MonsterDeadRsp { Status = StatusCode.Ok, MonsterIndex = req.MonsterIndex, DropItem = drop.Items.Count > 0 ? drop : null } };
         if (quests.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var q in quests) n.Quests.Add(Account.QuestPb(q)); o.Add(n); }
+        return o;
+    }
+
+    /// <summary>
+    /// Drops of the elite monsters in dungeons (no RewardPoolID in the client; server-side). Estimated from the
+    /// recording of 2026-12-03 (dungeon 21111): profile 1 (1106) left a 5032xxx material stack in 4 of 7
+    /// kills; profile 2 (1110) two modules + a material, a weapon in 2 of 3; profile 3 (1107) three modules + a weapon.
+    /// The items are those of reward pools 1000043/1000044 (materials), 1010101-3 (weapons), 1020xxx (modules).
+    /// </summary>
+    static List<ItemCount> EliteDrop(PlayerSave s, int tag)
+    {
+        var o = new List<ItemCount>();
+        var world = World.DungeonWorld(s.DungeonId);
+        void One(int pool, int lo, int hi)
+        {
+            if (!GameData.RewardItemPools.TryGetValue(pool, out var p)) return;
+            var c = p.RewardItemPoolGroup.Where(i => i.ItemID != 0 && (i.MinLevelLimit == 0 || s.Level >= i.MinLevelLimit) && (i.MaxLevelLimit == 0 || s.Level <= i.MaxLevelLimit)).ToList();
+            if (c.Count == 0) c = p.RewardItemPoolGroup.Where(i => i.ItemID != 0).ToList();
+            c = c.Where(i => !Locked(s, i.ItemID)).ToList(); // fixed-chest weapons only after the chest
+            if (c.Count == 0) return;
+            o.Add(new ItemCount { Id = (uint)c[Random.Shared.Next(c.Count)].ItemID, Num = Random.Shared.Next(lo, hi + 1) });
+        }
+        int Pick(params int[] ids) => ids.Where(GameData.RewardItemPools.ContainsKey).DefaultIfEmpty(0).ElementAt(Random.Shared.Next(Math.Max(1, ids.Count(GameData.RewardItemPools.ContainsKey))));
+        int material = Pick(1000043, 1000044);
+        int armor = new[] { 1020000 + world * 100 + (int)Math.Min(6, Math.Max(0, s.WorldLevel)), 1020100 + (int)Math.Min(6, Math.Max(0, s.WorldLevel)), 1020050 }
+            .FirstOrDefault(GameData.RewardItemPools.ContainsKey);
+        int weapon = new[] { 1010100 + Math.Clamp(world, 1, 3), 1010101 }.FirstOrDefault(GameData.RewardItemPools.ContainsKey);
+        switch (tag)
+        {
+            case 1:
+                if (Random.Shared.Next(5) < 3) One(material, 1, 3);
+                break;
+            case 2:
+                One(armor, 1, 1); One(armor, 1, 1); One(material, 1, 3);
+                if (Random.Shared.Next(3) < 2) One(weapon, 1, 1);
+                break;
+            default:
+                One(armor, 1, 1); One(armor, 1, 1); One(armor, 1, 1); One(weapon, 1, 1);
+                break;
+        }
         return o;
     }
 
@@ -863,7 +1115,7 @@ public static class Field
             }
         }
         var g = new Grants();
-        foreach (var t in take ?? new()) Give(s, t.Id, t.Num, g);
+        foreach (var t in take ?? new()) Give(s, t, g);
         var rsp = new PickupRsp { Status = StatusCode.Ok };
         rsp.Items.AddRange(g.Shown);
         return WithPack(rsp, g, s);
@@ -895,24 +1147,56 @@ public static class Field
         return WithPack(rsp, g, s, quests);
     }
 
+    static readonly Lazy<Dictionary<uint, M.ChallengeConfigure>> ChallengeCfg = new(() =>
+        GameData.LoadTable<M.AllChallengeDatas>("Challenge").Challenge.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+    const uint ChallengeBox = 2001;
+
+    /// <summary>Stars from the StarTimer columns (seconds; use_time is ms): within StarTimer3 = 3, StarTimer2 = 2, StarTimer1 = 1.</summary>
+    public static uint Stars(int t1, int t2, int t3, ulong ms)
+    {
+        if (t1 <= 0 && t2 <= 0 && t3 <= 0) return 0;
+        var sec = ms / 1000.0;
+        if (t3 > 0 && sec <= t3) return 3;
+        if (t2 > 0 && sec <= t2) return 2;
+        return 1;
+    }
+
+    static uint ChallengeStar(uint id, uint useTimeMs) =>
+        ChallengeCfg.Value.TryGetValue(id, out var c) ? Stars(c.StarTimer1, c.StarTimer2, c.StarTimer3, useTimeMs) : 0;
+
+    /// <summary>Box 2001 as recorded (riddles and challenges alike): player exp 175 and 102 ×10; the reward pool if it exists.</summary>
+    static List<ItemCount> ChallengeBoxContents(PlayerSave s)
+    {
+        var l = Roll(s, (int)ChallengeBox).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
+        return l.Count > 0 ? l : new() { new ItemCount { Id = Account.ExpItem, Num = 175 }, new ItemCount { Id = 102, Num = 10 } };
+    }
+
     public static List<IMessage> ChallengeState(PlayerSave s, ChallengeStateUpdateReq req)
     {
         if (!s.Field.Challenges.TryGetValue(req.ChallengeId, out var c)) s.Field.Challenges[req.ChallengeId] = c = new StageSave();
         var quests = new List<QuestSave>();
+        bool firstClear = false;
         if (c.State != (int)BattleState.Finish || req.BattleState == BattleState.Finish) c.State = (int)req.BattleState;
         if (req.BattleState == BattleState.Finish)
         {
             if (c.UseTime == 0 || (req.UseTime > 0 && req.UseTime < c.UseTime)) c.UseTime = req.UseTime;
-            if (!c.Rewarded) { c.Rewarded = true; quests.AddRange(Account.Progress(s, EAchieveCondition.FinishChallenge, req.ChallengeId)); }
+            if (!c.Rewarded) { c.Rewarded = true; firstClear = true; quests.AddRange(Account.Progress(s, EAchieveCondition.FinishChallenge, req.ChallengeId)); }
         }
-        var rsp = new ChallengeStateUpdateRsp { Status = StatusCode.Ok, ChallengeData = new ChallengeData { ChallengeId = req.ChallengeId, State = (BattleState)c.State, UseTime = c.UseTime, Star = c.Star } };
+        DynamicTreasureBoxBaseData? box = null;
+        if (req.BattleState == BattleState.Finish)
+        {
+            c.Star = Math.Max(c.Star, ChallengeStar(req.ChallengeId, req.UseTime));
+            // recording 2026-12-03: the first clear of 602004 / 502003 put box 2001 (exp 175 + 102 ×10) next to the player
+            if (firstClear) box = NewDynamicBox(s, ChallengeBox, ChallengeBoxContents(s));
+        }
+        var rsp = new ChallengeStateUpdateRsp { Status = StatusCode.Ok, ChallengeData = new ChallengeData { ChallengeId = req.ChallengeId, State = (BattleState)c.State, UseTime = c.UseTime, Star = c.Star }, DynamicTreasureBoxBaseInfo = box };
         return WithPack(rsp, new Grants(), s, quests);
     }
 
     /// <summary>
     /// Battle / gameplay reward (GamePlayRewardReq{rewardId}). The live server answers only with a present box
     /// (box id = rewardId + 2000, a GameTreasureBox row: 1001 -> 3001, 1002 -> 3002); the RewardPool contents
-    /// are obtained by opening and picking up that box. Rewards without a box row are granted directly.
+    /// are obtained by opening and picking up that box. Rewards without a box row are granted directly, once per account.
     /// </summary>
     public static List<IMessage> GamePlayReward(PlayerSave s, GamePlayRewardReq req)
     {
@@ -927,6 +1211,13 @@ public static class Field
         var boxId = req.RewardId + 2000;
         if (GameBoxIds.Value.Contains((int)boxId))
             return new() { new GamePlayRewardRsp { Status = StatusCode.Ok, DynamicTreasureBoxInfo = NewDynamicBox(s, boxId, contents) } };
+        // a reward without a box comes from a story dialog (1003: exp 300 at the end of quest 100026's dialog). The client
+        // asks for it again at every login in ガーデン・ロータ, so it is given once (2026-12-05: exp given at every start)
+        if (!s.Ext.GamePlayRewarded.Add(req.RewardId))
+        {
+            Log.Info($"報酬 {req.RewardId} は受取済み（2 回目以降は渡さない）");
+            return new() { new GamePlayRewardRsp { Status = StatusCode.Ok } };
+        }
         var g = new Grants();
         foreach (var c in contents) Give(s, c.Id, c.Num, g);
         var rsp = new GamePlayRewardRsp { Status = StatusCode.Ok };

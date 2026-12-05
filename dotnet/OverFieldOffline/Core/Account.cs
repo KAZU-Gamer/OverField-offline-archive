@@ -33,6 +33,36 @@ public static class Account
         return JsonSerializer.Deserialize<Dictionary<string, Born>>(doc.RootElement.GetProperty("born").GetRawText())!;
     });
 
+    /// <summary>Dungeon spawn points (ScenesConfigAsset Dungeons[].Born, x100): pos xyz + rot xyz per point.</summary>
+    static readonly Lazy<Dictionary<string, int[][]>> DungeonBorns = new(() =>
+    {
+        using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("dungeon_born.json")!;
+        return JsonSerializer.Deserialize<Dictionary<string, int[][]>>(st)!;
+    });
+
+    /// <summary>
+    /// DungeonEnterRsp.team: the live server puts slot i on the dungeon's spawn point Born[i]
+    /// (recording 2026-12-03: 120301 / 99030009 / 21111 all match). Without a team the client spawns no character
+    /// (2026-12-05 video); with the field position the characters fell under the dungeon floor (2026-12-04 video).
+    /// </summary>
+    public static SceneTeam DungeonTeam(PlayerSave s, uint dungeonId, uint[] chars)
+    {
+        DungeonBorns.Value.TryGetValue(dungeonId.ToString(), out var borns);
+        SceneCharacter? At(int i)
+        {
+            var c = SceneChar(s, chars.ElementAtOrDefault(i));
+            if (c == null) return null;
+            if (borns is { Length: > 0 })
+            {
+                var b = borns[Math.Min(i, borns.Length - 1)];
+                c.Pos = new Vector3 { X = b[0], Y = b[1], Z = b[2] };
+                c.Rot = new Vector3 { X = b[3], Y = b[4], Z = b[5] };
+            }
+            return c;
+        }
+        return new SceneTeam { Char1 = At(0), Char2 = At(1), Char3 = At(2) };
+    }
+
     public static void SetBorn(PlayerSave s, uint sceneId)
     {
         if (Borns.Value.TryGetValue(sceneId.ToString(), out var b))
@@ -129,9 +159,35 @@ public static class Account
     static WeaponSave NewWeapon(PlayerSave s, uint weaponId)
     {
         var w = new WeaponSave { Instance = s.NextInstanceId++, WeaponId = weaponId };
+        ApplyRolled(w);
         s.Weapons.Add(w);
         return w;
     }
+
+    /// <summary>The rolled instance of the chest / drop item being granted (DropRoll), used by the next weapon / module made.</summary>
+    [ThreadStatic] public static string? Rolled;
+
+    public static void ApplyRolled(WeaponSave w)
+    {
+        if (Rolled == null || FromB64<WeaponInstance>(Rolled) is not { } wi || wi.WeaponId != w.WeaponId) return;
+        w.Raw = Rolled; w.Level = Math.Max(1, wi.Level); Rolled = null;
+    }
+
+    public static void ApplyRolled(ArmorSave a)
+    {
+        if (Rolled == null || FromB64<ArmorInstance>(Rolled) is not { } ai || ai.ArmorId != a.ArmorId) return;
+        a.Raw = Rolled; a.Level = Math.Max(1, ai.Level); Rolled = null;
+    }
+
+    /// <summary>Saves made before function items were kept in the bag: put each opened function item there (×1).</summary>
+    public static void MigrateUnlockItems(PlayerSave s)
+    {
+        foreach (var id in s.UnlockFunctions)
+            if (s.Items.GetValueOrDefault(id) < 1 && GameData.UnlockFunctionIds.Contains((int)id)) s.Items[id] = 1;
+    }
+
+    /// <summary>Count for ItemNum conditions: a function unlock item (PlayerUnlock, e.g. 101000000 二段ジャンプ) counts 1 once opened.</summary>
+    public static long Have(PlayerSave s, uint itemId) => s.UnlockFunctions.Contains(itemId) ? Math.Max(1, s.Items.GetValueOrDefault(itemId)) : s.Items.GetValueOrDefault(itemId);
 
     /// <summary>Give an item; appends the resulting ItemDetails (for PackNotice / responses).</summary>
     public static void Grant(PlayerSave s, uint itemId, long count, List<ItemDetail> changes)
@@ -142,9 +198,14 @@ public static class Account
         {
             // PlayerUnlock items (e.g. 100000007 ガチャ in quest 100012's reward) open a function
             if (!s.UnlockFunctions.Contains(itemId)) { s.UnlockFunctions.Add(itemId); s.PendingUnlocks.Add(itemId); Log.Info($"機能 {itemId} を解放"); }
+            // the live server also keeps it in the bag (EBagItemTag_UnlockItem ×1, recording 2026-12-03); the client reads
+            // some unlocks from the bag count, e.g. the Laplace tree lists a region only with UnlockItemID 100000008 in the bag
+            if (s.Items.GetValueOrDefault(itemId) < 1) { s.Items[itemId] = 1; changes.Add(BaseDetail(itemId, 1)); }
             return;
         }
         s.ObtainedIds.Add(itemId);
+        count = Laplace.PutTemp(s, itemId, count, changes); // a pickup in the field: 探索バッグ
+        if (count <= 0) return;
         switch ((EBagItemTag)GameData.Tag((int)itemId))
         {
             case EBagItemTag.Card:
@@ -168,8 +229,9 @@ public static class Account
                 for (long i = 0; i < count; i++)
                 {
                     var a = new ArmorSave { Instance = s.NextInstanceId++, ArmorId = itemId };
+                    ApplyRolled(a);
                     s.Armors.Add(a);
-                    changes.Add(ArmorDetail(a));
+                    changes.Add(Obtained(ArmorDetail(a)));
                 }
                 return;
             case EBagItemTag.Inscription:
@@ -189,7 +251,7 @@ public static class Account
                 {
                     var p = new PosterSave { Instance = s.NextInstanceId++, PosterId = itemId, Star = 1 };
                     s.Posters.Add(p);
-                    changes.Add(PosterDetail(p));
+                    changes.Add(Obtained(PosterDetail(p)));
                 }
                 return;
             case EBagItemTag.Fashion:
@@ -199,6 +261,7 @@ public static class Account
             default:
                 s.Items[itemId] = s.Items.GetValueOrDefault(itemId) + count;
                 changes.Add(BaseDetail(itemId, s.Items[itemId]));
+                Laplace.OnItem(s, itemId); // ability unlock items open their ability
                 return;
         }
     }
@@ -301,7 +364,16 @@ public static class Account
 
     public static PosterInstance PosterPb(PosterSave p) => new() { PosterId = p.PosterId, InstanceId = p.Instance, WearerId = p.Wearer, Star = p.Star };
 
-    /// <summary>Poster. Like the live server, ItemInfo.itemId carries the instance ID.</summary>
+    /// <summary>A newly obtained armour / poster: the live server puts the item ID (not the instance ID) in ItemInfo.itemId
+    /// (recordings: GachaRsp, PackNotice, MonsterDeadRsp, mails). The gacha animation looks the item up by it.</summary>
+    public static ItemDetail Obtained(ItemDetail d)
+    {
+        if (d.MainItem.Poster != null) d.MainItem.ItemId = d.MainItem.Poster.PosterId;
+        else if (d.MainItem.Armor != null) d.MainItem.ItemId = d.MainItem.Armor.ArmorId;
+        return d;
+    }
+
+    /// <summary>Poster. Like the live server's lists, ItemInfo.itemId carries the instance ID.</summary>
     public static ItemDetail PosterDetail(PosterSave p) => new()
     {
         ExtraQuality = Q(p.PosterId),
@@ -327,11 +399,20 @@ public static class Account
         MainItem = new ItemInfo { ItemId = p.ItemId, ItemTag = EBagItemTag.Pet, Pet = PetPb(p) },
     };
 
-    public static ItemDetail OutfitDetail(uint id)
+    public static ItemDetail OutfitDetail(uint id, PlayerSave? s = null)
     {
         var o = new Outfit { OutfitId = id };
-        o.DyeSchemes.Add(new OutfitDyeScheme { SchemeIndex = 0, IsUnLock = true });
+        o.DyeSchemes.Add(DyeScheme(s, id, 0));
+        if (s != null) foreach (var i in Extras.DyeSchemes(s, id).Where(i => i != 0).Distinct().OrderBy(i => i)) o.DyeSchemes.Add(DyeScheme(s, id, i));
         return new ItemDetail { ExtraQuality = Q(id), MainItem = new ItemInfo { ItemId = id, ItemTag = EBagItemTag.Fashion, Outfit = o } };
+    }
+
+    /// <summary>A dye scheme with the colours saved for it (OutFitDyeSaveReq).</summary>
+    static OutfitDyeScheme DyeScheme(PlayerSave? s, uint outfit, uint idx)
+    {
+        var d = new OutfitDyeScheme { SchemeIndex = idx, IsUnLock = true };
+        if (s != null) d.Colors.AddRange(Extras.DyeColors(s, outfit, idx));
+        return d;
     }
 
     public static ItemDetail CharacterDetail(CharSave c) => new()
@@ -345,7 +426,7 @@ public static class Account
         var l = new List<ItemDetail>();
         foreach (var (id, n) in s.Items) if (n > 0) l.Add(BaseDetail(id, n));
         foreach (var w in s.Weapons) l.Add(WeaponDetail(w));
-        foreach (var o in s.Outfits) l.Add(OutfitDetail(o));
+        foreach (var o in s.Outfits) l.Add(OutfitDetail(o, s));
         foreach (var p in s.Posters) l.Add(PosterDetail(p));
         foreach (var a in s.Armors) l.Add(ArmorDetail(a));
         foreach (var i in s.Inscriptions) l.Add(InscriptionDetail(i));
@@ -395,7 +476,16 @@ public static class Account
         if (ch.OutfitPresets.Count == 0)
             for (uint i = 0; i < 3; i++)
                 ch.OutfitPresets.Add(new OutfitPreset { PresetIndex = i, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() });
-        else if (ch.OutfitPresets.FirstOrDefault(o => o.PresetIndex == ch.InUseOutfitPresetIndex) is { } inUse)
+        // presets edited offline (OutfitPresetUpdateReq / SwitchReq) replace the recorded ones
+        foreach (var (i, b) in c.OutfitPresets)
+            if (FromB64<OutfitPreset>(b) is { } op)
+            {
+                op.PresetIndex = i;
+                var at = ch.OutfitPresets.ToList().FindIndex(o => o.PresetIndex == i);
+                if (at >= 0) ch.OutfitPresets[at] = op; else ch.OutfitPresets.Add(op);
+            }
+        if (c.InUseOutfit is { } use) ch.InUseOutfitPresetIndex = use;
+        if (ch.OutfitPresets.FirstOrDefault(o => o.PresetIndex == ch.InUseOutfitPresetIndex) is { } inUse)
         { inUse.Hat = c.Hat; inUse.Hair = c.Hair; inUse.Clothes = c.Cloth; }
         ch.CharacterSkillList.Clear();
         foreach (var sp in c.Spells) ch.CharacterSkillList.Add(new CharacterSkill { SkillId = sp, SkillLevel = c.SkillLevels.GetValueOrDefault(sp, 1u) });
@@ -511,8 +601,31 @@ public static class Account
     }
 
     // ------------------------------------------------------------ scene
+    public static Vector3? ToPb(Vec3? v) => v == null ? null : V(v);
     static Vector3 V(Vec3? v) => v == null ? new Vector3() : new Vector3 { X = v.X, Y = v.Y, Z = v.Z, DecimalPlaces = v.Dp };
     public static Vec3? FromPb(Vector3? v) => v == null ? null : new Vec3 { X = v.X, Y = v.Y, Z = v.Z, Dp = v.DecimalPlaces };
+
+    /// <summary>What the character wears in the scene: the preset in use (accessories, hidden parts, dye schemes).</summary>
+    public static SceneCharacterOutfitPreset SceneOutfitOf(PlayerSave s, CharSave c) => SceneOutfit(c, s);
+
+    static SceneCharacterOutfitPreset SceneOutfit(CharSave c, PlayerSave? s = null)
+    {
+        var p = OutfitPresetOf(c, InUseOutfitIndex(c));
+        OutfitDyeScheme? D(uint item, uint idx) => item != 0 ? DyeScheme(s, item, idx) : null;
+        return new SceneCharacterOutfitPreset
+        {
+            Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, Ornament = p.Ornament, HideInfo = p.OutfitHideInfo?.Clone() ?? new OutfitHideInfo(),
+            HatDyeScheme = D(c.Hat, p.HatDyeSchemeIndex), HairDyeScheme = D(c.Hair, p.HairDyeSchemeIndex), ClothDyeScheme = D(c.Cloth, p.ClothesDyeSchemeIndex),
+            OrnDyeScheme = D(p.Ornament, p.OrnamentDyeSchemeIndex),
+            PendTop = p.PendTop, PendChest = p.PendChest, PendPelvis = p.PendPelvis, PendUpFace = p.PendUpFace, PendDownFace = p.PendDownFace,
+            PendLeftHand = p.PendLeftHand, PendRightHand = p.PendRightHand, PendLeftFoot = p.PendLeftFoot, PendRightFoot = p.PendRightFoot,
+            PendTopDyeScheme = D(p.PendTop, p.PendTopDyeSchemeIndex), PendChestDyeScheme = D(p.PendChest, p.PendChestDyeSchemeIndex),
+            PendPelvisDyeScheme = D(p.PendPelvis, p.PendPelvisDyeSchemeIndex), PendUpFaceDyeScheme = D(p.PendUpFace, p.PendUpFaceDyeSchemeIndex),
+            PendDownFaceDyeScheme = D(p.PendDownFace, p.PendDownFaceDyeSchemeIndex), PendLeftHandDyeScheme = D(p.PendLeftHand, p.PendLeftHandDyeSchemeIndex),
+            PendRightHandDyeScheme = D(p.PendRightHand, p.PendRightHandDyeSchemeIndex), PendLeftFootDyeScheme = D(p.PendLeftFoot, p.PendLeftFootDyeSchemeIndex),
+            PendRightFootDyeScheme = D(p.PendRightFoot, p.PendRightFootDyeSchemeIndex),
+        };
+    }
 
     public static SceneCharacter? SceneChar(PlayerSave s, uint id)
     {
@@ -526,11 +639,7 @@ public static class Account
             // gathering needs the tools and the gather weapon (live SceneCharacter carries both)
             GatherWeapon = c.GatherWeapon,
             CharacterAppearance = AppearancePb(c.Appearance),
-            OutfitPreset = new SceneCharacterOutfitPreset
-            {
-                Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, HideInfo = new OutfitHideInfo(),
-                HatDyeScheme = c.Hat != 0 ? oh.Clone() : null, HairDyeScheme = c.Hair != 0 ? oh.Clone() : null, ClothDyeScheme = c.Cloth != 0 ? oh.Clone() : null,
-            },
+            OutfitPreset = SceneOutfit(c, s),
         };
         var pr = Preset(c, c.InUsePreset);
         foreach (var inst in pr.Armors.OrderBy(x => x.Key).Select(x => x.Value).Where(x => x != 0))
@@ -540,6 +649,56 @@ public static class Account
         if (s.Weapons.FirstOrDefault(w => w.Instance == c.WeaponInstance) is { Inscription: not 0 } wi)
         { sc.InscriptionId = wi.Inscription; sc.InscriptionLv = s.Inscriptions.FirstOrDefault(i => i.Id == wi.Inscription)?.Level ?? 1; }
         return sc;
+    }
+
+    // ------------------------------------------------------------ outfit presets
+    /// <summary>The preset with this index: edited offline, else recorded, else built from the worn outfit.</summary>
+    public static OutfitPreset OutfitPresetOf(CharSave c, uint index)
+    {
+        if (c.OutfitPresets.TryGetValue(index, out var b) && FromB64<OutfitPreset>(b) is { } op) { op.PresetIndex = index; return op; }
+        var rec = FromB64<Character>(c.Raw)?.OutfitPresets.FirstOrDefault(o => o.PresetIndex == index);
+        return rec?.Clone() ?? new OutfitPreset { PresetIndex = index, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() };
+    }
+
+    static uint InUseOutfitIndex(CharSave c) => c.InUseOutfit ?? FromB64<Character>(c.Raw)?.InUseOutfitPresetIndex ?? 0;
+
+    /// <summary>
+    /// OutfitPresetUpdateReq / OutfitPresetSwitchReq (recording 2026-12-03): the answer echoes the preset / index;
+    /// the server then pushes ServerSceneSyncDataNotice UPDATE_FASHION with the player's team. Editing the preset in
+    /// use changes what the character wears.
+    /// </summary>
+    public static List<Google.Protobuf.IMessage> OutfitUpdate(PlayerSave s, string name, OutfitPresetUpdateReq req)
+    {
+        var c = s.Characters.FirstOrDefault(x => x.Id == req.CharId);
+        if (c == null || req.Preset == null) return new() { new OutfitPresetUpdateRsp { Status = StatusCode.CfgNotFound, CharId = req.CharId } };
+        var p = req.Preset.Clone();
+        c.OutfitPresets[p.PresetIndex] = ToB64(p);
+        if (p.PresetIndex == InUseOutfitIndex(c)) Wear(c, p);
+        return new() { new OutfitPresetUpdateRsp { Status = StatusCode.Ok, CharId = req.CharId, Preset = req.Preset }, FashionNotice(s, name) };
+    }
+
+    public static List<Google.Protobuf.IMessage> OutfitSwitch(PlayerSave s, string name, OutfitPresetSwitchReq req)
+    {
+        var c = s.Characters.FirstOrDefault(x => x.Id == req.CharId);
+        if (c == null || req.UsePresetIndex > 2) return new() { new OutfitPresetSwitchRsp { Status = StatusCode.CfgNotFound, CharId = req.CharId } };
+        // keep what is worn in the preset being left (presets never edited are built from the worn outfit)
+        var cur = OutfitPresetOf(c, InUseOutfitIndex(c));
+        cur.Hat = c.Hat; cur.Hair = c.Hair; cur.Clothes = c.Cloth;
+        c.OutfitPresets[cur.PresetIndex] = ToB64(cur);
+        c.InUseOutfit = req.UsePresetIndex;
+        Wear(c, OutfitPresetOf(c, req.UsePresetIndex));
+        return new() { new OutfitPresetSwitchRsp { Status = StatusCode.Ok, CharId = req.CharId, UsePresetIndex = req.UsePresetIndex }, FashionNotice(s, name) };
+    }
+
+    static void Wear(CharSave c, OutfitPreset p) { c.Hat = p.Hat; c.Hair = p.Hair; c.Cloth = p.Clothes; }
+
+    static ServerSceneSyncDataNotice FashionNotice(PlayerSave s, string name)
+    {
+        var n = new ServerSceneSyncDataNotice { Status = StatusCode.Ok };
+        var d = new ServerSceneSyncData { PlayerId = s.UserId };
+        d.ServerData.Add(new SceneServerData { ActionType = SceneActionType.UpdateFashion, Player = ScenePlayerOf(s, name) });
+        n.Data.Add(d);
+        return n;
     }
 
     public static ScenePlayer ScenePlayerOf(PlayerSave s, string name) => new()

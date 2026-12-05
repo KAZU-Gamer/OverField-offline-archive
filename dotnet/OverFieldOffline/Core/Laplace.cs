@@ -1,0 +1,357 @@
+using System.Reflection;
+using System.Text.Json;
+using Google.Protobuf;
+using Pb;
+using M = Protocol;
+
+namespace OverFieldOffline.Core;
+
+/// <summary>
+/// ラプラスツリー (ability badges, 仕様書 §32) and the 探索バッグ (temporary bag).
+///   * tree: one page per field (MoonStone.StoneAreaData: scene -> StoneUnlockData page). A box costs the field's moon
+///     stones (ItemID × ItemCount) and gives the items in Resources/laplace_rewards.json (cross-checked list, see
+///     analysis/export_laplace.py). A page is complete when UnlockCount boxes are open (reward: 限定募集券 ×10, from the
+///     page's description). The field's collection achievements (StoneRewardQuestData) give one moon stone each.
+///   * abilities: an ability unlock item (tag 24, Ability.NeedItemID) opens the ability at level 0 (recording); level-up
+///     follows the flow of OpenField: no unlocked check, CostItemID × CostCount for the next level, the previous
+///     level's stat item swapped for the new one, PlayerAbilityUnlockNotice then the response.
+///   * 探索バッグ: in the fields, materials / weapons / modules picked up (boxes, drops, gathering) go into the temporary
+///     bag (recording: packType TempPack with tempPackIndex). Size 30 + the bag items owned (「探索バッグの容量増加+N」).
+///     Back in ガーデン・ロータ everything moves into the bag (PackNotice isClearTempPack, as recorded).
+/// </summary>
+public static class Laplace
+{
+    // ------------------------------------------------------------ data
+    sealed class RewardData
+    {
+        public Dictionary<string, Dictionary<string, List<long[]>>> rewards { get; set; } = new();
+        public Dictionary<string, int> bag { get; set; } = new();
+        public int bagBase { get; set; } = 30;
+    }
+
+    static readonly Lazy<RewardData> Data = new(() =>
+    {
+        using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("laplace_rewards.json")!;
+        return JsonSerializer.Deserialize<RewardData>(st) ?? new RewardData();
+    });
+    static readonly Lazy<M.AllMoonStoneDatas> Stones = new(() => GameData.LoadTable<M.AllMoonStoneDatas>("MoonStone"));
+    static readonly Lazy<List<M.AbilityConfigure>> Abilities = new(() => GameData.LoadTable<M.AllAbilityDatas>("Ability").Ability.Datas.ToList());
+
+    static M.StoneAreaDataConfigure? Area(uint scene) => Stones.Value.StoneAreaData.Datas.FirstOrDefault(a => a.SceneID == scene);
+    static IEnumerable<M.StoneUnlockDataGroupInfo> Boxes(M.StoneAreaDataConfigure a) =>
+        Stones.Value.StoneUnlockData.Datas.FirstOrDefault(u => u.ID == a.UnlockID)?.StoneUnlockDataGroupInfo ?? Enumerable.Empty<M.StoneUnlockDataGroupInfo>();
+    static IEnumerable<uint> AchieveIds(M.StoneAreaDataConfigure a) =>
+        Stones.Value.StoneRewardQuestData.Datas.FirstOrDefault(q => q.ID == a.RewardQuestID)?.StoneRewardQuestDataGroupInfo.Select(g => (uint)g.AchieveConditionID) ?? Enumerable.Empty<uint>();
+
+    static List<(uint Item, long Num)> BoxRewards(uint scene, uint box) =>
+        Data.Value.rewards.TryGetValue(scene.ToString(), out var p) && p.TryGetValue(box.ToString(), out var l)
+            ? l.Select(x => ((uint)x[0], x[1])).ToList() : new();
+
+    public const uint PageRewardItem = 110, PageRewardNum = 10; // 「[限定募集券]x10を入手」 (StringMoonStoneText 1001)
+
+    static BadgePageSave Page(PlayerSave s, uint scene)
+    {
+        if (!s.Ext.Badge.TryGetValue(scene, out var p)) s.Ext.Badge[scene] = p = new BadgePageSave();
+        return p;
+    }
+
+    /// <summary>The recorded tree (open boxes, page rewards, achievement counts and rewards), once.</summary>
+    public static void Seed(PlayerSave s, ReplayData r)
+    {
+        foreach (var (_, a) in CaptureSeed.PairsOf<AbilityBadgeListReq, AbilityBadgeListRsp>(r, "AbilityBadgeListReq"))
+        {
+            if (a.Status != StatusCode.Ok) continue;
+            foreach (var p in a.AbilityBadgePages)
+            {
+                var pg = Page(s, p.Page);
+                pg.Boxes.UnionWith(p.ActiveBoxIds);
+                pg.Rewarded |= p.IsReward;
+            }
+            foreach (var c in a.AbilityBadgeAchieves) s.Ext.BadgeCounts[c.AchieveId] = Math.Max(s.Ext.BadgeCounts.GetValueOrDefault(c.AchieveId), (long)c.Count);
+            s.Ext.BadgeAchRewarded.UnionWith(a.AbilityBadgeRewardAchieveIds);
+        }
+        foreach (var (q, a) in CaptureSeed.PairsOf<AbilityBadgePageBoxActiveReq, AbilityBadgePageBoxActiveRsp>(r, "AbilityBadgePageBoxActiveReq"))
+            if (a.Status == StatusCode.Ok) Page(s, q.Page).Boxes.Add(q.BoxId);
+    }
+
+    // ------------------------------------------------------------ tree
+    static long Count(PlayerSave s, uint achieveId) => Math.Max(s.AchieveCounts.GetValueOrDefault(achieveId), s.Ext.BadgeCounts.GetValueOrDefault(achieveId));
+
+    static readonly Lazy<List<uint>> UnlockAchieveIds = new(() => Stones.Value.StoneUnlockData.Datas
+        .SelectMany(u => u.StoneUnlockDataGroupInfo).SelectMany(b => b.UnlockAchieveID).Select(x => (uint)x).Distinct().OrderBy(x => x).ToList());
+
+    public static List<IMessage> List(PlayerSave s, AbilityBadgeListReq q)
+    {
+        var rsp = new AbilityBadgeListRsp { Status = StatusCode.Ok };
+        foreach (var a in Stones.Value.StoneAreaData.Datas.OrderBy(a => a.ID))
+        {
+            var scene = (uint)a.SceneID;
+            if (q.SceneId != 0 && q.SceneId != scene) continue;
+            s.Ext.Badge.TryGetValue(scene, out var pg);
+            // every field's page, also without progress (flow of OpenField): with only some pages the client kept its
+            // placeholder tree (「(星符)庭院之徽」, 染色 nodes, 07) for a new character opening it in ガーデン・ロータ (2026-12-05)
+            var info = new AbilityBadgePageInfo { Page = scene, IsReward = pg?.Rewarded ?? false };
+            if (pg != null) info.ActiveBoxIds.AddRange(pg.Boxes.OrderBy(x => x));
+            rsp.AbilityBadgePages.Add(info);
+        }
+        // collection achievements: only those with progress (recording: 140 entries, none at 0)
+        foreach (var a in Stones.Value.StoneAreaData.Datas)
+            foreach (var id in AchieveIds(a).Distinct())
+                if (Count(s, id) > 0) rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Count(s, id) });
+        // the boxes' unlock conditions (50001000 Lv5, 50001001 二段ジャンプ) are listed too, even at 0: without them the
+        // client cannot evaluate the tree and does not let a new character open a box (2026-12-04, new account)
+        foreach (var id in UnlockAchieveIds.Value)
+            if (GameData.Achieves.TryGetValue((int)id, out var ac))
+                rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Math.Max(0, AchieveCount(s, ac)) });
+        rsp.AbilityBadgeRewardAchieveIds.AddRange(s.Ext.BadgeAchRewarded.OrderBy(x => x));
+        return new() { rsp };
+    }
+
+    /// <summary>Open a box: pay its moon stones, give its items (tools, unlocks, abilities, bag slots ...).</summary>
+    public static List<IMessage> BoxActive(PlayerSave s, AbilityBadgePageBoxActiveReq q)
+    {
+        AbilityBadgePageBoxActiveRsp Fail(StatusCode c) => new() { Status = c, Page = q.Page, BoxId = q.BoxId };
+        var area = Area(q.Page);
+        var box = area == null ? null : Boxes(area).FirstOrDefault(b => b.BoxID == q.BoxId);
+        if (box == null || box.ItemID == 0) return new() { Fail(StatusCode.CfgNotFound) };
+        var pg = Page(s, q.Page);
+        if (pg.Boxes.Contains(q.BoxId)) return new() { Fail(StatusCode.BadReq) };
+        foreach (var aid in box.UnlockAchieveID)
+            if (GameData.Achieves.TryGetValue(aid, out var ac) && AchieveCount(s, ac) < Math.Max(1, ac.CountParam)) return new() { Fail(StatusCode.BadReq) };
+        var used = new List<ItemDetail>();
+        if (!Account.Consume(s, (uint)box.ItemID, Math.Max(1, box.ItemCount), used)) return new() { Fail(StatusCode.ItemNotEnough) };
+        pg.Boxes.Add(q.BoxId);
+        var g = new Field.Grants();
+        int before = TempMax(s);
+        var quests = new List<QuestSave>();
+        foreach (var (i, n) in BoxRewards(q.Page, q.BoxId))
+        {
+            Field.Give(s, i, n, g);
+            // a function (二段ジャンプ 101000000 ...) is not a bag item: show it in the result and advance the ItemNum
+            // conditions on it (main quest 100032 「二段ジャンプを解放する」)
+            if (GameData.UnlockFunctionIds.Contains((int)i))
+            {
+                if (!g.Shown.Any(d => d.MainItem?.ItemId == i)) g.Shown.Add(Account.BaseDetail(i, 1));
+                quests.AddRange(Account.ProgressSet(s, EAchieveCondition.ItemNum, i, 1));
+            }
+        }
+        foreach (var c in used) g.Pack.Insert(0, c);
+        var rsp = new AbilityBadgePageBoxActiveRsp { Status = StatusCode.Ok, Page = q.Page, BoxId = q.BoxId };
+        rsp.Items.AddRange(g.Shown);
+        Log.Info($"ラプラスツリー {q.Page}-{q.BoxId} を解放: {string.Join("、", g.Shown.Select(d => GameData.ItemName((int)(d.MainItem?.ItemId ?? 0))))}");
+        var o = Field.WithPack(rsp, g, s, quests);
+        if (TempMax(s) != before) o.Add(new PackNotice { Status = StatusCode.Ok, TempPackMaxSize = (uint)TempMax(s) });
+        return o;
+    }
+
+    // box conditions: player level (50001000: Lv5) or a function opened by another box (50001001: 二段ジャンプ)
+    static long AchieveCount(PlayerSave s, M.AchieveConfigure a) => a.NewAchieveCondition switch
+    {
+        (int)EAchieveCondition.PlayerLv => s.Level,
+        (int)EAchieveCondition.ItemNum => a.Param.Count == 0 ? 0 : Account.Have(s, (uint)a.Param[0]),
+        _ => s.AchieveCounts.GetValueOrDefault((uint)a.ID),
+    };
+
+    public static List<IMessage> PageReward(PlayerSave s, AbilityBadgePageRewardReq q)
+    {
+        var area = Area(q.Page);
+        if (area == null) return new() { new AbilityBadgePageRewardRsp { Status = StatusCode.CfgNotFound, Page = q.Page } };
+        var pg = Page(s, q.Page);
+        if (pg.Rewarded || pg.Boxes.Count < area.UnlockCount) return new() { new AbilityBadgePageRewardRsp { Status = StatusCode.BadReq, Page = q.Page } };
+        pg.Rewarded = true;
+        var g = new Field.Grants();
+        Field.Give(s, PageRewardItem, PageRewardNum, g);
+        var rsp = new AbilityBadgePageRewardRsp { Status = StatusCode.Ok, Page = q.Page };
+        rsp.Items.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s);
+    }
+
+    /// <summary>Collection achievements of a field: one of the field's moon stones each.</summary>
+    public static List<IMessage> AchieveReward(PlayerSave s, AbilityBadgeAchieveRewardReq q)
+    {
+        var g = new Field.Grants();
+        var rsp = new AbilityBadgeAchieveRewardRsp { Status = StatusCode.Ok };
+        foreach (var id in q.AchieveIds.Distinct())
+        {
+            var area = Stones.Value.StoneAreaData.Datas.FirstOrDefault(a => AchieveIds(a).Contains(id));
+            if (area == null || s.Ext.BadgeAchRewarded.Contains(id) || !GameData.Achieves.TryGetValue((int)id, out var ac) || Count(s, id) < Math.Max(1, ac.CountParam)) continue;
+            s.Ext.BadgeAchRewarded.Add(id);
+            rsp.AchieveIds.Add(id);
+            Field.Give(s, (uint)area.ItemID, 1, g);
+        }
+        if (rsp.AchieveIds.Count == 0) return new() { new AbilityBadgeAchieveRewardRsp { Status = StatusCode.BadReq } };
+        rsp.Items.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s);
+    }
+
+    // ------------------------------------------------------------ abilities
+    /// <summary>Called when an item is put in the bag: an ability unlock item opens its ability (level 0).</summary>
+    public static void OnItem(PlayerSave s, uint itemId)
+    {
+        if (GameData.Tag((int)itemId) != (int)EBagItemTag.UnlockAbilityItem) return;
+        foreach (var a in Abilities.Value.Where(a => a.NeedItemID == itemId))
+            if (s.Abilities.TryAdd((uint)a.ID, 0))
+            {
+                s.PendingNotices.Add(new PlayerAbilityUnlockNotice { Status = StatusCode.Ok, AbilityId = (uint)a.ID });
+                Log.Info($"能力 {a.ID} を解放");
+            }
+    }
+
+    public static List<IMessage> AbilityLevelUp(PlayerSave s, PlayerAbilityLevelUpReq q)
+    {
+        var a = Abilities.Value.FirstOrDefault(x => x.ID == q.AbilityId);
+        if (a == null) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.CfgNotFound } };
+        var lv = s.Abilities.GetValueOrDefault(q.AbilityId); // the client only offers abilities it shows as unlocked
+        var cur = new PlayerAbility { AbilityId = q.AbilityId, Level = lv };
+        var next = a.LevelInfo.FirstOrDefault(l => l.Level == lv + 1);
+        if (next == null) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.BadReq, Ability = cur } };
+        var used = new List<ItemDetail>();
+        if (!Account.Consume(s, (uint)next.CostItemID, next.CostCount, used)) return new() { new PlayerAbilityLevelUpRsp { Status = StatusCode.ItemNotEnough, Ability = cur } };
+        // the stat item of the previous level is replaced by the new one
+        var prev = a.LevelInfo.FirstOrDefault(l => l.Level == lv);
+        if (prev != null && prev.RewardItemID != 0) Account.Consume(s, (uint)prev.RewardItemID, 1, used);
+        int before = TempMax(s);
+        s.Abilities[q.AbilityId] = lv + 1;
+        var g = new Field.Grants();
+        Field.Give(s, (uint)next.RewardItemID, 1, g);
+        foreach (var c in used) g.Pack.Insert(0, c);
+        var rsp = new PlayerAbilityLevelUpRsp { Status = StatusCode.Ok, Ability = new PlayerAbility { AbilityId = q.AbilityId, Level = lv + 1 } };
+        rsp.Items.AddRange(g.Shown);
+        Log.Info($"能力 {q.AbilityId} を Lv{lv + 1} に強化");
+        var o = Field.WithPack(rsp, g, s, Account.Progress(s, EAchieveCondition.AbilityPromotion, 0));
+        o.Insert(0, new PlayerAbilityUnlockNotice { Status = StatusCode.Ok, AbilityId = q.AbilityId }); // the client refreshes the node
+        if (TempMax(s) != before) o.Add(new PackNotice { Status = StatusCode.Ok, TempPackMaxSize = (uint)TempMax(s) });
+        return o;
+    }
+
+    // ------------------------------------------------------------ 探索バッグ (temporary bag)
+    /// <summary>The fields that have a ラプラスツリー page (桜庭, ベハイム, ケーキ, event fields ...).</summary>
+    public static bool IsField(uint scene) => Area(scene) != null;
+
+    public static int TempMax(PlayerSave s) =>
+        Data.Value.bagBase + Data.Value.bag.Sum(b => s.Items.GetValueOrDefault(uint.Parse(b.Key)) > 0 ? b.Value : 0);
+
+    static bool TempTag(uint itemId) => (EBagItemTag)GameData.Tag((int)itemId) is EBagItemTag.Material or EBagItemTag.Weapon or EBagItemTag.Armor;
+
+    static uint FreeIndex(PlayerSave s)
+    {
+        uint i = 1;
+        var used = s.Ext.Temp.Select(t => t.Index).ToHashSet();
+        while (used.Contains(i)) i++;
+        return i;
+    }
+
+    public static ItemDetail TempDetail(TempSlot t)
+    {
+        var d = t.Weapon != null ? Account.WeaponDetail(t.Weapon) : t.Armor != null ? Account.Obtained(Account.ArmorDetail(t.Armor)) : Account.BaseDetail(t.ItemId, t.Num);
+        d.PackType = ItemDetail.Types.PackType.TempPack;
+        d.MainItem.TempPackIndex = t.Index;
+        return d;
+    }
+
+    /// <summary>
+    /// A pickup in a field: materials stack in one slot, each weapon / module takes a slot. Returns how many could not be
+    /// put in (the bag is full: those go straight into the bag, so nothing is lost).
+    /// </summary>
+    public static long PutTemp(PlayerSave s, uint itemId, long count, List<ItemDetail> changes)
+    {
+        if (!s.TempPickup || !IsField(s.SceneId) || s.DungeonId != 0 || !TempTag(itemId)) return count;
+        var tag = (EBagItemTag)GameData.Tag((int)itemId);
+        if (tag == EBagItemTag.Material)
+        {
+            var slot = s.Ext.Temp.FirstOrDefault(t => t.ItemId == itemId && t.Weapon == null && t.Armor == null);
+            if (slot == null)
+            {
+                if (s.Ext.Temp.Count >= TempMax(s)) return count;
+                s.Ext.Temp.Add(slot = new TempSlot { Index = FreeIndex(s), ItemId = itemId });
+            }
+            slot.Num += count;
+            changes.Add(TempDetail(slot));
+            return 0;
+        }
+        while (count > 0 && s.Ext.Temp.Count < TempMax(s))
+        {
+            var slot = new TempSlot { Index = FreeIndex(s), ItemId = itemId };
+            if (tag == EBagItemTag.Weapon) Account.ApplyRolled(slot.Weapon = new WeaponSave { Instance = s.NextInstanceId++, WeaponId = itemId });
+            else Account.ApplyRolled(slot.Armor = new ArmorSave { Instance = s.NextInstanceId++, ArmorId = itemId });
+            s.Ext.Temp.Add(slot);
+            changes.Add(TempDetail(slot));
+            count--;
+        }
+        return count;
+    }
+
+    /// <summary>Everything in the temporary bag goes into the bag (back in ガーデン・ロータ, or 一括で収納).</summary>
+    public static List<ItemDetail> StoreAll(PlayerSave s)
+    {
+        var o = new List<ItemDetail>();
+        foreach (var t in s.Ext.Temp.OrderBy(t => t.Index))
+        {
+            if (t.Weapon != null) { s.Weapons.Add(t.Weapon); o.Add(Account.WeaponDetail(t.Weapon)); }
+            else if (t.Armor != null) { s.Armors.Add(t.Armor); o.Add(Account.ArmorDetail(t.Armor)); }
+            else
+            {
+                s.Items[t.ItemId] = s.Items.GetValueOrDefault(t.ItemId) + t.Num;
+                o.RemoveAll(d => d.MainItem?.BaseItem != null && d.MainItem.ItemId == t.ItemId);
+                o.Add(Account.BaseDetail(t.ItemId, s.Items[t.ItemId]));
+            }
+        }
+        if (s.Ext.Temp.Count > 0) Log.Info($"探索バッグの {s.Ext.Temp.Count} 枠をバッグへ移動");
+        s.Ext.Temp.Clear();
+        return o;
+    }
+
+    /// <summary>PackNotice that empties the temporary bag (sent when entering ガーデン・ロータ); null when it was empty.</summary>
+    public static PackNotice? ClearNotice(PlayerSave s)
+    {
+        if (s.Ext.Temp.Count == 0) return null;
+        var n = new PackNotice { Status = StatusCode.Ok, IsClearTempPack = true };
+        n.Items.AddRange(StoreAll(s));
+        return n;
+    }
+
+    static TempPack TempPb(PlayerSave s)
+    {
+        var p = new TempPack { MaxSize = (uint)TempMax(s) };
+        foreach (var t in s.Ext.Temp.OrderBy(t => t.Index)) p.ItemInfos.Add(TempDetail(t).MainItem);
+        return p;
+    }
+
+    public static List<IMessage> TempDrop(PlayerSave s, TempPackItemDropReq q)
+    {
+        if (s.Ext.Temp.RemoveAll(t => t.Index == q.Index) == 0) return new() { new TempPackItemDropRsp { Status = StatusCode.BadReq, TempPack = TempPb(s) } };
+        return new() { new TempPackItemDropRsp { Status = StatusCode.Ok, TempPack = TempPb(s) } };
+    }
+
+    public static List<IMessage> TempSort(PlayerSave s)
+    {
+        uint i = 1;
+        foreach (var t in s.Ext.Temp.OrderBy(t => GameData.Tag((int)t.ItemId)).ThenBy(t => t.ItemId).ToList()) t.Index = i++;
+        return new() { new TempPackSortRsp { Status = StatusCode.Ok, TempPack = TempPb(s) } };
+    }
+
+    public static List<IMessage> TempStore(PlayerSave s)
+    {
+        var items = StoreAll(s);
+        var rsp = new TempPackItemStoreRsp { Status = StatusCode.Ok };
+        rsp.Items.AddRange(items);
+        var n = new PackNotice { Status = StatusCode.Ok, IsClearTempPack = true };
+        n.Items.AddRange(items);
+        return new() { rsp, n };
+    }
+}
+
+public sealed class BadgePageSave
+{
+    public HashSet<uint> Boxes { get; set; } = new();
+    public bool Rewarded { get; set; }
+}
+
+public sealed class TempSlot
+{
+    public uint Index { get; set; }
+    public uint ItemId { get; set; }
+    public long Num { get; set; }
+    public WeaponSave? Weapon { get; set; }
+    public ArmorSave? Armor { get; set; }
+}

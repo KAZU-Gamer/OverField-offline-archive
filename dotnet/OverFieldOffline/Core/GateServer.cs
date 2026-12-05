@@ -51,6 +51,8 @@ public sealed class GateSession
     public PlayerSave Save => _server.Store.Save;
     public uint ScSeq { get; private set; }
     public uint UserId { get; set; }
+    /// <summary>The ガーデン・ロータ weather last told to this client (GardenEnv.Changed).</summary>
+    public Pb.WeatherType? LastWeather;
     /// <summary>Client device time estimated from its last ping (for unsolicited clock updates).</summary>
     bool _dirty;
 
@@ -113,7 +115,8 @@ public sealed class GateSession
             try { outList = h(this, pkt, req); }
             catch (Exception e) { Log.Error($"[{Id}] handler {name}: {e.Message}"); }
         }
-        outList ??= Store.SequenceFor(name);
+        // not generated: the recorded answer to this very request if there is one, else the last recorded one
+        outList ??= Store.PairFor(name, pkt.Body) ?? Store.SequenceFor(name);
         if (outList == null)
         {
             var rsp = Protocol.RspNameFor(name);

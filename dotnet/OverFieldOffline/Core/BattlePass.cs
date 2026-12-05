@@ -112,6 +112,7 @@ public static class BattlePass
     {
         if (!s.TutorialDone || s.UnlockFunctions.Contains(UnlockFunctionId)) return null;
         s.UnlockFunctions.Add(UnlockFunctionId);
+        s.Items[UnlockFunctionId] = 1;
         var n = new PlayerUnlockFunctionNotice { Status = StatusCode.Ok };
         n.UnlockFunctions.Add(UnlockFunctionId);
         return n;

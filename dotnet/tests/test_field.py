@@ -151,6 +151,9 @@ try:
     sd = r["SceneDataNotice"].data
     check("scene 1: warp point flags listed (15101)", 15101 in sd.flagIds, list(sd.flagIds)[:10])
     check("scene 1: unopened chests are not listed", len(sd.treasureBoxes) == 0, len(sd.treasureBoxes))
+    r = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=0, loc_type=0))
+    rb = ids(r["TreasureBoxOpenRsp"].items)
+    check("桜庭 red chest 101001 = fixed weapon マジカルロッド 1403303 (pool 1601001 = 1500000+boxId)", r["TreasureBoxOpenRsp"].status == 1 and [i for i, _ in rb] == [1403303], rb)
     lv0 = save()["Level"]
     r = c.call(P.new("AreaUnlockReq", areaId=1001))
     a = r["AreaUnlockRsp"]

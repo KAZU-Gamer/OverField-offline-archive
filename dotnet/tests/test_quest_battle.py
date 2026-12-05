@@ -94,6 +94,11 @@ try:
     check("boss box holds 経験値 175", ids(r["TreasureBoxOpenRsp"].items) == [(1, 175)], ids(r["TreasureBoxOpenRsp"].items))
     r = c.call(P.new("TreasureBoxOpenReq", boxType=1, treasureBoxIndex=99, loc_type=0))
     check("unknown present box -> TREASURE_BOX_NOT_EXIST", r["TreasureBoxOpenRsp"].status == 841)
+    # story reward 1003 (exp 300, no box): the client asks again at every login in the garden -> once only
+    r = c.call(P.new("GamePlayRewardReq", rewardId=1003, num=1)); g1 = r["GamePlayRewardRsp"]
+    check("story reward 1003 gives exp 300 directly", g1.status == 1 and ids(g1.items) == [(1, 300)] and "PlayerLevelExpNotice" in r, (ids(g1.items), r["_order"]))
+    r = c.call(P.new("GamePlayRewardReq", rewardId=1003, num=1)); g2 = r["GamePlayRewardRsp"]
+    check("story reward 1003 asked again (next login) -> OK, nothing given", g2.status == 1 and len(g2.items) == 0 and "PlayerLevelExpNotice" not in r, (ids(g2.items), r["_order"]))
 
     # ---------------- end of tutorial -> main quest 100011
     r = c.call(P.new("TutorialReq", tutorial_id=9))
@@ -112,7 +117,7 @@ try:
     un = r.get("PlayerUnlockFunctionNotice")
     check("100012 completes and its reward unlocks ガチャ (100000007)", 100012 in q and q[100012].status == 3 and un is not None and 100000007 in un.unlockFunctions, r["_order"])
     pack = {d.mainItem.itemId: d.mainItem.baseItem.num for d in r["PackNotice"].items} if "PackNotice" in r else {}
-    check("... reward item 104 in the bag, unlock item not stored as an item", pack.get(104) == 1 and 100000007 not in pack, pack)
+    check("... reward item 104 in the bag, the unlock item too (×1, live: EBagItemTag_UnlockItem)", pack.get(104) == 1 and pack.get(100000007) == 1, pack)
     check("... 100013 (draw a gacha) started", 100013 in q and q[100013].status == 1, list(q))
     r = c.call(P.new("GachaReq", gachaId=1000, isSingle=True), wait=1.5)
     q = quests(r)

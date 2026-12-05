@@ -197,17 +197,25 @@ public static class Achievements
     static bool Reached(PlayerSave s, uint id) =>
         GameData.Achieves.TryGetValue((int)id, out var a) && s.AchieveCounts.GetValueOrDefault(id) >= Math.Max(1, a.CountParam);
 
-    static List<ItemDetail> GrantPool(PlayerSave s, int pool)
+    /// <summary>
+    /// Grants a reward pool. The reward screen shows the response's items as "what was earned", so the response
+    /// carries the amounts given (Grants.Shown) and only PackNotice the new totals (investigation 2026-12-03: the
+    /// screen showed 無償晶石 x613600, the total owned).
+    /// </summary>
+    static Field.Grants GrantPool(PlayerSave s, int pool)
     {
-        var l = new List<ItemDetail>();
-        if (pool != 0) Account.GrantRewardPool(s, pool, l);
-        return l;
+        var g = new Field.Grants();
+        if (pool != 0) foreach (var (id, n) in Field.Roll(s, pool)) Field.Give(s, id, n, g);
+        return g;
     }
 
-    static List<IMessage> WithPack(IMessage rsp, List<ItemDetail> changes)
+    static List<IMessage> WithPack(IMessage rsp, List<ItemDetail> changes) { var g = new Field.Grants(); g.Pack.AddRange(changes); return WithPack(rsp, g); }
+
+    static List<IMessage> WithPack(IMessage rsp, Field.Grants g)
     {
         var o = new List<IMessage> { rsp };
-        if (changes.Count > 0) { var p = new PackNotice { Status = StatusCode.Ok }; p.Items.AddRange(changes); o.Add(p); }
+        var pack = g.Pack.Where(x => x.MainItem?.ItemId != Account.ExpItem).ToList();
+        if (pack.Count > 0) { var p = new PackNotice { Status = StatusCode.Ok }; p.Items.AddRange(pack); o.Add(p); }
         return o;
     }
 
@@ -240,7 +248,7 @@ public static class Achievements
         s.RewardedAchieves.Add(req.AchieveId);
         var got = GrantPool(s, g.Reward);
         var rsp = new GetOneAchieveAwardRsp { Status = StatusCode.Ok };
-        rsp.Rewards.AddRange(got);
+        rsp.Rewards.AddRange(got.Shown);
         Log.Info($"アチーブメント {req.AchieveId} の報酬を受取");
         return WithPack(rsp, got);
     }
@@ -256,7 +264,7 @@ public static class Achievements
         s.RewardedAchieveGroups.Add(req.GroupId);
         var got = GrantPool(s, q.RewardID);
         var rsp = new GetAchieveGroupAwardRsp { Status = StatusCode.Ok };
-        rsp.Rewards.AddRange(got);
+        rsp.Rewards.AddRange(got.Shown);
         return WithPack(rsp, got);
     }
 
@@ -378,7 +386,7 @@ public static class Achievements
         l.Rewarded.Add(req.AchieveId);
         var got = GrantPool(s, pool);
         var rsp = Rsp(StatusCode.Ok);
-        rsp.Items.AddRange(got);
+        rsp.Items.AddRange(got.Shown);
         return WithPack(rsp, got);
     }
 

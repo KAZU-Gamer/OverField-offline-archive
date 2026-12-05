@@ -7,7 +7,13 @@ namespace OverFieldOffline.Core;
 public static class Commerce
 {
     // ------------------------------------------------------------ server clock (banner period switch)
-    public static long Offset(PlayerSave s) => s.ChannelClockOffsetMs ?? s.ClockOffsetMs;
+    /// <summary>
+    /// Effective clock offset. A period the user picked (gacha / pass / wish tree / event / date: ClockOffsetMs ≠ 0) wins
+    /// over the date of an open channel's event decoration (ChannelClockOffsetMs). Before 2.20 the channel date won, so in
+    /// channel 10 (decoration of 2025-08-15) picking the 2025-12-18 banner changed nothing (investigation 2026-12-05).
+    /// The client has one clock only, so while a period is picked the channel shows that date's look.
+    /// </summary>
+    public static long Offset(PlayerSave s) => s.ClockOffsetMs != 0 ? s.ClockOffsetMs : s.ChannelClockOffsetMs ?? 0;
     public static long NowMs(PlayerSave s) => RealNowMs + Offset(s);
     public static long RealNowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     /// <summary>Virtual clock offset as the client receives it (PlayerTimeOffset, seconds).</summary>
@@ -47,13 +53,67 @@ public static class Commerce
 
     static int SsrPity(global::Protocol.GachaInfoConfigure g) => g.MaxTimes > 0 ? g.MaxTimes : (g.NewUIGachaType == 1 ? 50 : 70);
 
-    static GachaInfo Info(PlayerSave s, global::Protocol.GachaInfoConfigure g) => new()
+    /// <summary>
+    /// The ★4 pity is shared by the banners of one kind (NewUIGachaType): recording 2026-12-03, the limited banners
+    /// 3017 / 103007 / 903017 all showed guarantee 63 while only 903017 had pulls. Older saves kept it per banner.
+    /// </summary>
+    static uint PityKey(global::Protocol.GachaInfoConfigure g) => g.NewUIGachaType > 0 ? 0x80000000u | (uint)g.NewUIGachaType : (uint)g.ID;
+
+    static uint Pity(PlayerSave s, global::Protocol.GachaInfoConfigure g)
     {
-        GachaId = (uint)g.ID,
-        GachaTimes = s.GachaTimes.GetValueOrDefault((uint)g.ID),
-        IsFree = g.IsFree,
-        Guarantee = (uint)Math.Max(0, SsrPity(g) - (int)s.GachaPity.GetValueOrDefault((uint)g.ID)),
-    };
+        if (s.GachaPity.TryGetValue(PityKey(g), out var v)) return v;
+        return GameData.Gachas.Values.Where(x => x.ID == g.ID || (g.NewUIGachaType > 0 && x.NewUIGachaType == g.NewUIGachaType))
+            .Select(x => s.GachaPity.GetValueOrDefault((uint)x.ID)).DefaultIfEmpty(0u).Max();
+    }
+
+    /// <summary>
+    /// Outfit banners (EUIGachaType_Fashion) let the player pick one item (OptionalUpPoolItemReq). Recording
+    /// 2026-12-03, banner 4000: optionalValue starts at 5 and grows by 5 with every 10-pull; the pull that gave the
+    /// picked item reset it to 5 and cleared the pick. Read here as "the chance in % that the pull's ★4 is the pick".
+    /// </summary>
+    const int FashionType = 5, OptionalBase = 5, OptionalStep = 5;
+    static bool HasOptional(global::Protocol.GachaInfoConfigure g) => g.NewUIGachaType == FashionType;
+
+    static GachaInfo Info(PlayerSave s, global::Protocol.GachaInfoConfigure g)
+    {
+        var id = (uint)g.ID;
+        var i = new GachaInfo
+        {
+            GachaId = id,
+            GachaTimes = s.GachaTimes.GetValueOrDefault(id),
+            IsFree = g.IsFree,
+            HasFullPick = s.GachaFullPick.Contains(id),
+            OptionalUpItem = s.GachaOptionalItem.GetValueOrDefault(id),
+            OptionalValue = s.GachaOptionalValue.TryGetValue(id, out var ov) ? ov : HasOptional(g) ? OptionalBase : 0u,
+        };
+        // banners without a ★4 pity (outfits) show none (recording: banner 4000 had no guarantee)
+        if (!HasOptional(g)) i.Guarantee = (uint)Math.Max(0, SsrPity(g) - (int)Pity(s, g));
+        return i;
+    }
+
+    /// <summary>Pick the item of an outfit banner (OptionalUpPoolItemReq: gacha_id, poo_id, item_id).</summary>
+    public static List<IMessage> OptionalUpPoolItem(PlayerSave s, OptionalUpPoolItemReq req)
+    {
+        if (!GameData.Gachas.TryGetValue((int)req.GachaId, out var g))
+            return new() { new OptionalUpPoolItemRsp { Status = StatusCode.Fail } };
+        s.GachaOptionalItem[req.GachaId] = req.ItemId;
+        if (!s.GachaOptionalValue.ContainsKey(req.GachaId)) s.GachaOptionalValue[req.GachaId] = OptionalBase;
+        return new() { new OptionalUpPoolItemRsp { Status = StatusCode.Ok, Info = Info(s, g) } };
+    }
+
+    /// <summary>Copy the recorded banner counters (GachaListRsp / GachaRsp / OptionalUpPoolItemRsp info).</summary>
+    public static void SeedGacha(PlayerSave s, GachaInfo i)
+    {
+        if (!GameData.Gachas.TryGetValue((int)i.GachaId, out var g)) return;
+        if (i.GachaTimes != 0) s.GachaTimes[i.GachaId] = i.GachaTimes;
+        if (i.HasFullPick) s.GachaFullPick.Add(i.GachaId);
+        if (i.OptionalValue != 0) s.GachaOptionalValue[i.GachaId] = i.OptionalValue;
+        if (i.OptionalUpItem != 0) s.GachaOptionalItem[i.GachaId] = i.OptionalUpItem; else s.GachaOptionalItem.Remove(i.GachaId);
+        if (i.Guarantee != 0) s.GachaPity[PityKey(g)] = (uint)Math.Max(0, SsrPity(g) - (int)i.Guarantee);
+    }
+
+    /// <summary>The kind of a banner (records are shown per kind: 3017 and 103007 both list the pulls on 903017).</summary>
+    static int KindOf(uint gachaId) => GameData.Gachas.TryGetValue((int)gachaId, out var g) && g.NewUIGachaType > 0 ? g.NewUIGachaType : -(int)gachaId;
 
     sealed class Pools
     {
@@ -96,11 +156,11 @@ public static class Commerce
         if (single && g.ID == FirstPullBanner && s.GachaTimes.GetValueOrDefault(id) == 0 && GameData.Characters.ContainsKey(FirstPullCharacter))
         {
             s.GachaTimes[id] = 1;
-            s.GachaPity[id] = 0;
+            s.GachaPity[PityKey(g)] = 0;
             gotSsr = true;
             return FirstPullCharacter;
         }
-        var pity = s.GachaPity.GetValueOrDefault(id) + 1;
+        var pity = Pity(s, g) + 1;
         var srPity = s.GachaTimes.GetValueOrDefault(id) % 10 == 9;
         int r = Random.Shared.Next(10000);
         bool ssr = pity >= SsrPity(g) || r < 100;
@@ -111,12 +171,12 @@ public static class Commerce
             if (p.Up.Count > 0 && (Random.Shared.Next(2) == 0 || p.SsrChar.Count == 0)) item = Pick(p.Up);
             else if (p.SsrChar.Count > 0) item = Pick(p.SsrChar);
             else item = Pick(p.SsrOther.Count > 0 ? p.SsrOther : p.SrOther.Count > 0 ? p.SrOther : p.Low);
-            s.GachaPity[id] = 0;
+            s.GachaPity[PityKey(g)] = 0;
             gotSsr = true;
         }
         else
         {
-            s.GachaPity[id] = pity;
+            s.GachaPity[PityKey(g)] = pity;
             if (sr && p.SrChar.Count > 0 && Random.Shared.Next(10) < 3) item = Pick(p.SrChar);
             else if (sr && p.SsrOther.Count > 0) item = Pick(p.SsrOther);
             else item = Pick(p.SrOther.Count > 0 ? p.SrOther : p.Low.Count > 0 ? p.Low : p.SrChar);
@@ -147,19 +207,34 @@ public static class Commerce
         for (int i = 0; i < times; i++)
         {
             var item = RollOne(s, g, pools, ref ssr, req.IsSingle);
+            var isNew = !Owned(s, (uint)item);
             var got = new List<ItemDetail>();
+            var had = new Dictionary<uint, long>(s.Items);
             Account.Grant(s, (uint)item, 1, got);
             // the first detail is the drawn item; conversions (duplicate character -> material) follow
             var main = got.FirstOrDefault(d => d.MainItem.ItemId == (uint)item) ?? got.FirstOrDefault();
             if (main != null)
             {
                 var shown = main.Clone();
-                foreach (var extra in got.Where(d => d != main)) shown.TransformedItem.Add(extra.MainItem);
+                foreach (var extra in got.Where(d => d != main))
+                {
+                    // a conversion shows the amount given, not the new total
+                    var x = extra.MainItem.Clone();
+                    if (x.BaseItem != null) x.BaseItem.Num = Math.Max(0, x.BaseItem.Num - had.GetValueOrDefault(x.ItemId));
+                    shown.TransformedItem.Add(x);
+                }
+                if (shown.MainItem?.BaseItem != null && shown.MainItem.ItemId == (uint)item)
+                    shown.MainItem.BaseItem.Num = Math.Max(1, shown.MainItem.BaseItem.Num - had.GetValueOrDefault((uint)item));
+                // the card's rank (frame and animation): the pool's tier, like the recording (outfit banner 4000: dye 1,
+                // furniture 2, ★3 weapons 3, ★4 weapons and outfits 4); character banners: the item's quality
+                shown.ExtraQuality = Tier(g, item);
+                if (isNew && shown.MainItem != null) shown.MainItem.IsNew = true;
                 rsp.Items.Add(shown);
             }
             changes.AddRange(got);
             s.GachaRecords.Add(new GachaRecSave { GachaId = g.ID == 0 ? 0 : (uint)g.ID, ItemId = (uint)item, Time = NowMs(s) });
         }
+        if (HasOptional(g)) OptionalAfterPull(s, g, rsp, changes);
         if (s.GachaRecords.Count > 2000) s.GachaRecords.RemoveRange(0, s.GachaRecords.Count - 2000);
         rsp.Info = Info(s, g);
         var pack = new PackNotice { Status = StatusCode.Ok };
@@ -169,19 +244,60 @@ public static class Commerce
         return new() { rsp, pack };
     }
 
+    static uint Tier(global::Protocol.GachaInfoConfigure g, int item)
+    {
+        var q = Math.Max(1, GameData.Quality(item));
+        var poolId = GameData.GachaPools.ContainsKey(g.Method1ID) ? g.Method1ID : g.ID;
+        var pools = GameData.GachaPools.GetValueOrDefault(poolId) ?? new();
+        for (int i = 0; i < pools.Count; i++)
+            if (GameData.GachaRewardPools.TryGetValue(pools[i], out var rp) && rp.Items.Any(x => x.ItemID == item))
+                return (uint)Math.Max(q, Math.Min(4, i + 1));
+        return (uint)q;
+    }
+
     public static GachaRecordRsp GachaRecord(PlayerSave s, GachaRecordReq req)
     {
         const int per = 5;
-        var recs = s.GachaRecords.Where(r => r.GachaId == req.GachaId).Reverse().ToList();
+        var kind = KindOf(req.GachaId);
+        var recs = s.GachaRecords.Where(r => KindOf(r.GachaId) == kind).OrderBy(r => r.Time).Reverse().ToList();
         var rsp = new GachaRecordRsp
         {
-            Status = StatusCode.Ok, GachaId = req.GachaId, Page = req.Page,
+            Status = StatusCode.Ok,
             TotalPage = (uint)Math.Max(1, (recs.Count + per - 1) / per),
         };
         int page = (int)Math.Max(1, req.Page);
         foreach (var r in recs.Skip((page - 1) * per).Take(per))
             rsp.Records.Add(new PlayerGachaRecord { GachaId = r.GachaId, ItemId = r.ItemId, GachaTime = r.Time });
         return rsp;
+    }
+
+    /// <summary>Outfit banner pick: with optionalValue % the pull's best item becomes the picked one (then reset).</summary>
+    static void OptionalAfterPull(PlayerSave s, global::Protocol.GachaInfoConfigure g, GachaRsp rsp, List<ItemDetail> changes)
+    {
+        var id = (uint)g.ID;
+        var value = s.GachaOptionalValue.TryGetValue(id, out var v) ? v : (uint)OptionalBase;
+        var pick = s.GachaOptionalItem.GetValueOrDefault(id);
+        if (pick != 0 && rsp.Items.Count > 0 && Random.Shared.Next(100) < value)
+        {
+            // replace the best item of the pull (the ★4) by the picked one
+            var best = rsp.Items.OrderByDescending(d => GameData.Quality((int)d.MainItem.ItemId)).First();
+            var gone = best.MainItem.ItemId;
+            if (gone != pick)
+            {
+                Account.Consume(s, gone, 1, new List<ItemDetail>());
+                var got = new List<ItemDetail>();
+                Account.Grant(s, pick, 1, got);
+                var shown = got.FirstOrDefault(d => d.MainItem.ItemId == pick) ?? got.FirstOrDefault();
+                if (shown != null) { var x = shown.Clone(); x.ExtraQuality = Tier(g, (int)pick); rsp.Items[rsp.Items.IndexOf(best)] = x; }
+                changes.AddRange(got);
+                var rec = s.GachaRecords.LastOrDefault(r => r.GachaId == id && r.ItemId == gone);
+                if (rec != null) rec.ItemId = pick;
+            }
+            s.GachaOptionalItem.Remove(id);
+            s.GachaOptionalValue[id] = OptionalBase;
+        }
+        else s.GachaOptionalValue[id] = Math.Min(100u, value + OptionalStep);
+        rsp.Info = Info(s, g);
     }
 
     // ------------------------------------------------------------ shop
@@ -331,18 +447,21 @@ public static class Commerce
         var outList = new List<IMessage> { new CreatePayOrderRsp { Status = StatusCode.Ok, OrderId = orderId, ResultStr = "success" } };
         bool first = counter.Times == 0;
         var poolId = first && gi.FirstBuyShopPoolID != 0 ? gi.FirstBuyShopPoolID : gi.ShopPoolID;
-        var got = new List<ItemDetail>();
+        // the purchase notice shows what was bought (amounts given); PackNotice carries the new totals
+        // (investigation 2026-12-03: the notice showed the totals, e.g. 19,160 for a 6,480 pack)
+        var g = new Field.Grants();
         if (GameData.ShopPools.TryGetValue(poolId, out var pool))
             foreach (var it in pool.Items)
             {
-                Account.Grant(s, (uint)it.ItemID, Math.Max(1, it.ItemNum), got);
-                if (it.AddItemID != 0 && it.AddItemNum > 0) Account.Grant(s, (uint)it.AddItemID, it.AddItemNum, got);
+                Field.Give(s, (uint)it.ItemID, Math.Max(1, it.ItemNum), g);
+                if (it.AddItemID != 0 && it.AddItemNum > 0) Field.Give(s, (uint)it.AddItemID, it.AddItemNum, g);
             }
+        var got = g.Shown;
         counter.Times++;
         var n = new PaySendGoodsNotice { Status = StatusCode.Ok, ShopId = req.ShopId, OrderId = orderId, Grids = GridPb(s, req.ShopId, gi, counter.Times) };
         n.Items.AddRange(got);
         var pack = new PackNotice { Status = StatusCode.Ok };
-        pack.Items.AddRange(got);
+        pack.Items.AddRange(g.Pack);
         outList.Add(n);
         outList.Add(pack);
         Log.Info($"擬似課金: shop {req.ShopId} grid {req.GridId} -> {string.Join(", ", got.Select(d => $"{GameData.ItemName((int)d.MainItem.ItemId)}"))}（実際の課金なし）");

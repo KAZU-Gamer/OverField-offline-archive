@@ -76,6 +76,26 @@ log = open(os.path.join(home, "logs", "server.log"), encoding="utf-8").read()
 labels = re.findall(r"イベント装飾「(.+?)」", log)
 check("stage labels logged (桜/観覧車/クリスマス ...)", any("桜" in l for l in labels) and any("観覧車" in l for l in labels), sorted(set(labels)))
 
+# ---------------------------------------------------------------- a picked gacha period wins over the channel decoration date (2.20)
+home3 = tempfile.mkdtemp(prefix="ofgp_")
+env3 = dict(os.environ, OF_HOME=home3, OF_CONFIG=os.path.join(home3, "config.json"))
+json.dump({"GameDir": home3}, open(os.path.join(home3, "config.json"), "w"))
+subprocess.run([EXE, "status"], env=env3, capture_output=True)
+subprocess.run([EXE, "banner", "3003"], env=env3, capture_output=True)
+p = subprocess.Popen([EXE, "run"], env=env3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); wait_port(11001)
+try:
+    c = Client()
+    c.call(P.new("VerifyLoginTokenReq")); c.call(P.new("PlayerLoginReq")); c.call(P.new("PlayerMainDataReq"))
+    c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=10))
+    push = [d for n, _, d in r if n == "PlayerTimeOffsetNotice"]
+    check("picked banner 3003 (2025-12-18): channel 10 (decoration 2025-08-15) does not move the clock", not push or cts(push[0]).startswith("2025-12"), push and cts(push[0]))
+    g = [d for n, _, d in c.call(P.new("GachaListReq")) if n == "GachaListRsp"]
+    check("... and the gacha list in channel 10 has banner 3003", g and 3003 in [x.gachaId for x in g[0].gachas], g and [x.gachaId for x in g[0].gachas])
+    c.close()
+finally:
+    p.kill(); p.wait()
+
 # ---------------------------------------------------------------- checklist (capture through a fake real server)
 home2 = tempfile.mkdtemp(prefix="ofchk_")
 upcfg = os.path.join(home2, "up.json")
@@ -107,7 +127,7 @@ check("login-time auto request (GachaListReq) does not complete anything", "ガ�
 check("2.12: unimplemented requests are on the checklist (item use, optional friend list)",
       {"アイテムを使う", "フレンド一覧・検索を開く"} <= set(done), done)
 check("2.12: wish list / bless tree complete on the operation (opening the screen sends nothing)",
-      {"ほしい物リストに登録・解除する", "祝福の樹で解放する"} <= set(done), done)
+      {"ほしい物リストに登録・解除する", "祈願の木で解放する"} <= set(done), done)
 
 # import while the packet log is still open for writing (GUI import during / right after a capture)
 capdir = [r for r, _, fs in os.walk(os.path.join(home2, "captures")) if "packets.jsonl" in fs][0]

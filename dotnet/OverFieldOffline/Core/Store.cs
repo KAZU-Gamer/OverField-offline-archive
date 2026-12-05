@@ -20,6 +20,17 @@ public sealed class ReplayData
     /// lists): rsp name -> bodies of the latest recording. Used to copy the captured account (CaptureSeed).
     /// </summary>
     [JsonPropertyName("all")] public Dictionary<string, List<string>> All { get; set; } = new();
+    /// <summary>
+    /// Request body -> its direct answer, per request name (latest recording wins, distinct request bodies only).
+    /// Lets answers that depend on the request (friend list type, character, archive key, gacha page) be copied.
+    /// </summary>
+    [JsonPropertyName("pairs")] public Dictionary<string, List<ReplayPair>> Pairs { get; set; } = new();
+}
+
+public sealed class ReplayPair
+{
+    [JsonPropertyName("req")] public string Req { get; set; } = "";
+    [JsonPropertyName("rsp")] public string Rsp { get; set; } = "";
 }
 
 public sealed class Vec3
@@ -54,6 +65,9 @@ public sealed class CharSave
     public uint GatherWeapon { get; set; }
     /// <summary>The captured pb.Character (base64): fields not modelled here (dyes, achievements) come from it.</summary>
     public string? Raw { get; set; }
+    /// <summary>Outfit presets changed locally: index -> pb.OutfitPreset (base64), and the one in use.</summary>
+    public Dictionary<uint, string> OutfitPresets { get; set; } = new();
+    public uint? InUseOutfit { get; set; }
     /// <summary>Equipment or tools changed locally (kept when a new recording is imported).</summary>
     public bool LocalEquip { get; set; }
 }
@@ -182,6 +196,8 @@ public sealed class ItemCount
 {
     public uint Id { get; set; }
     public long Num { get; set; }
+    /// <summary>A rolled weapon / module (pb.WeaponInstance / ArmorInstance, base64) waiting in a chest or drop (DropRoll).</summary>
+    public string? Raw { get; set; }
 }
 
 public sealed class BoxSave
@@ -309,8 +325,23 @@ public sealed class PlayerSave
     public Dictionary<uint, uint> GachaTimes { get; set; } = new();
     public Dictionary<uint, uint> GachaPity { get; set; } = new();
     public List<GachaRecSave> GachaRecords { get; set; } = new();
+    /// <summary>Banners whose full pick was used (GachaInfo.hasFullPick, from the recording).</summary>
+    public HashSet<uint> GachaFullPick { get; set; } = new();
+    /// <summary>Outfit banners: picked item and its chance in % (GachaInfo.optionalUpItem / optionalValue).</summary>
+    public Dictionary<uint, uint> GachaOptionalItem { get; set; } = new();
+    public Dictionary<uint, uint> GachaOptionalValue { get; set; } = new();
+    /// <summary>Garden counters of the recording (GardenBaseInfo likesNum / accessNum).</summary>
+    public long GardenLikes { get; set; }
+    public long GardenAccess { get; set; }
+    /// <summary>Recorded exploration per scene (SceneProcessListRsp); shown when higher than the local count.</summary>
+    public Dictionary<uint, uint> SceneProcessRecorded { get; set; } = new();
+    /// <summary>Recorded landmark mission counts (AreaAchieveListRsp, achieve ID -> count).</summary>
+    public Dictionary<uint, ulong> AreaAchieveRecorded { get; set; } = new();
     /// <summary>Server clock offset (used to open past limited banners).</summary>
     public long ClockOffsetMs { get; set; }
+    /// <summary>ガーデン・ロータ: game seconds added to the time of day, weather 0 = auto / 1 = sunny / 2 = rainy (GardenEnv).</summary>
+    public long TodOffsetSec { get; set; }
+    public int WeatherMode { get; set; }
     /// <summary>Clock offset forced by the current open channel's event stage (not saved).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public long? ChannelClockOffsetMs { get; set; }
     /// <summary>通行証 per season (Activity.ID).</summary>
@@ -328,6 +359,24 @@ public sealed class PlayerSave
     public bool CaptureSeeded { get; set; }
     /// <summary>Dungeon the player is in (not saved).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public uint DungeonId { get; set; }
+    /// <summary>Last dungeon entered (DungeonRepeatEnterReq after leaving).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public uint LastDungeonId { get; set; }
+    /// <summary>Abyss: half of a double-team stage (0/1) and the bonus type of the run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int AbyssHalf { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public Pb.AbyssRankType AbyssBonus { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int BossRushStage { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public uint[]? BossRushTeam { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public long BossRushStartMs { get; set; }
+    /// <summary>Abyss records by season (Dungeons.cs).</summary>
+    public Dictionary<uint, AbyssSeasonSave> Abyss { get; set; } = new();
+    /// <summary>Boss rush records by season.</summary>
+    public Dictionary<uint, BossRushSave> BossRush { get; set; } = new();
+    /// <summary>Second password (SPOperateReq), null = off.</summary>
+    public string? SpPassword { get; set; }
+    /// <summary>Player abilities (PlayerAbilityListRsp): id -> level, seeded from the recording.</summary>
+    public Dictionary<uint, uint> Abilities { get; set; } = new();
+    /// <summary>State of the requests added in 2.19 (Extras.cs): events, mail, dispatch, crafting achievements, dyes ...</summary>
+    public ExtraSave Ext { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public List<uint> PendingFlagAdd { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public List<uint> PendingFlagRemove { get; set; } = new();
     /// <summary>Every item ID ever obtained (GetCollectItemIdsRsp, 図鑑).</summary>
@@ -338,6 +387,10 @@ public sealed class PlayerSave
     [System.Text.Json.Serialization.JsonIgnore] public List<Pb.ItemDetail> PendingPack { get; set; } = new();
     /// <summary>Functions unlocked as a side effect (PlayerUnlock items); sent as PlayerUnlockFunctionNotice.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public List<uint> PendingUnlocks { get; set; } = new();
+    /// <summary>Other notices caused by a side effect (PlayerAbilityUnlockNotice ...); sent by the dispatcher.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<Google.Protobuf.IMessage> PendingNotices { get; set; } = new();
+    /// <summary>Set while a field pickup is handled: materials / equipment go into the 探索バッグ (Laplace.PutTemp).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool TempPickup { get; set; }
     /// <summary>Quests changed or added; sent as QuestNotice unless the handler already did.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingQuests { get; set; } = new();
 
@@ -362,11 +415,30 @@ public sealed class Store
 
     public Store() => Reload();
 
+    static bool _reimporting;
+    static int ReplayFormat(ReplayData r) => r.Meta.TryGetValue("format", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt32() : 1;
+    static string[] CaptureFiles() => Directory.Exists(AppConfig.CaptureDir)
+        ? Directory.GetFiles(AppConfig.CaptureDir, "packets*.jsonl", SearchOption.AllDirectories) : Array.Empty<string>();
+
     public void Reload()
     {
         Directory.CreateDirectory(AppConfig.DataDir);
         try { if (File.Exists(ReplayPath)) Replay = JsonSerializer.Deserialize<ReplayData>(File.ReadAllText(ReplayPath)) ?? new(); }
         catch (Exception e) { Log.Error($"replay.json 読込失敗: {e.Message}"); Replay = new(); }
+        if (HasCapture && !_reimporting && ReplayFormat(Replay) < Importer.Format && CaptureFiles().Length > 0)
+        {
+            // imported by an older version: pairs and every scene's data were not kept (explored scenes, archive
+            // values, gacha counters). Import the kept captures again; the local progress is merged as on a re-import.
+            _reimporting = true;
+            try
+            {
+                Log.Warn("古い形式の記録データを、保存されている記録から取り込み直します");
+                Importer.Import(Directory.GetDirectories(AppConfig.CaptureDir), AppConfig.Load().GatePort);
+                Replay = JsonSerializer.Deserialize<ReplayData>(File.ReadAllText(ReplayPath)) ?? new();
+            }
+            catch (Exception e) { Log.Warn($"記録の取り込み直しに失敗: {e.Message}"); }
+            finally { _reimporting = false; }
+        }
         try { if (File.Exists(SavePath)) Save = JsonSerializer.Deserialize<PlayerSave>(File.ReadAllText(SavePath)) ?? new(); }
         catch (Exception e) { Log.Error($"save.json 読込失敗: {e.Message}"); Save = new(); }
         if (HasCapture && !Save.CaptureSeeded)
@@ -392,9 +464,14 @@ public sealed class Store
         if (HasCapture && Save.PlayerLabel == 0 && CaptureSeed.RecordedLabel(Replay) is uint label && label != 0)
         {
             // recorded accounts imported before 0.3: the shown UID (playerLabel) was replaced by playerId
-            if (Save.ChannelId == Save.UserId) Save.ChannelId = label; // the my-channel number follows the label
             Save.PlayerLabel = label;
             Log.Info($"記録アカウントの UID を公式の表示どおり {label} にしました（内部 ID {Save.UserId}）");
+            Persist();
+        }
+        if (Save.PlayerLabel != 0 && Save.PlayerLabel != Save.UserId && Save.ChannelId == Save.PlayerLabel)
+        {
+            // 0.3 builds of 2026-12-03 moved the my-channel to the label; the official channel id is the player id
+            Save.ChannelId = Save.UserId;
             Persist();
         }
         if (Save.Version < PlayerSave.CurrentVersion) { Save.Version = PlayerSave.CurrentVersion; Persist(); }
@@ -416,6 +493,24 @@ public sealed class Store
         if (!Replay.Sequences.TryGetValue(req, out var seq) || seq.Count == 0) return null;
         return seq.Select(e => new OutMsg(e.Name, Convert.FromBase64String(e.Body))).ToList();
     }
+
+    /// <summary>The recorded answer to exactly this request body (and what the server pushed with it), or null.</summary>
+    public List<OutMsg>? PairFor(string req, byte[] body)
+    {
+        if (!Replay.Pairs.TryGetValue(req, out var l)) return null;
+        var b64 = Convert.ToBase64String(body);
+        var hit = l.LastOrDefault(p => p.Req == b64);
+        if (hit == null) return null;
+        var rspName = req[..^3] + "Rsp";
+        var o = new List<OutMsg> { new(rspName, Convert.FromBase64String(hit.Rsp)) };
+        if (Replay.Sequences.TryGetValue(req, out var seq)) o.AddRange(seq.Where(e => e.Name != rspName).Select(e => new OutMsg(e.Name, Convert.FromBase64String(e.Body))));
+        return o;
+    }
+
+    /// <summary>All recorded (request, answer) pairs of a request name.</summary>
+    public IEnumerable<(TReq Req, TRsp Rsp)> Pairs<TReq, TRsp>(string req)
+        where TReq : class, Google.Protobuf.IMessage<TReq>, new() where TRsp : class, Google.Protobuf.IMessage<TRsp>, new()
+        => CaptureSeed.PairsOf<TReq, TRsp>(Replay, req);
 
     public byte[]? RspBody(string rsp) => Replay.Rsp.TryGetValue(rsp, out var b) ? Convert.FromBase64String(b) : null;
 }

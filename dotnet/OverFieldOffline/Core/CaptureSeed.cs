@@ -26,6 +26,16 @@ public static class CaptureSeed
     public static uint? RecordedLabel(ReplayData replay)
         => replay.Rsp.TryGetValue("PlayerMainDataRsp", out var b) ? Parse<PlayerMainDataRsp>(b)?.PlayerLabel : null;
 
+    /// <summary>Recorded (request, direct answer) pairs of a request name, oldest first.</summary>
+    public static IEnumerable<(TReq Req, TRsp Rsp)> PairsOf<TReq, TRsp>(ReplayData replay, string req)
+        where TReq : class, Google.Protobuf.IMessage<TReq>, new() where TRsp : class, Google.Protobuf.IMessage<TRsp>, new()
+    {
+        if (!replay.Pairs.TryGetValue(req, out var l)) yield break;
+        foreach (var p in l)
+            // an empty request (AbyssInfoReq etc.) is an empty message, not a parse failure
+            if ((string.IsNullOrEmpty(p.Req) ? new TReq() : Parse<TReq>(p.Req)) is { } q && Parse<TRsp>(p.Rsp) is { } r) yield return (q, r);
+    }
+
     public static void Apply(PlayerSave s, ReplayData replay)
     {
         T? Rsp<T>(string name) where T : class, Google.Protobuf.IMessage<T>, new()
@@ -178,7 +188,9 @@ public static class CaptureSeed
         if (Rsp<GetAchieveGroupListRsp>("GetAchieveGroupListRsp") is { } gl) foreach (var g in gl.RewardedGroupIdLst) s.RewardedAchieveGroups.Add(g);
 
         // ---------------- field state of the recorded scenes, warp points, 図鑑
-        foreach (var n in Pushed<SceneDataNotice>("PlayerMainDataReq").Concat(Pushed<SceneDataNotice>("ChangeSceneChannelReq")))
+        // every scene visited while recording (oldest first), then the last ones of the sequences
+        var scenes = (replay.All.TryGetValue("SceneDataNotice", out var sl) ? sl : new()).Select(Parse<SceneDataNotice>).OfType<SceneDataNotice>();
+        foreach (var n in scenes.Concat(Pushed<SceneDataNotice>("PlayerMainDataReq")).Concat(Pushed<SceneDataNotice>("ChangeSceneChannelReq")))
         {
             var d = n.Data; if (d == null) continue;
             foreach (var a in d.Areas.Where(a => a.AreaState == AreaData.Types.AreaState.Unlock))
@@ -201,6 +213,9 @@ public static class CaptureSeed
         var ids = Rsp<GetCollectItemIdsRsp>("GetCollectItemIdsRsp");
         if (ids != null) foreach (var i in ids.ItemIds) s.ObtainedIds.Add(i);
 
+        // ---------------- counters the screens show (recording 2026-12-03 replay check)
+        SeedCounters(s, replay);
+
         // what came from the recording (to tell local changes apart at the next import)
         s.Baseline = new SeedBaseline
         {
@@ -211,6 +226,57 @@ public static class CaptureSeed
         s.CaptureSeeded = true;
         Log.Info($"記録アカウントをローカル状態に変換：Lv{s.Level}、キャラ {s.Characters.Count} 人、アイテム {s.Items.Count} 種、武器 {s.Weapons.Count}、モジュール {s.Armors.Count}、ポスター {s.Posters.Count}、"
             + $"衣装 {s.Outfits.Count}、クエスト {s.Quests.Count}、受取済みストーリー {s.RewardedStories.Count}、生活 {s.Life.Count} 種。以後の操作は save.json に保存されます");
+    }
+
+    /// <summary>
+    /// Values that only the recorded answers carry: the client's key/value archive (tutorial flags), banner counters
+    /// and pity, gacha history, garden likes / visits, exploration per scene, landmark mission counts, supply box timer.
+    /// </summary>
+    public static void SeedCounters(PlayerSave s, ReplayData replay)
+    {
+        T? Rsp<T>(string name) where T : class, Google.Protobuf.IMessage<T>, new()
+            => replay.Rsp.TryGetValue(name, out var b) ? Parse<T>(b) : null;
+        foreach (var (q, _) in PairsOf<SetArchiveInfoReq, SetArchiveInfoRsp>(replay, "SetArchiveInfoReq")) s.Archive[q.Key] = q.Value;
+        foreach (var (q, r) in PairsOf<GetArchiveInfoReq, GetArchiveInfoRsp>(replay, "GetArchiveInfoReq"))
+            if (!string.IsNullOrEmpty(r.Value)) s.Archive[q.Key] = r.Value;
+
+        if (Rsp<GachaListRsp>("GachaListRsp") is { } gl) foreach (var g in gl.Gachas) Commerce.SeedGacha(s, g);
+        // later answers (pulls, picks) are newer than the list
+        foreach (var (_, r) in PairsOf<GachaReq, GachaRsp>(replay, "GachaReq")) if (r.Info != null && r.Status == StatusCode.Ok) Commerce.SeedGacha(s, r.Info);
+        if (Rsp<GachaRsp>("GachaRsp") is { Info: { } gi, Status: StatusCode.Ok }) Commerce.SeedGacha(s, gi);
+        if (Rsp<OptionalUpPoolItemRsp>("OptionalUpPoolItemRsp") is { Info: { } oi, Status: StatusCode.Ok } && (Rsp<GachaRsp>("GachaRsp")?.Info?.GachaId != oi.GachaId)) Commerce.SeedGacha(s, oi);
+        var seen = s.GachaRecords.Select(r => (r.GachaId, r.ItemId, r.Time)).ToHashSet();
+        foreach (var (_, r) in PairsOf<GachaRecordReq, GachaRecordRsp>(replay, "GachaRecordReq"))
+            foreach (var g in r.Records)
+                if (seen.Add((g.GachaId, g.ItemId, g.GachaTime)))
+                    s.GachaRecords.Add(new GachaRecSave { GachaId = g.GachaId, ItemId = g.ItemId, Time = g.GachaTime });
+        s.GachaRecords.Sort((a, b) => a.Time.CompareTo(b.Time));
+
+        if (Rsp<GetGardenInfoRsp>("GetGardenInfoRsp")?.GardenInfo is { } gi2) { s.GardenLikes = gi2.LikesNum; s.GardenAccess = gi2.AccessNum; }
+        if (Rsp<SceneProcessListRsp>("SceneProcessListRsp") is { } sp)
+            foreach (var p in sp.SceneProcessList) s.SceneProcessRecorded[p.SceneId] = p.Process;
+        foreach (var (_, r) in PairsOf<AreaAchieveListReq, AreaAchieveListRsp>(replay, "AreaAchieveListReq"))
+            foreach (var a in r.Achieves) if (a.Count > 0) s.AreaAchieveRecorded[a.AchieveId] = Math.Max(s.AreaAchieveRecorded.GetValueOrDefault(a.AchieveId), a.Count);
+        long next = Rsp<SupplyBoxInfoRsp>("SupplyBoxInfoRsp")?.NextRewardTime ?? 0;
+        if (Rsp<SupplyBoxRewardRsp>("SupplyBoxRewardRsp") is { } sb) next = Math.Max(next, sb.NextRewardTime);
+        if (next > 0) s.SupplyBoxNext = next;
+
+        // dungeons (coins, killed monsters, task counters, task reward taken) and abyss records
+        var taken = PairsOf<DungeonTaskFinishRewardReq, DungeonTaskFinishRewardRsp>(replay, "DungeonTaskFinishRewardReq")
+            .Where(x => x.Rsp.Status == StatusCode.Ok).Select(x => x.Req.DungeonId).ToHashSet();
+        foreach (var (q, r) in PairsOf<DungeonViewReq, DungeonViewRsp>(replay, "DungeonViewReq"))
+            if (r.Status == StatusCode.Ok) Dungeons.Seed(s, r, taken.Contains(q.DungeonId));
+        foreach (var (_, r) in PairsOf<AbyssInfoReq, AbyssInfoRsp>(replay, "AbyssInfoReq")) Dungeons.SeedAbyss(s, r);
+        foreach (var (_, r) in PairsOf<PlayerAbilityListReq, PlayerAbilityListRsp>(replay, "PlayerAbilityListReq"))
+            foreach (var a in r.AbilityList) s.Abilities[a.AbilityId] = Math.Max(s.Abilities.GetValueOrDefault(a.AbilityId), a.Level);
+        // challenge times (ChallengeFriendRankRsp.selfChallenge)
+        foreach (var (_, r) in PairsOf<ChallengeFriendRankReq, ChallengeFriendRankRsp>(replay, "ChallengeFriendRankReq"))
+            foreach (var ci in r.SelfChallenge?.ChallengeInfos ?? new())
+            {
+                if (!s.Field.Challenges.TryGetValue(ci.ChallengeId, out var st)) s.Field.Challenges[ci.ChallengeId] = st = new StageSave { State = 1, Win = true };
+                if (ci.UseTime > 0 && (st.UseTime == 0 || ci.UseTime < st.UseTime)) st.UseTime = ci.UseTime;
+                st.Win = true;
+            }
     }
 
     static bool IsBattleWeapon(uint weaponId) =>
@@ -336,9 +402,11 @@ public static class CaptureSeed
             fl.Rewarded.UnionWith(ol.Rewarded);
         }
         // quests: the furthest state (Finish 3 > Completed 2 > InProgress 1), local-only quests kept
+        // id-0 quests (abyss season achievements and others) are told apart by their condition
+        static string QKey(QuestSave q) => q.Id != 0 ? q.Id.ToString() : "c" + (q.Conds.FirstOrDefault()?.Id ?? 0);
         foreach (var oq in old.Quests)
         {
-            var q = fresh.Quests.FirstOrDefault(x => x.Id == oq.Id);
+            var q = fresh.Quests.FirstOrDefault(x => QKey(x) == QKey(oq));
             if (q == null) { fresh.Quests.Add(oq); continue; }
             if (oq.Status > q.Status) { q.Status = oq.Status; q.Conds = oq.Conds; }
             else if (oq.Status == q.Status)
@@ -354,17 +422,47 @@ public static class CaptureSeed
         foreach (var (k, v) in of.Challenges) f.Challenges.TryAdd(k, v);
         foreach (var (k, v) in of.Missions) f.Missions.TryAdd(k, v);
         foreach (var (k, v) in of.Encounters) f.Encounters.TryAdd(k, v);
-        foreach (var (k, v) in of.Dungeons) f.Dungeons.TryAdd(k, v);
+        foreach (var (k, ov) in of.Dungeons)
+        {
+            var v = ov;
+            if (!f.Dungeons.TryGetValue(k, out var fd)) { f.Dungeons[k] = v; continue; }
+            if (v.Enter > fd.Enter) { f.Dungeons[k] = v; (v, fd) = (fd, v); }
+            foreach (var c in v.Coins) if (!fd.Coins.Contains(c)) fd.Coins.Add(c);
+            foreach (var m in v.Monsters) if (!fd.Monsters.Contains(m)) fd.Monsters.Add(m);
+            foreach (var (a, n) in v.Tasks) fd.Tasks[a] = Math.Max(fd.Tasks.GetValueOrDefault(a), n);
+            fd.Boxes.UnionWith(v.Boxes);
+            fd.SecretBox |= v.SecretBox; fd.TaskRewarded |= v.TaskRewarded; fd.StarRewarded |= v.StarRewarded; fd.Star = Math.Max(fd.Star, v.Star);
+        }
+        foreach (var (k, v) in old.SceneProcessRecorded) fresh.SceneProcessRecorded[k] = Math.Max(fresh.SceneProcessRecorded.GetValueOrDefault(k), v);
+        foreach (var (k, v) in old.AreaAchieveRecorded) fresh.AreaAchieveRecorded[k] = Math.Max(fresh.AreaAchieveRecorded.GetValueOrDefault(k), v);
+        Dungeons.MergeAbyss(fresh, old);
+        foreach (var (k, v) in old.Abilities) fresh.Abilities[k] = Math.Max(fresh.Abilities.GetValueOrDefault(k), v);
         f.Voices.UnionWith(of.Voices); f.Moons.UnionWith(of.Moons); f.EmotionMoons.UnionWith(of.EmotionMoons); f.RemovedFlags.UnionWith(of.RemovedFlags);
         foreach (var (k, v) in of.GatherDaily) f.GatherDaily.TryAdd(k, v);
         foreach (var (k, v) in of.GatherTotal) f.GatherTotal[k] = Math.Max(f.GatherTotal.GetValueOrDefault(k), v);
         f.NextDynamicIndex = Math.Max(f.NextDynamicIndex, of.NextDynamicIndex);
         // purely local state
         fresh.MyFurniture = old.MyFurniture; fresh.MyRoomDecor = old.MyRoomDecor; fresh.OpenChannelFurniture = old.OpenChannelFurniture;
-        fresh.GachaTimes = old.GachaTimes; fresh.GachaPity = old.GachaPity; fresh.GachaRecords = old.GachaRecords;
+        // banners: the side with more pulls has the current pity / pick (local pulls after the recording win)
+        foreach (var (k, v) in old.GachaTimes)
+            if (v > fresh.GachaTimes.GetValueOrDefault(k))
+            {
+                fresh.GachaTimes[k] = v;
+                if (old.GachaOptionalValue.TryGetValue(k, out var ov)) fresh.GachaOptionalValue[k] = ov;
+                if (old.GachaOptionalItem.TryGetValue(k, out var oi)) fresh.GachaOptionalItem[k] = oi; else fresh.GachaOptionalItem.Remove(k);
+                foreach (var (pk, pv) in old.GachaPity) fresh.GachaPity[pk] = pv;
+            }
+        foreach (var (k, v) in old.GachaPity) fresh.GachaPity.TryAdd(k, v);
+        fresh.GachaFullPick.UnionWith(old.GachaFullPick);
+        var recs = fresh.GachaRecords.Select(r => (r.GachaId, r.ItemId, r.Time)).ToHashSet();
+        fresh.GachaRecords.AddRange(old.GachaRecords.Where(r => recs.Add((r.GachaId, r.ItemId, r.Time))));
+        fresh.GachaRecords.Sort((a, b) => a.Time.CompareTo(b.Time));
         fresh.Passes = old.Passes;
+        if (old.Ext.Seeded) fresh.Ext = old.Ext; // events, mail, dispatch, dyes ... progressed locally (Extras.cs)
         foreach (var (k, v) in old.ShopBuys)
-            if (!fresh.ShopBuys.TryGetValue(k, out var f2) || f2.Period != v.Period || v.Times > f2.Times) fresh.ShopBuys[k] = v; fresh.Archive = old.Archive; fresh.SupplyBoxNext = old.SupplyBoxNext;
+            if (!fresh.ShopBuys.TryGetValue(k, out var f2) || f2.Period != v.Period || v.Times > f2.Times) fresh.ShopBuys[k] = v;
+        foreach (var (k, v) in old.Archive) fresh.Archive[k] = v; // set locally after the recording
+        fresh.SupplyBoxNext = Math.Max(fresh.SupplyBoxNext, old.SupplyBoxNext);
         fresh.ClockOffsetMs = old.ClockOffsetMs; fresh.CurrentPet = old.CurrentPet;
         fresh.NextInstanceId = Math.Max(fresh.NextInstanceId, old.NextInstanceId);
         Log.Info("新しい記録に、ローカルで増えた所持品・報酬・装備・クエスト進行・取得物を統合しました");

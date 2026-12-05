@@ -27,7 +27,10 @@ public sealed class AppConfig
     /// <summary>Open channel -> SceneTheme config id (event stage). Empty = channel 2.. get every event stage in turn.</summary>
     public Dictionary<string, int> OpenChannelTheme { get; set; } = new();
     /// <summary>マイチャンネルの家具上限.</summary>
+    /// <summary>Not used since 0.3 (the limit is in points: <see cref="FurniturePointLimit"/>).</summary>
     public uint FurnitureLimit { get; set; } = 100;
+    /// <summary>Furniture points allowed in the my-channel garden (live server: 60000).</summary>
+    public uint FurniturePointLimit { get; set; } = 60000;
 
     [JsonIgnore] public static string BaseDir { get; } = ResolveBaseDir();
     [JsonIgnore] public static string DataDir => Path.Combine(BaseDir, "data");

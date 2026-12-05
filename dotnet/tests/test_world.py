@@ -112,17 +112,168 @@ try:
     check("encounter 1078 finish -> encounter{Finish}, quest 105123 advances", e.status == 1 and e.encounter.battleId == 1078 and e.encounter.state == 1 and 105123 in q, r["_order"])
     r = c.call(P.new("BattleEncounterInfoReq", encounter_ids=[1078, 1079]))
     st = {x.battleId: x.state for x in r["BattleEncounterInfoRsp"].encounters}
-    check("BattleEncounterInfo remembers the state", st == {1078: 1, 1079: 0}, st)
+    check("BattleEncounterInfo remembers the state, an unknown one is Close (live server)", st == {1078: 1, 1079: 4}, st)
 
     # ---------------- dungeon (quest 101126: DungeonPass 11110)
     c.call(P.new("AcceptQuestReq", questId=101126))
-    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11110))
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11110, Pos=P.new("Vector3", x=-4648, y=-38, z=-487)))
     d = r["DungeonEnterRsp"]
-    check("dungeon enter: team + dungeon_data", d.status == 1 and d.team.char1.char_id == 101001 and d.dungeon_data.dungeonId == 11110 and d.dungeon_data.enterTimes == 1, d)
+    check("dungeon enter: dungeon_data, team on the dungeon spawn point (not the field position)", d.status == 1 and d.team.char1.char_id == 101001 and d.team.char1.Pos.x != -4648 and d.dungeon_data.dungeonId == 11110 and d.dungeon_data.enterTimes == 1, d)
+    c.call(P.new("PlayerSceneRecordReq", data=P.new("PlayerRecorderData", charRecorderDataLst=[P.new("CharacterRecorderData", charId=101001, pos=P.new("Vector3", x=111, y=5, z=222))])))
     r = c.call(P.new("DungeonFinishReq")); q = quests(r)
     check("dungeon finish -> DungeonPass advances 101126", r["DungeonFinishRsp"].status == 1 and r["DungeonFinishRsp"].dungeon_data.finishTimes == 1 and 101126 in q, r["_order"])
     r = c.call(P.new("DungeonExitReq"))
     check("dungeon exit -> ExitRsp, ChangeSceneChannelRsp, SceneDataNotice", r["_order"][:3] == ["DungeonExitRsp", "ChangeSceneChannelRsp", "SceneDataNotice"], r["_order"])
+    sv = save()
+    check("dungeon exit: field position = entry position (records inside the dungeon ignored)", sv["Pos"]["X"] == -4648 and sv["Pos"]["Z"] == -487, sv.get("Pos"))
+
+    # recording 2026-12-03: 21111 team = Born[0..2] of the dungeon (x100)
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=21111, Pos=P.new("Vector3", x=74, y=15254, z=-6062)))
+    t1 = r["DungeonEnterRsp"].team.char1.Pos
+    check("dungeon 21111 team pos = live (494, 23673, 1000)", (t1.x, t1.y, t1.z) == (494, 23673, 1000), t1)
+    c.call(P.new("DungeonExitReq"))
+
+    # ---------------- recording 2026-12-03: dungeon timing / stars, elite drops, challenge stars and box, story accept
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=99030009))
+    c.call(P.new("DungeonOperateReq"))
+    r = c.call(P.new("DungeonOperateReq", operateType=1)); o = r["DungeonOperateRsp"]
+    check("DungeonOperate END: consumeTime (ms) and 3 stars within StarTimer3 (99030009: 180 s)", o.status == 1 and o.star == 3 and 0 < o.consumeTime < 60000, o)
+    r = c.call(P.new("DungeonFinishReq")); f = r["DungeonFinishRsp"].dungeon_data
+    check("DungeonFinish: lastFinishTime = consumeTime, char1 kept", f.lastFinishTime == o.consumeTime and f.char1 == 101001, (f.lastFinishTime, o.consumeTime, f.char1))
+    c.call(P.new("DungeonExitReq"))
+    c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=21111))
+    r1 = c.call(P.new("MonsterDeadReq", monsterId=1110)); r2 = c.call(P.new("MonsterDeadReq", monsterId=1110))
+    d1, d2 = r1["MonsterDeadRsp"].dropItem, r2["MonsterDeadRsp"].dropItem
+    check("elite 1110 in a dungeon drops modules (index numbered by the server from 256)", len(d1.items) >= 3 and d1.index >= 256 and d2.index == d1.index + 1, (d1.index, d2.index, [x.mainItem.itemId for x in d1.items]))
+    r = c.call(P.new("PickupReq", dropItemIndex=d1.index, pickIndex=-1))
+    check("pickup of the elite drop", r["PickupRsp"].status == 1 and len(r["PickupRsp"].items) >= 3, len(r["PickupRsp"].items))
+    c.call(P.new("DungeonExitReq"))
+    r = c.call(P.new("MonsterDeadReq", monsterId=1110))
+    check("elite 1110 outside a dungeon drops nothing", not r["MonsterDeadRsp"].HasField("dropItem"), r["MonsterDeadRsp"])
+    c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004))
+    r = c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004, battle_state=1, use_time=36573)); ch = r["ChallengeStateUpdateRsp"]
+    check("challenge 602004 in 36.6 s: 2 stars and box 2001 on the first clear", ch.challenge_data.star == 2 and ch.dynamicTreasureBoxBaseInfo.boxId == 2001, ch)
+    r = c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004, battle_state=1, use_time=36000))
+    check("second clear: no box", not r["ChallengeStateUpdateRsp"].HasField("dynamicTreasureBoxBaseInfo"), r["ChallengeStateUpdateRsp"])
+    r = c.call(P.new("AcceptQuestReq", questId=1000301, questType=1))
+    check("AcceptQuest with a Story.ID starts its quest (1000301 -> 103011)", r["AcceptQuestRsp"].status == 1 and r["AcceptQuestRsp"].quest.questId == 103011, r["AcceptQuestRsp"])
+    r = c.call(P.new("FriendReq", type=2))
+    check("FriendReq without a recording: empty list", r["FriendRsp"].status == 1 and len(r["FriendRsp"].info) == 0, r["FriendRsp"])
+
+    # ---------------- dungeon tasks / coins / rewards, abyss, boss rush, second password (spec §28)
+    def ach(r): return {a.achieveId: a.count for n in r["_all"].get("AchieveNotice", []) for a in n.achieves}
+    r = c.call(P.new("DungeonViewReq", dungeon_id=21103))
+    check("DungeonView of a dungeon never entered: dungeonId only", r["DungeonViewRsp"].status == 1 and r["DungeonViewRsp"].dungeon_data.dungeonId == 21103 and r["DungeonViewRsp"].dungeon_data.enterTimes == 0, r["DungeonViewRsp"])
+    r = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=21111))
+    check("DungeonEnter lists the 6 chests of 21111 (unopened)", [(b.index, b.boxId, b.state) for b in r["DungeonEnterRsp"].treasureBoxes][:6] ==
+          [(0, 221111201, 0), (1, 221111202, 0), (2, 221111203, 0), (3, 221111101, 0), (4, 22111101, 0), (5, 22111102, 0)], [(b.index, b.boxId) for b in r["DungeonEnterRsp"].treasureBoxes])
+    r = c.call(P.new("CollectCoinReq", coinIndex=1))
+    check("CollectCoin: dungeon coin 106 x1, coinIndex echoed, task 20102114 (GetDungeonCoin) = 1",
+          r["CollectCoinRsp"].status == 1 and r["CollectCoinRsp"].coinIndex == 1 and [(x.mainItem.itemId, x.mainItem.baseItem.num) for x in r["CollectCoinRsp"].rewards] == [(106, 1)] and ach(r).get(20102114) == 1, r["_order"])
+    r = c.call(P.new("CollectCoinReq", coinIndex=1))
+    check("... the same coin again gives nothing", len(r["CollectCoinRsp"].rewards) == 0 and not ach(r))
+    r = c.call(P.new("MonsterDeadReq", monsterId=1104, monsterIndex=2))
+    check("kill of 1104 counts task 20102113 (DungeonKillMonest)", ach(r).get(20102113) == 1, r["_order"])
+    r = c.call(P.new("MonsterDeadReq", monsterId=1107))
+    check("kill of the boss 1107 (NewTag 3) counts task 20102111 (DungeonKillMonestType)", ach(r).get(20102111) == 1, r["_order"])
+    box = {}
+    for i in (3, 2, 0, 1):
+        r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=i, loc_type=1)); box[i] = r["TreasureBoxOpenRsp"]
+    check("four dungeon chests -> task 20102112 = 4", ach(r).get(20102112) == 4, r["_order"])
+    def bi(o): return {d.mainItem.itemId: d.mainItem.baseItem.num for d in o.items if d.mainItem.HasField("baseItem")} | {d.mainItem.itemId: 1 for d in o.items if not d.mainItem.HasField("baseItem")}
+    check("small chests (pool 3021151.. by box ID) hold game-data items, not the old placeholder", all(box[i].status == 1 and box[i].items for i in (0, 1, 2, 3)), {i: bi(box[i]) for i in box})
+    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=4, loc_type=1)); big = bi(r["TreasureBoxOpenRsp"])
+    check("big chest 22111101 (pool 3021121): coins 101 like the recording", big.get(101, 0) > 0, big)
+    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=5, loc_type=1)); red = bi(r["TreasureBoxOpenRsp"])
+    check("red chest 22111102 (fixed pool 3000111) = weapon 1402303 like the recording", list(red) == [1402303], red)
+    wi = r["TreasureBoxOpenRsp"].items[0].mainItem.weapon
+    check("... rolled like the live server: Lv = Dungeon.MonsterLv 46 -6..+4, propertyIndex = level row, star 1, stats 0-100, sub-properties <= 2 slots",
+          40 <= wi.level <= 50 and wi.propertyIndex == wi.level // 10 + 1 and wi.star == 1 and max(wi.attack, wi.damageBalance, wi.criticalRatio) <= 100 and len(wi.randomProperty) <= 2,
+          (wi.level, wi.propertyIndex, wi.star, wi.attack, len(wi.randomProperty)))
+    r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=5, pickIndex=-1, loc_type=1))
+    got = [d.mainItem.weapon for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == 1402303]
+    check("... pickup keeps the stats shown when opened", got and got[0].level == wi.level and got[0].attack == wi.attack and list(got[0].randomProperty) == list(wi.randomProperty) and got[0].instanceId != 0,
+          got and (got[0].level, got[0].attack, wi.level, wi.attack))
+    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=5, loc_type=1))
+    check("... the fixed chest is one-time (empty after pickup state kept)", r["TreasureBoxOpenRsp"].status == 1, r["TreasureBoxOpenRsp"])
+    r = c.call(P.new("DungeonViewReq", dungeon_id=21111)); v = r["DungeonViewRsp"]
+    check("DungeonView: coins, killed monster indices, secret chest, tasks not all done yet",
+          list(v.dungeon_data.coins) == [1] and 2 in v.dungeon_data.monsters and v.dungeon_data.isOpenSecretBox and not v.dungeon_data.allTaskFinished
+          and {a.achieveId: a.count for a in v.taskDataLst}.get(20102112) == 4, v)
+    r = c.call(P.new("DungeonTaskFinishRewardReq", dungeon_id=21111))
+    check("task reward before all tasks: NotFinishAllTask (660)", r["DungeonTaskFinishRewardRsp"].status == 660, r["DungeonTaskFinishRewardRsp"].status)
+    c.call(P.new("MonsterDeadReq", monsterId=1104, monsterIndex=1)); c.call(P.new("MonsterDeadReq", monsterId=1104, monsterIndex=3))
+    r = c.call(P.new("DungeonViewReq", dungeon_id=21111))
+    check("... after 3 kills of 1104: allTaskFinished", r["DungeonViewRsp"].dungeon_data.allTaskFinished, r["DungeonViewRsp"])
+    r = c.call(P.new("DungeonTaskFinishRewardReq", dungeon_id=21111)); tr = r["DungeonTaskFinishRewardRsp"]
+    check("task reward = Dungeon.RewardID 3021141 (exp 325, 102 x60, 101 x1000)", tr.status == 1 and {(x.mainItem.itemId, x.mainItem.baseItem.num) for x in tr.rewards} >= {(1, 325), (102, 60), (101, 1000)}, tr)
+    r = c.call(P.new("DungeonTaskFinishRewardReq", dungeon_id=21111))
+    check("... only once (AlreadyGotReward 661)", r["DungeonTaskFinishRewardRsp"].status == 661)
+    c.call(P.new("DungeonExitReq"))
+    r = c.call(P.new("AbyssInfoReq")); ai = r["AbyssInfoRsp"]
+    s9 = ai.abyssInfo.seasonInfo[9000001].dungeonInfo
+    check("AbyssInfo: the 99030009 run is recorded (finishTime = consumeTime ms) and the dated season is in progress",
+          ai.status == 1 and 99030009 in s9 and s9[99030009].finishTime == o.consumeTime and ai.inProgressSeasonId != 0 and ai.inProgressSeasonId in ai.abyssInfo.seasonInfo, ai)
+    r = c.call(P.new("AbyssQuestRewardReq", seasonId=9000001, conditionId=17010009)); ar = r["AbyssQuestRewardRsp"]
+    check("abyss reward 17010009 (clear 99030009): 101 x5200 ...", ar.status == 1 and (101, 5200) in [(x.mainItem.itemId, x.mainItem.baseItem.num) for x in ar.rewards], ar)
+    r = c.call(P.new("AbyssQuestRewardReq", seasonId=9000001, conditionId=17010009))
+    check("... only once (661); 17020009 (27 stars) not reached (1450)", r["AbyssQuestRewardRsp"].status == 661
+          and c.call(P.new("AbyssQuestRewardReq", seasonId=9000001, conditionId=17020009))["AbyssQuestRewardRsp"].status == 1450)
+    c.call(P.new("AbyssTeamUpdateReq", abyssTeam=P.new("Team", char1=101001), dungeonId=99030010))
+    c.call(P.new("AbyssTeamUpdateReq", abyssTeam=P.new("Team", char2=101001), dungeonId=99030010, teamIndex=1))
+    c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=99030010))
+    c.call(P.new("DungeonOperateReq")); t1 = c.call(P.new("DungeonOperateReq", operateType=1))["DungeonOperateRsp"].consumeTime
+    r = c.call(P.new("AbyssTeamSwitchReq"))
+    check("AbyssTeamSwitch: the second team (slot 2 = 101001) takes the field", r["AbyssTeamSwitchRsp"].status == 1 and r["AbyssTeamSwitchRsp"].team.char2.char_id == 101001 and not r["AbyssTeamSwitchRsp"].team.HasField("char1"), r["AbyssTeamSwitchRsp"])
+    c.call(P.new("DungeonOperateReq")); time.sleep(0.05); t2 = c.call(P.new("DungeonOperateReq", operateType=1))["DungeonOperateRsp"].consumeTime
+    check("second half: consumeTime continues from the first half", t2 >= t1 + 40, (t1, t2))
+    c.call(P.new("DungeonFinishReq")); c.call(P.new("DungeonExitReq"))
+    r = c.call(P.new("AbyssInfoReq")); d10 = r["AbyssInfoRsp"].abyssInfo.seasonInfo[9000001].dungeonInfo[99030010]
+    check("... both teams and the total time are kept", [(t.char1, t.char2) for t in d10.abyssTeams] == [(101001, 0), (0, 101001)] and d10.finishTime == t2, d10)
+    r = c.call(P.new("AbyssAllServerRankReq", seasonId=9000001))
+    check("abyss ranking without all stages cleared: empty", r["AbyssAllServerRankRsp"].status == 1 and len(r["AbyssAllServerRankRsp"].rankList) == 0)
+    r = c.call(P.new("BossRushInfoReq"))
+    check("BossRushInfo outside a season: OK without info (live server)", r["BossRushInfoRsp"].status == 1 and not r["BossRushInfoRsp"].HasField("info"), r["BossRushInfoRsp"])
+    import urllib.request
+    urllib.request.urlopen("http://127.0.0.1:18881/offline/period?at=2025-12-20T12:00", timeout=5).read()
+    r = c.call(P.new("BossRushInfoReq")); bi = r["BossRushInfoRsp"]
+    check("BossRushInfo in season 1001 (2025-12-20): season and times", bi.info.season_id == 1001 and bi.info.end_time > bi.info.start_time > 0, bi)
+    r = c.call(P.new("BossRushStartChallengeReq", season_id=1001, stage_index=0))
+    c.call(P.new("BossRushEnterStageReq", season_id=1001, characters=[101001]))
+    c.call(P.new("BossRushStartBattleReq", season_id=1001))
+    r = c.call(P.new("BossRushLeaveStageReq", season_id=1001, total_damage_hp=1000000, win=False)); bl = r["BossRushLeaveStageRsp"]
+    check("BossRushLeaveStage: best score kept", bl.status == 1 and bl.stage_best_score > 0 and bl.best_total_score == bl.stage_best_score, bl)
+    r = c.call(P.new("BossRushInfoReq"))
+    check("... BossRushInfo lists the stage and the team", len(r["BossRushInfoRsp"].info.stage_infos) == 1 and list(r["BossRushInfoRsp"].info.used_characters) == [101001], r["BossRushInfoRsp"])
+    urllib.request.urlopen("http://127.0.0.1:18881/offline/period?reset=1", timeout=5).read()
+    r = c.call(P.new("SPOperateReq", operateType=1, password="1234"))
+    ok1 = r["SPOperateRsp"].sp_open_status
+    chk = c.call(P.new("SPOperateReq", operateType=3, password="0000"))["SPOperateRsp"].sp_check_status
+    r = c.call(P.new("SPOperateReq", operateType=4, password="1234"))
+    check("second password: open, wrong check fails, close", ok1 and not chk and r["SPOperateRsp"].status == 1 and not r["SPOperateRsp"].sp_open_status)
+    for n in ("CharacterDeadReq", "CharacterReviveReq", "CollapseFailReq", "ChallengeFriendRankReq"):
+        r = c.call(P.new(n)); check(f"{n}: OK", r[n.replace("Req", "Rsp")].status == 1)
+
+    # ---------------- outfit presets (recording 2026-12-03: echo + ServerSceneSyncDataNotice UPDATE_FASHION)
+    pre = P.new("OutfitPreset", presetIndex=1, hat=0, hair=0, clothes=0, ornament=0, clothesDyeSchemeIndex=2)
+    r = c.call(P.new("OutfitPresetUpdateReq", charId=101001, preset=pre))
+    u = r["OutfitPresetUpdateRsp"]
+    check("OutfitPresetUpdate echoes the preset and pushes UPDATE_FASHION", u.status == 1 and u.charId == 101001 and u.preset.presetIndex == 1 and u.preset.clothesDyeSchemeIndex == 2
+          and "ServerSceneSyncDataNotice" in r and r["ServerSceneSyncDataNotice"].data[0].serverData[0].action_type == 4, r["_order"])
+    r = c.call(P.new("OutfitPresetSwitchReq", charId=101001, usePresetIndex=1))
+    sw = r["OutfitPresetSwitchRsp"]; pl = r["ServerSceneSyncDataNotice"].data[0].serverData[0].player
+    check("OutfitPresetSwitch to 1: echo, the scene shows preset 1 (no clothes)", sw.status == 1 and sw.usePresetIndex == 1 and pl.team.char1.char_id == 101001 and pl.team.char1.outfitPreset.clothes == 0, (sw, pl.team.char1.outfitPreset))
+    cs = next(x for x in save()["Characters"] if x["Id"] == 101001)
+    check("... the save keeps preset 1 in use", cs.get("InUseOutfit") == 1 and "1" in cs.get("OutfitPresets", {}), {k: cs.get(k) for k in ("InUseOutfit", "OutfitPresets")})
+    r = c.call(P.new("OutfitPresetSwitchReq", charId=101001, usePresetIndex=0))
+    check("switching back to 0 restores the outfit", r["OutfitPresetSwitchRsp"].status == 1 and r["ServerSceneSyncDataNotice"].data[0].serverData[0].player.team.char1.outfitPreset.clothes != 0, r["ServerSceneSyncDataNotice"])
+    r = c.call(P.new("SceneSitChairReq", chairId=7001, seatId=2, isSit=True))
+    sc = r["SceneSitChairRsp"]
+    check("SceneSitChair echoes playerId / chairId / seatId / isSit", sc.status == 1 and sc.playerId != 0 and sc.chairId == 7001 and sc.seatId == 2 and sc.isSit, sc)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=1))
+    check("Garden Rota scene data: no generic map flags (live server)", "SceneDataNotice" in r and len(r["SceneDataNotice"].data.flagIds) == 0, (r["_order"], list(r["SceneDataNotice"].data.flagIds) if "SceneDataNotice" in r else None))
+    r = c.call(P.new("PlayerAbilityListReq"))
+    check("PlayerAbilityList of a new account: OK, empty", r["PlayerAbilityListRsp"].status == 1 and len(r["PlayerAbilityListRsp"].abilityList) == 0)
 
     # ---------------- cooking (quest 100086: CookingNum)
     c.call(P.new("AcceptQuestReq", questId=100086))

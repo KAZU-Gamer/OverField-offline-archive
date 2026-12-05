@@ -6,6 +6,7 @@ public enum ServerMode { Offline, Capture }
 public sealed class ServerHost
 {
     CancellationTokenSource? _cts;
+    string? _gameDir;
     DispatchServer? _dispatch;
     readonly List<Action> _stops = new();
     PacketLog? _plog;
@@ -20,6 +21,7 @@ public sealed class ServerHost
     {
         if (Running) return;
         Mode = mode;
+        _gameDir = cfg.GameDir;
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         Directory.CreateDirectory(AppConfig.LogDir);
@@ -75,7 +77,7 @@ public sealed class ServerHost
     }
 
     /// <summary>
-    /// GET http://127.0.0.1:&lt;dispatch&gt;/offline/period?gacha=ID | pass=ID | at=yyyy-MM-ddTHH:mm | reset
+    /// GET http://127.0.0.1:&lt;dispatch&gt;/offline/period?gacha=ID | pass=ID | bless=ID | event=NPC/ダンジョンID | at=yyyy-MM-ddTHH:mm | reset
     /// Same as the GUI period buttons: moves the server clock and pushes it to the running game.
     /// </summary>
     object OfflineControl(AppConfig cfg, string path, Dictionary<string, string> q)
@@ -93,6 +95,8 @@ public sealed class ServerHost
                 sv.ClockOffsetMs = (long)(t - DateTime.Now).TotalMilliseconds; what = $"日時 {t:yyyy-MM-dd HH:mm}";
             }
             else if (q.TryGetValue("pass", out var p)) { BattlePass.SetPeriod(sv, uint.Parse(p)); what = $"通行証 {p}"; }
+            else if (q.TryGetValue("bless", out var b)) { Bless.SetPeriod(sv, uint.Parse(b)); what = $"祈願の木 {b}"; }
+            else if (q.TryGetValue("event", out var ev)) { EventField.SetPeriod(sv, uint.Parse(ev)); what = $"イベント {ev}"; }
             else { sv.ClockOffsetMs = 0; what = "現在"; }
             Store.Persist();
         }
@@ -109,6 +113,12 @@ public sealed class ServerHost
         _stops.Clear();
         _plog?.Dispose(); _plog = null;
         _cts = null;
+        // never leave the official client with the purchase pause removed (real payments on the official servers)
+        if (Mode == ServerMode.Offline && _gameDir != null)
+        {
+            try { if (PayPatch.Restore(_gameDir)) Log.Info("コードパッチを公式のものに戻しました"); }
+            catch (Exception e) { Log.Warn("コードパッチを公式に戻せません。ゲームを終了してから「元に戻す」を押してください: " + e.Message); }
+        }
         if (Mode == ServerMode.Capture) Log.OpenFile(Path.Combine(AppConfig.LogDir, "server.log"));
         Log.Info("サーバー停止");
     }

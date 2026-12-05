@@ -10,8 +10,10 @@ public sealed class MainForm : Form
     ChecklistForm? _checklistForm;
     readonly TextBox _gameDir = new() { Width = 600 };
     readonly TextBox _playerName = new() { Width = 200 };
+    readonly ComboBox _slot = new() { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly Label _slotInfo = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(6, 8, 3, 3) };
     readonly CheckBox _logPackets = new() { Text = "全パケットをログに記録", AutoSize = true };
-    readonly Label _stHosts = new() { AutoSize = true }, _stSdk = new() { AutoSize = true }, _stData = new() { AutoSize = true }, _stServer = new() { AutoSize = true };
+    readonly Label _stHosts = new() { AutoSize = true }, _stSdk = new() { AutoSize = true }, _stData = new() { AutoSize = true }, _stPatch = new() { AutoSize = true }, _stServer = new() { AutoSize = true };
     readonly Button _btnPlay = Big("▶ オフラインで遊ぶ", Color.FromArgb(46, 125, 50));
     readonly Button _btnCapture = Big("● 記録を開始", Color.FromArgb(198, 40, 40));
     readonly Button _btnStop = new() { Text = "■ サーバー停止", Width = 150, Height = 34, Enabled = false };
@@ -25,7 +27,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "OverField Offline Toolkit v0.3";
+        Text = "OverField Offline Toolkit v0.4";
         Font = new Font("Yu Gothic UI", 9.5f);
         Size = new Size(920, 780);
         MinimumSize = new Size(760, 560);
@@ -46,8 +48,9 @@ public sealed class MainForm : Form
         };
 
         var settings = Group("設定", Row(new Label { Text = "ゲームフォルダ", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _gameDir, browse),
-                                     Row(new Label { Text = "プレイヤー名（新規時）", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _playerName, _logPackets));
-        var status = Group("状態", Row(_stHosts), Row(_stSdk), Row(_stData), Row(_stServer));
+                                     Row(new Label { Text = "プレイヤー名（新規時）", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _playerName, _logPackets),
+                                     BuildSlotRow());
+        var status = Group("状態", Row(_stHosts), Row(_stSdk), Row(_stPatch), Row(_stData), Row(_stServer));
 
         var play = Group("サービス終了後：オフラインで遊ぶ",
             Row(_btnPlay, Hint("ローカルサーバーを起動し、このツールからゲームを起動します。\n※ Steam の「プレイ」ではなく、必ずこのボタンから起動してください。")));
@@ -55,7 +58,7 @@ public sealed class MainForm : Form
             Row(_btnCapture, Hint("実サーバーとの通信を中継しながら記録します。ゲーム内で各メニューを\n一通り開いた後、ゲームを終了して「サーバー停止」を押すと取り込まれます。")));
 
         var btnRestore = new Button { Text = "元に戻す", AutoSize = true, Height = 34 };
-        new ToolTip().SetToolTip(btnRestore, "旧バージョンの hosts 方式で変更した hosts と PCSDKUI.exe を元に戻します");
+        new ToolTip().SetToolTip(btnRestore, "オフライン用に変更したコードパッチ（有償商品の購入）を公式のものに戻します。\n旧バージョンの hosts 方式で変更した hosts と PCSDKUI.exe も元に戻します（管理者確認が表示されます）");
         var btnFolder = new Button { Text = "データフォルダを開く", AutoSize = true, Height = 34 };
         var btnImport = new Button { Text = "記録を取り込み直す", AutoSize = true, Height = 34 };
         var btnGame = new Button { Text = "ゲームのみ起動", AutoSize = true, Height = 34 };
@@ -78,7 +81,7 @@ public sealed class MainForm : Form
         btnGame.Click += (_, _) => LaunchGame();
         FormClosing += (_, _) => { StopServer(); SaveSettings(); };
 
-        Log.Info("OverField Offline Toolkit v0.3 起動");
+        Log.Info("OverField Offline Toolkit v0.4 起動");
         RefreshStatus();
     }
 
@@ -86,6 +89,8 @@ public sealed class MainForm : Form
     readonly ComboBox _banner = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
     readonly ComboBox _chara = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     readonly ComboBox _pass = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+    readonly ComboBox _bless = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
+    readonly ComboBox _event = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 560 };
     readonly NumericUpDown _passLv = new() { Width = 60, Minimum = 1, Maximum = 70, Value = 70 };
     readonly TextBox _itemId = new() { Width = 80, PlaceholderText = "アイテムID" };
     readonly NumericUpDown _itemNum = new() { Width = 80, Minimum = 1, Maximum = 999999, Value = 1 };
@@ -108,7 +113,7 @@ public sealed class MainForm : Form
         {
             var id = (_banner.SelectedItem as Choice)?.Id ?? 0;
             Commerce.SetBannerPeriod(sv, id);
-            Log.Info(id == 0 ? "ガチャ期間: 現在の日時に戻しました" : $"ガチャ期間: {_banner.SelectedItem} の期間にサーバー時刻を合わせました（ガチャ画面を開き直すと反映）");
+            Log.Info(id == 0 ? "ガチャ期間: 現在の日時に戻しました" : $"ガチャ期間: {_banner.SelectedItem} の期間にサーバー時刻を合わせました（ガチャの一覧はログイン時に読み込まれるため、タイトルに戻ってログインし直すと反映。ロータのチャンネルの装飾より優先します）");
             return new List<OutMsg> { Handlers.ClockUpdate(sv) };
         });
         foreach (var p in BattlePass.Seasons.Value)
@@ -121,6 +126,28 @@ public sealed class MainForm : Form
             Log.Info($"通行証: {_pass.SelectedItem} の期間にサーバー時刻を合わせました（ガチャ期間の設定は上書きされます）");
             return new List<OutMsg> { Handlers.ClockUpdate(sv), OutMsg.Of(BattlePass.InfoNotice(_cfg, sv)) };
         });
+        foreach (var t in Bless.Trees.Value) _bless.Items.Add(new Choice((int)t.Id, t.Label));
+        var btnBless = new Button { Text = "この期間にする", AutoSize = true };
+        btnBless.Click += (_, _) => WithSave(sv =>
+        {
+            if (_bless.SelectedItem is not Choice c) return null;
+            Bless.SetPeriod(sv, (uint)c.Id);
+            Log.Info($"祈願の木: {_bless.SelectedItem} の期間にサーバー時刻を合わせました（ガチャ・通行証の期間の設定は上書きされます）");
+            return new List<OutMsg> { Handlers.ClockUpdate(sv), OutMsg.Of(Bless.Notice(sv)) };
+        });
+        foreach (var e in EventField.Events.Value) _event.Items.Add(new Choice((int)e.Npc, e.Label));
+        var btnEvent = new Button { Text = "この期間にする", AutoSize = true };
+        btnEvent.Click += (_, _) => WithSave(sv =>
+        {
+            if (_event.SelectedItem is not Choice c || EventField.Find((uint)c.Id) is not { } ev) return null;
+            EventField.SetPeriod(sv, ev.Npc);
+            Log.Info($"イベント: {_event.SelectedItem} の期間にサーバー時刻を合わせました（イベントNPCから入場。入場チケットは「チケット +5」で追加）");
+            var o = new List<OutMsg> { Handlers.ClockUpdate(sv) };
+            if (ev.Bless != 0) o.Add(OutMsg.Of(Bless.Notice(sv)));
+            return o;
+        });
+        var btnTicket = new Button { Text = "チケット +5", AutoSize = true };
+        btnTicket.Click += (_, _) => { if (_event.SelectedItem is Choice c && EventField.Find((uint)c.Id) is { } ev) Grant(ev.Ticket, 5); };
         var btnPassLv = new Button { Text = "Lvにする", AutoSize = true };
         btnPassLv.Click += (_, _) => WithSave(sv =>
         {
@@ -152,17 +179,54 @@ public sealed class MainForm : Form
             {
                 var th = Garden.ThemeFor(_cfg, ch);
                 var deco = Garden.OfficialDecor(_cfg, ch).Select(d => d.DecorId).Distinct().ToList();
-                lines.Add($"チャンネル {ch,2}: {(th == null ? "現在の日付（公式の予定どおり）" : th.Label + $"（{th.At:yyyy/MM/dd}）")}{(deco.Count > 0 ? "  ＋公式装飾 " + string.Join(",", deco) : "")}");
+                lines.Add($"チャンネル {ch,2}: {(th == null ? "現在の日付（公式の予定どおり）" : th.Label + $"（{th.At:yyyy/MM/dd}）")}{(deco.Count > 0 ? "  ＋公式装飾 " + string.Join(",", deco) + "（そのイベントの期間のみ）" : "")}");
             }
             lines.Add(""); lines.Add("チャンネル（自分のUID）: マイチャンネル（家具・装飾を自由に配置）");
             MessageBox.Show(this, string.Join(Environment.NewLine, lines), "チャンネルの装飾", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         quick.Add(btnChannels);
+        // ガーデン・ロータの環境 (GardenEnv): the date sets the season / event look, the hour and the weather are pushed live
+        var envDate = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd HH:mm", Width = 140 };
+        var btnDate = new Button { Text = "この日時にする", AutoSize = true };
+        btnDate.Click += (_, _) => WithSave(sv =>
+        {
+            sv.ClockOffsetMs = (long)(envDate.Value - DateTime.Now).TotalMilliseconds;
+            Log.Info($"ロータの日時: {envDate.Value:yyyy-MM-dd HH:mm} にしました（季節・イベントの舞台が切り替わります。ガチャ等の期間もこの日時になります）→ {GardenEnv.Describe(sv)}");
+            return new List<OutMsg> { Handlers.ClockUpdate(sv) };
+        });
+        var btnNow = new Button { Text = "現在に戻す", AutoSize = true };
+        btnNow.Click += (_, _) => WithSave(sv =>
+        {
+            sv.ClockOffsetMs = 0;
+            Log.Info($"ロータの日時: 現在の日時に戻しました → {GardenEnv.Describe(sv)}");
+            return new List<OutMsg> { Handlers.ClockUpdate(sv) };
+        });
+        var envHour = new NumericUpDown { Minimum = 0, Maximum = 23, Width = 50 };
+        var btnHour = new Button { Text = "時にする", AutoSize = true };
+        btnHour.Click += (_, _) => WithSave(sv =>
+        {
+            GardenEnv.SetHour(sv, (int)envHour.Value);
+            Log.Info($"ロータの時間帯: ゲーム内 {envHour.Value}:00 にしました（そこから進みます）→ {GardenEnv.Describe(sv)}");
+            return new List<OutMsg> { OutMsg.Of(GardenEnv.TodNotice(sv)) };
+        });
+        var envWeather = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
+        envWeather.Items.AddRange(new object[] { "自動", "晴れ", "雨" });
+        envWeather.SelectedIndex = 0;
+        var btnWeather = new Button { Text = "天気にする", AutoSize = true };
+        btnWeather.Click += (_, _) => WithSave(sv =>
+        {
+            sv.WeatherMode = envWeather.SelectedIndex;
+            Log.Info($"ロータの天気: {envWeather.SelectedItem}（予報もこれに合わせます）→ {GardenEnv.Describe(sv)}");
+            return new List<OutMsg> { OutMsg.Of(GardenEnv.WeatherNotice(sv)) };
+        });
         return Group("アカウント（新規生成アカウント用）",
             Row(_uid, new Label { Text = "ガチャ期間", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _banner, btnBanner),
             Row(new Label { Text = "通行証", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _pass, btnPass, _passLv, btnPassLv),
+            Row(new Label { Text = "祈願の木", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _bless, btnBless),
+            Row(new Label { Text = "イベント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _event, btnEvent, btnTicket),
             Row(new Label { Text = "付与", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _chara, btnChara, _itemId, _itemNum, btnItem),
-            Row(quick.ToArray()));
+            Row(quick.ToArray()),
+            Row(new Label { Text = "ロータ環境", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, envDate, btnDate, btnNow, envHour, btnHour, envWeather, btnWeather));
     }
 
     /// <summary>Edit the account save (live store when the server runs, else the file).</summary>
@@ -209,6 +273,82 @@ public sealed class MainForm : Form
         _log.AppendText(line + Environment.NewLine);
     }
 
+    /// <summary>セーブデータ（スロット）の選択。切り替えはサーバー停止中のみ。</summary>
+    Control BuildSlotRow()
+    {
+        var use = new Button { Text = "切り替え", AutoSize = true };
+        var add = new Button { Text = "新規", AutoSize = true };
+        var copy = new Button { Text = "複製", AutoSize = true };
+        var del = new Button { Text = "削除", AutoSize = true };
+        var tip = new ToolTip();
+        tip.SetToolTip(use, "選んだセーブデータを使います（次に「オフラインで遊ぶ」で起動したときから）");
+        tip.SetToolTip(add, "空のセーブデータを作って切り替えます（ゲームデータから新しいアカウントが作られます）");
+        tip.SetToolTip(copy, "使用中のセーブデータを別名で複製します（切り替えはしません）");
+        tip.SetToolTip(del, "使用中でないセーブデータをごみ箱へ移します");
+        _slot.SelectedIndexChanged += (_, _) => _slotInfo.Text = _slot.SelectedItem is string n ? (n == SaveSlots.Active ? "使用中: " : "") + SaveSlots.Describe(n) : "";
+        bool Stopped()
+        {
+            if (!_host.Running) return true;
+            MessageBox.Show(this, "サーバーの稼働中はセーブデータを変更できません。ゲームを終了して「サーバー停止」を押してから操作してください。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+        void Do(Action a)
+        {
+            try { a(); }
+            catch (Exception e) { MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            RefreshSlots(); RefreshStatus();
+        }
+        use.Click += (_, _) => { if (Stopped() && _slot.SelectedItem is string n) Do(() => SaveSlots.Switch(n)); };
+        add.Click += (_, _) =>
+        {
+            if (!Stopped()) return;
+            var name = Prompt("新しいセーブデータの名前", "");
+            if (name != null) Do(() =>
+            {
+                if (SaveSlots.List().Contains(name)) throw new ArgumentException($"「{name}」は既にあります");
+                SaveSlots.Switch(name);
+            });
+        };
+        copy.Click += (_, _) =>
+        {
+            if (!Stopped()) return;
+            var name = Prompt("複製先の名前", SaveSlots.Active + "のコピー");
+            if (name != null) Do(() => SaveSlots.CopyCurrent(name));
+        };
+        del.Click += (_, _) =>
+        {
+            if (!Stopped() || _slot.SelectedItem is not string n) return;
+            if (n == SaveSlots.Active) { MessageBox.Show(this, "使用中のセーブデータは削除できません。先に別のセーブデータへ切り替えてください。", Text); return; }
+            if (MessageBox.Show(this, $"セーブデータ「{n}」（{SaveSlots.Describe(n)}）をごみ箱へ移しますか？", Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Do(() => SaveSlots.Delete(n));
+        };
+        RefreshSlots();
+        return Row(new Label { Text = "セーブデータ", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _slot, use, add, copy, del, _slotInfo);
+    }
+
+    void RefreshSlots()
+    {
+        _slot.Items.Clear();
+        foreach (var n in SaveSlots.List()) _slot.Items.Add(n);
+        if (_slot.Items.Count > 0) _slot.SelectedIndex = 0;
+    }
+
+    string? Prompt(string title, string init)
+    {
+        using var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(360, 80), Font = Font };
+        var tb = new TextBox { Text = init, Left = 12, Top = 12, Width = 336 };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 192, Top = 44, Width = 75 };
+        var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, Left = 273, Top = 44, Width = 75 };
+        f.Controls.AddRange(new Control[] { tb, ok, cancel });
+        f.AcceptButton = ok; f.CancelButton = cancel;
+        if (f.ShowDialog(this) != DialogResult.OK) return null;
+        var name = tb.Text.Trim();
+        if (SaveSlots.ValidName(name)) return name;
+        MessageBox.Show(this, $"「{name}」は名前に使えません（空欄・記号 \\ / : * ? \" < > | は不可）。", Text);
+        return null;
+    }
+
     void SaveSettings()
     {
         _cfg.GameDir = _gameDir.Text.Trim();
@@ -222,6 +362,7 @@ public sealed class MainForm : Form
         try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.Label}"; } catch { }
         _stHosts.Text = $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧バージョンの設定が残っています →「元に戻す」" : "")}";
         _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}（変更しません）";
+        _stPatch.Text = $"コードパッチ: {PayPatch.State(_gameDir.Text)}（遊ぶ間だけ解除・停止で公式に戻す）";
         var st = new Store();
         _stData.Text = st.HasCapture
             ? $"アカウントデータ: 記録あり（{st.Replay.Sequences.Count} 種類のリクエスト）"
@@ -293,9 +434,13 @@ public sealed class MainForm : Form
     {
         SaveSettings();
         StopServer();
+        // the code patch needs no admin rights: put it back here
+        bool patched = false;
+        try { patched = PayPatch.Restore(_cfg.GameDir); Log.Info(patched ? "コードパッチを公式のものに戻しました" : "コードパッチ: 変更なし（公式のまま）"); }
+        catch (Exception e) { Log.Warn("コードパッチを公式に戻せません（ゲームを終了してから再度お試しください）: " + e.Message); }
         if (!SystemOps.HostsInstalled() && SystemOps.SdkState(_cfg.GameDir) != "自動ログイン版")
         {
-            Log.Info("元に戻す必要のある変更はありません");
+            if (!patched) Log.Info("hosts・PCSDKUI.exe: 元に戻す必要のある変更はありません");
             RefreshStatus();
             return;
         }

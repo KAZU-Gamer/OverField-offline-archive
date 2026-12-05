@@ -16,13 +16,19 @@ public static class Garden
     public static uint ResolveChannel(AppConfig cfg, PlayerSave s, uint sceneId, uint requested)
     {
         if (!IsHome(sceneId)) return requested == 0 ? 1 : requested;
-        if (requested == s.Label) return s.Label;
+        if (requested == s.Label || requested == s.UserId) return s.UserId; // asked by the shown UID (label)
         if (requested >= 1 && requested <= cfg.OpenChannelCount) return requested;
         if (requested != 0) Log.Info($"チャンネル {requested} は他プレイヤーのマイチャンネル（交流サーバー未対応のためオープンチャンネル1へ）");
         return requested == 0 && s.ChannelId != 0 ? s.ChannelId : 1;
     }
 
-    public static bool IsMyChannel(PlayerSave s, uint channel) => channel == s.Label;
+    /// <summary>
+    /// A player's channel: channelId = playerId, channelLabel = the shown UID (recording 2026-12-03: own garden
+    /// channel_id = player id / channel_label = shown UID, other gardens alike). Open channels: id = label.
+    /// </summary>
+    public static bool IsMyChannel(PlayerSave s, uint channel) => channel == s.UserId;
+
+    public static uint LabelOf(PlayerSave s, uint channel) => channel == s.UserId ? s.Label : channel;
 
     /// <summary>Event stage shown in open channel n (config OpenChannelTheme; default channel 1 = the current date (official schedule), 2.. = each event stage, then the plain stage).</summary>
     static List<GameData.HomeTheme>? _available;
@@ -70,13 +76,16 @@ public static class Garden
     }
 
     /// <summary>Official decorations assigned to open channel n (config OpenChannelDecor, default: n-th RoomDecor).</summary>
-    public static IEnumerable<RoomDecorData> OfficialDecor(AppConfig cfg, uint channel)
+    public static IEnumerable<RoomDecorData> OfficialDecor(AppConfig cfg, uint channel, DateTime? now = null)
     {
         List<int> ids;
         if (cfg.OpenChannelDecor.TryGetValue(channel.ToString(), out var conf)) ids = conf;
         else
         {
-            var all = GameData.RoomDecors.Select(d => d.ID).ToList();
+            // ≤ 2.19 put RoomDecor n on open channel n all year. The live server sent no roomDecorList in any garden
+            // channel (recordings 2026-12-02 / 12-03), and both client rows (5050998 / 5050999) are the 火锅 event's
+            // furniture: now they only appear while that event's stage (SceneTheme, same asset folder) is on.
+            var all = GameData.RoomDecors.Where(d => now == null || DecorActive(d, now.Value)).Select(d => d.ID).ToList();
             ids = channel >= 1 && channel <= all.Count ? new() { all[(int)channel - 1] } : new();
         }
         foreach (var id in ids)
@@ -88,10 +97,30 @@ public static class Garden
         }
     }
 
+    /// <summary>Event key of an asset path: "Model/Furniture/火锅家具/…" -> 火锅, "Assets/Scenes/HomeStage/火锅/…" -> 火锅.</summary>
+    static string? EventKey(string path)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(path, @"(?:Furniture|HomeStage)/([^/]+?)(?:家具)?/");
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    static readonly Lazy<List<(string Key, DateTime Open, DateTime Close)>> ThemePeriods = new(() =>
+        GameData.LoadTable<global::Protocol.AllSceneDatas>("Scene").SceneTheme.Datas
+            .Select(t => (Key: EventKey(t.AssetPath), Open: GameData.ParseTime(t.OpeningTime), Close: GameData.ParseTime(t.ClosingTime)))
+            .Where(t => t.Key != null && t.Open != null && t.Close != null)
+            .Select(t => (t.Key!, t.Open!.Value, t.Close!.Value)).ToList());
+
+    /// <summary>A RoomDecor set is shown while a dated stage of the same event is on (no such stage: never by default).</summary>
+    public static bool DecorActive(global::Protocol.RoomDecorConfigure d, DateTime now)
+    {
+        var key = d.PosDecorInfo.Select(p => EventKey(p.AssetPath)).FirstOrDefault(k => k != null);
+        return key != null && ThemePeriods.Value.Any(t => t.Key == key && now >= t.Open && now <= t.Close);
+    }
+
     public static IEnumerable<RoomDecorData> Decor(AppConfig cfg, PlayerSave s, uint channel) =>
         IsMyChannel(s, channel)
             ? s.MyRoomDecor.Select(d => new RoomDecorData { DecorId = d.DecorId, PosId = d.PosId, ItemId = d.ItemId })
-            : OfficialDecor(cfg, channel);
+            : OfficialDecor(cfg, channel, Commerce.Now(s));
 
     static uint Points(uint itemId) => GameData.HomeItems.TryGetValue((int)itemId, out var h) ? (uint)Math.Max(1, h.HomeItemPointNum) : 1;
 
@@ -115,8 +144,8 @@ public static class Garden
     {
         var d = new SceneData
         {
-            SceneId = s.SceneId, ChannelId = s.ChannelId, ChannelLabel = s.ChannelId,
-            TodTime = Handlers.TodTime, SoccerPosition = new SoccerPosition(),
+            SceneId = s.SceneId, ChannelId = s.ChannelId, ChannelLabel = LabelOf(s, s.ChannelId),
+            TodTime = GardenEnv.Tod(s), WeatherType = GardenEnv.Weather(s), SoccerPosition = new SoccerPosition(),
         };
         d.Players.Add(Account.ScenePlayerOf(s, name));
         Field.FillScene(s, d);
@@ -124,14 +153,24 @@ public static class Garden
         {
             d.SceneGardenData = GardenData(s, s.ChannelId, name);
             d.RoomDecorList.AddRange(Decor(cfg, s, s.ChannelId));
+            if (IsMyChannel(s, s.ChannelId)) d.PlacedCharacters.AddRange(Extras.PlacedCharacters(s));
         }
+        d.CampFires.AddRange(Extras.CampFires(s));
         return new SceneDataNotice { Status = StatusCode.Ok, Data = d };
     }
 
+    /// <summary>
+    /// furnitureNum / furnitureLimitNum are furniture points (HomeItem.HomeItemPointNum), not pieces: the recording
+    /// of 2026-12-03 showed 28177 / 60000.
+    /// </summary>
     public static GardenBaseInfo BaseInfo(AppConfig cfg, PlayerSave s) => new()
     {
-        FurnitureNum = (uint)s.MyFurniture.Count, FurnitureLimitNum = cfg.FurnitureLimit, IsOpen = true,
+        LikesNum = s.GardenLikes, AccessNum = s.GardenAccess,
+        FurnitureNum = (uint)Points(s.MyFurniture), FurnitureLimitNum = cfg.FurniturePointLimit, IsOpen = true,
     };
+
+    static long Points(IEnumerable<FurnitureSave> l) => l.Sum(f => (long)Point(f.ItemId));
+    static int Point(uint itemId) => GameData.HomeItems.TryGetValue((int)itemId, out var h) ? Math.Max(0, h.HomeItemPointNum) : 0;
 
     static long NextFurnitureId() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 100 + Random.Shared.Next(100);
 
@@ -151,7 +190,7 @@ public static class Garden
             var existing = s.MyFurniture.FindIndex(x => x.Id == f.Id);
             if (existing < 0)
             {
-                if (s.MyFurniture.Count >= cfg.FurnitureLimit)
+                if (Points(s.MyFurniture) + Point(f.ItemId) > cfg.FurniturePointLimit)
                     return new() { new PlaceFurnitureRsp { Status = StatusCode.FurnitureNumLimit } };
                 var owned = s.Items.GetValueOrDefault(f.ItemId);
                 var placed = s.MyFurniture.Count(x => x.ItemId == f.ItemId);

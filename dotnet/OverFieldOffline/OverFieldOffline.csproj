@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>OverFieldOffline</AssemblyName>
     <RootNamespace>OverFieldOffline</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -38,6 +38,9 @@
     <EmbeddedResource Include="Resources\newplayer_seed.json" LogicalName="newplayer_seed.json" />
     <EmbeddedResource Include="Resources\names_ja.json" LogicalName="names_ja.json" />
     <EmbeddedResource Include="Resources\scene_boxes.json" LogicalName="scene_boxes.json" />
+    <EmbeddedResource Include="Resources\dungeon_born.json" LogicalName="dungeon_born.json" />
+    <EmbeddedResource Include="Resources\dungeon_boxes.json" LogicalName="dungeon_boxes.json" />
+    <EmbeddedResource Include="Resources\laplace_rewards.json" LogicalName="laplace_rewards.json" />
     <EmbeddedResource Include="Resources\tables\*.bytes" LogicalName="tables.%(Filename).bytes" />
   </ItemGroup>
 

@@ -95,12 +95,13 @@ try:
     cr = r["ChangeSceneChannelRsp"]; sd = r["SceneDataNotice"].data
     check("leave tutorial -> 9999 open channel 1", cr.scene_id == 9999 and cr.channel_id == 1)
     decor1 = sorted({d.decor_id for d in sd.roomDecorList})
-    check("open channel 1 has official decoration", decor1 == [5050998], decor1)
+    check("open channel 1 (real date, no 火锅 event): no room decoration, like the live server (2.20)", decor1 == [], decor1)
     r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))
     check("name set", r["ChangeNickNameRsp"].nickName == "テスト旅人")
 
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))
-    check("open channel 2 has the other official decoration", sorted({d.decor_id for d in r["SceneDataNotice"].data.roomDecorList}) == [5050999])
+    d2 = sorted({d.decor_id for d in r["SceneDataNotice"].data.roomDecorList})
+    check("open channel 2: the 火锅 furniture only if its event date is on (else none)", d2 in ([], [5050998]), d2)
     r = c.call(P.new("PlaceFurnitureReq", furnitureItemId=5044121, pos=P.new("Vector3", x=100), furnitureId=111))
     r = c.call(P.new("PlaceFurnitureReq", furnitureItemId=5045001, pos=P.new("Vector3", x=200), furnitureId=222))
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))
@@ -128,10 +129,12 @@ try:
     r = c.call(P.new("GachaListReq"))
     ids = [g.gachaId for g in r["GachaListRsp"].gachas]
     check("gacha list: permanent banners + current limited", 1000 in ids and 2000 in ids and any(3000 <= i < 4000 or 103000 <= i < 104000 for i in ids), ids)
-    lim = next(i for i in ids if 3000 <= i < 4000)
+    lim = next(i for i in ids if 3000 <= i < 4000 or 103000 <= i < 104000)
     r = c.call(P.new("GachaReq", gachaId=lim, isSingle=False))
     gr = r["GachaRsp"]
     check("10-pull with tickets", gr.status == 1 and len(gr.items) == 10 and "PackNotice" in r, [d.mainItem.itemId for d in gr.items])
+    check("gacha cards: item ID (not instance) for posters, rank 3-4 (recording)", all(d.extraQuality >= 3 and (not d.mainItem.HasField("poster") or d.mainItem.itemId == d.mainItem.poster.posterId) for d in gr.items),
+          [(d.mainItem.itemId, d.extraQuality) for d in gr.items])
     r = c.call(P.new("GachaRecordReq", gachaId=lim, page=1))
     check("gacha history", len(r["GachaRecordRsp"].records) == 5 and r["GachaRecordRsp"].totalPage == 2)
     c.close()

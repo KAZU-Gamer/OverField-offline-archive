@@ -24,6 +24,8 @@ public static class GameData
     public static readonly Dictionary<int, AchieveConfigure> Achieves;
     public static readonly Dictionary<int, RewardPoolConfigure> RewardPools;
     public static readonly Dictionary<int, RewardItemPoolConfigure> RewardItemPools;
+    /// <summary>Reward.WorldLevelPool: a pool key -> (world level, RewardPool ID), e.g. 1012010 -> 1012010..1012016 for world level 0..6.</summary>
+    public static readonly Dictionary<int, List<(int WorldLevel, int Pool)>> WorldLevelPools;
     public static readonly Dictionary<int, ShopInfoConfigure> ShopInfos;
     public static readonly Dictionary<int, ShopGridConfigure> ShopGrids;
     public static readonly Dictionary<int, ShopPoolConfigure> ShopPools;
@@ -65,6 +67,7 @@ public static class GameData
         var r = Load<AllRewardDatas>("Reward");
         RewardPools = r.RewardPool.Datas.ToDictionary(x => x.ID);
         RewardItemPools = r.RewardItemPool.Datas.ToDictionary(x => x.ID);
+        WorldLevelPools = r.WorldLevelPool.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().WorldLevelPoolGroup.Select(x => (x.WorldLevel, x.PoolID)).OrderBy(x => x.WorldLevel).ToList());
         var sh = Load<AllShopDatas>("Shop");
         ShopInfos = sh.Info.Datas.ToDictionary(x => x.ID);
         ShopGrids = sh.Grid.Datas.ToDictionary(x => x.ID);

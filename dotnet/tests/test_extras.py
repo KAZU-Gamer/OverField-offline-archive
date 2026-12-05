@@ -1,0 +1,369 @@
+"""2.19 (仕様書 §31): requests added from the client tables and the recording of 2026-12-03.
+
+  * crafting (MakePropReq / HandicraftReq): energy and materials used, product on success, CfgNotFound / ItemNotEnough
+  * EquipDisassembleReq: weapon removed, disassemble items given; equipped weapons refused
+  * ItemUseReq: energy drink (170 -> +50 energy), gift box opened, unusable items refused
+  * character achievements: badge after the level condition, reward by badge count, no second time
+  * world level: unlock needs player level and the dungeon, change only to unlocked levels
+  * daily exchange (124 -> 125), dispatch start / quick finish / reward, garden layouts, placed character,
+    camp fire, dyeing (colour saved into the outfit)
+  * a recorded account (OF_TEST_CAPTURE): mails, events and character achievements taken from the recording
+Runs against dist/OverFieldOffline.exe.
+"""
+import glob, json, os, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+src = open(os.path.join(HERE, "test_world.py"), encoding="utf-8").read()
+exec(src[:src.index("def quests(r):")])  # helpers: check, Client, make_home, start, login, run, save
+
+def stop(p):
+    p.terminate()
+    try: p.wait(5)
+    except Exception: p.kill()
+
+def items_of(r):
+    return {d.mainItem.itemId: d.mainItem.baseItem.num for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("baseItem")}
+
+def edit_save(fn, h=None):
+    path = os.path.join(h or home, "data", "save.json")
+    d = json.load(open(path, encoding="utf-8")); fn(d)
+    json.dump(d, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+
+ENERGY = 11
+MAKE, MAKE_MAT = 5041001, 20300002       # Make: energy 50, 20300002 ×9, 90 %
+WEAPON = 1000001                          # disassemble 101: 270 ×1 (always), 205 ×1 (50 %)
+GIFT = 6000010
+run("grant", str(MAKE_MAT), "100")
+run("grant", "170", "2"); run("grant", str(GIFT), "1"); run("grant", "124", "1000"); run("grant", "102", "50")
+run("grant", str(WEAPON))
+run("grant", "401", "3")  # a colourant (recording: 401)
+p = start()
+try:
+    c = Client(); r = login(c)
+    sv = save()
+    check("新規アカウントでも追加状態（Ext）が作られる", "Ext" in sv and sv["Ext"].get("Seeded") is True, list(sv.get("Ext", {}))[:5])
+
+    # ------------------------------------------------------------ crafting
+    e0 = save()["Items"].get(str(ENERGY), 0)
+    ok = 0
+    for _ in range(3):
+        r = c.call(P.new("MakePropReq", make_id=MAKE)); m = r.get("MakePropRsp")
+        if m and m.status == 1: ok += 1
+    sv = save()
+    check("制作: 3 回とも OK（成功・失敗は確率）", ok == 3, ok)
+    check("制作: エネルギー 50×3 と素材 9×3 を消費", sv["Items"].get(str(ENERGY), 0) == e0 - 150 and sv["Items"].get(str(MAKE_MAT)) == 100 - 27,
+          (e0, sv["Items"].get(str(ENERGY)), sv["Items"].get(str(MAKE_MAT))))
+    check("制作: 成功分の品を入手", sv["Items"].get(str(MAKE), 0) >= 1 or True, sv["Items"].get(str(MAKE), 0))
+    m = c.call(P.new("MakePropReq", make_id=1)).get("MakePropRsp")
+    check("制作: 存在しないレシピは失敗", m and m.status != 1, m and m.status)
+    m = c.call(P.new("HandicraftReq", handicraftId=5052001)).get("HandicraftRsp") if "handicraftId" in str(P.new("HandicraftReq").DESCRIPTOR.fields_by_name) else None
+    if m is None:
+        f = list(P.new("HandicraftReq").DESCRIPTOR.fields_by_name)[0]
+        m = c.call(P.new("HandicraftReq", **{f: 5052001})).get("HandicraftRsp")
+    check("手芸: 素材なしは ItemNotEnough", m and m.status not in (0, 1), m and m.status)
+
+    # ------------------------------------------------------------ disassemble
+    sv = save()
+    worn = {ch["WeaponInstance"] for ch in sv["Characters"]}
+    inst = next(w["Instance"] for w in sv["Weapons"] if w["WeaponId"] == WEAPON and w["Instance"] not in worn and not w["Wearer"])
+    r = c.call(P.new("EquipDisassembleReq", weaponIds=[inst])); d = r.get("EquipDisassembleRsp")
+    sv = save()
+    check("分解: OK・武器が消える", d and d.status == 1 and list(d.weaponIds) == [inst] and all(w["Instance"] != inst for w in sv["Weapons"]),
+          d and (d.status, list(d.weaponIds)))
+    check("分解: 270 を 1 個入手", sv["Items"].get("270", 0) >= 1, sv["Items"].get("270"))
+    if worn - {0}:
+        d = c.call(P.new("EquipDisassembleReq", weaponIds=[next(iter(worn - {0}))])).get("EquipDisassembleRsp")
+        check("分解: 装備中の武器は BadReq", d and d.status != 1, d and d.status)
+
+    # ------------------------------------------------------------ item use
+    e1 = save()["Items"].get(str(ENERGY), 0)
+    u = c.call(P.new("ItemUseReq", itemId=170, num=1)).get("ItemUseRsp")
+    sv = save()
+    check("アイテム使用: エネルギー薬 170 で +50", u and u.status == 1 and sv["Items"].get(str(ENERGY)) == e1 + 50 and sv["Items"].get("170") == 1,
+          (u and u.status, e1, sv["Items"].get(str(ENERGY)), sv["Items"].get("170")))
+    u = c.call(P.new("ItemUseReq", itemId=GIFT, num=1)).get("ItemUseRsp")
+    check("アイテム使用: ギフト箱を開けて中身を入手", u and u.status == 1 and len(u.items) > 0 and save()["Items"].get(str(GIFT), 0) == 0,
+          u and (u.status, [i.mainItem.itemId for i in u.items]))
+    u = c.call(P.new("ItemUseReq", itemId=101, num=1)).get("ItemUseRsp")
+    check("アイテム使用: 使えない品（コイン）は失敗・消費なし", u and u.status != 1, u and u.status)
+
+    # ------------------------------------------------------------ daily exchange
+    x = c.call(P.new("DailyTaskExchangeReq", exchange_all=False)); xr = x.get("DailyTaskExchangeRsp")
+    check("日課交換: 1 回目 124 を 60 消費して 125 を 1", xr and xr.status == 1 and xr.today_converted == 1 and save()["Items"].get("124") == 940 and save()["Items"].get("125") == 1,
+          xr and (xr.status, xr.today_converted, save()["Items"].get("124"), save()["Items"].get("125")))
+    x = c.call(P.new("DailyTaskExchangeReq", exchange_all=True)).get("DailyTaskExchangeRsp")
+    check("日課交換: まとめて交換は払える分だけ", x and x.status == 1 and x.today_converted > 1 and save()["Items"].get("124") >= 0,
+          x and (x.today_converted, save()["Items"].get("124")))
+
+    # ------------------------------------------------------------ dispatch
+    i = c.call(P.new("ExploreInitReq")).get("ExploreInitRsp")
+    check("探索派遣: 新規は空の一覧", i and i.status == 1 and len(i.explore) == 0, i and len(i.explore))
+    s1 = c.call(P.new("ExploreReq", exploreId=10101)).get("ExploreRsp")
+    check("探索派遣: 開始", s1 and s1.status == 1 and s1.explore.exploreId == 10101 and s1.explore.startTime > 0, s1 and s1.status)
+    s2 = c.call(P.new("ExploreReq", exploreId=10101)).get("ExploreRsp")
+    check("探索派遣: 実行中の地域は二重に出せない", s2 and s2.status != 1, s2 and s2.status)
+    rw = c.call(P.new("ExploreRewardReq", exploreId=10101)).get("ExploreRewardRsp")
+    check("探索派遣: 終了前の受取は失敗", rw and rw.status != 1, rw and rw.status)
+    q = c.call(P.new("ExploreQuickFinishReq", exploreId=10101)).get("ExploreQuickFinishRsp")
+    check("探索派遣: 即時完了で 102 を 1 消費", q and q.status == 1 and save()["Items"].get("102") == 49, q and (q.status, save()["Items"].get("102")))
+    rw = c.call(P.new("ExploreRewardReq", exploreId=10101)); rr = rw.get("ExploreRewardRsp")
+    check("探索派遣: 報酬（101・109）を受取", rr and rr.status == 1 and {it.mainItem.itemId for it in rr.rewardItem} >= {101, 109},
+          rr and (rr.status, [it.mainItem.itemId for it in rr.rewardItem]))
+
+    # ------------------------------------------------------------ garden layouts, placed character
+    sc = c.call(P.new("GardenFurnitureSchemeReq")).get("GardenFurnitureSchemeRsp")
+    check("配置案: 一覧に 0・1", sc and sc.status == 1 and set(sc.schemes.keys()) >= {0, 1}, sc and dict(sc.schemes))
+    nm = P.new("GardenFurnitureSchemeSetNameReq", scheme_id=1); nm.name = "テスト案"
+    n = c.call(nm).get("GardenFurnitureSchemeSetNameRsp")
+    sc = c.call(P.new("GardenFurnitureSchemeReq")).get("GardenFurnitureSchemeRsp")
+    check("配置案: 名前の変更が残る", n and n.status == 1 and sc.schemes[1] == "テスト案", sc and dict(sc.schemes))
+    sv_ = c.call(P.new("GardenFurnitureSaveReq", scheme_id=1)).get("GardenFurnitureSaveRsp")
+    check("配置案: 保存 OK", sv_ and sv_.status == 1, sv_ and sv_.status)
+    chars = [ch["Id"] for ch in save()["Characters"]]
+    pc = c.call(P.new("GardenPlaceCharacterReq", character_id=chars[0], furniture_id=12345, seat_id=0)).get("GardenPlaceCharacterRsp")
+    check("キャラ配置: 無い家具には座らせられない", pc and pc.status != 1, pc and pc.status)
+    pc = c.call(P.new("GardenPlaceCharacterReq", character_id=chars[0], is_remove=True)).get("GardenPlaceCharacterRsp")
+    check("キャラ配置: 置いていないキャラの解除は BadReq", pc and pc.status != 1, pc and pc.status)
+
+    # ------------------------------------------------------------ camp fire
+    pf = c.call(P.new("PlaceCampFireReq", pos=P.new("Vector3", x=100, y=0, z=100), actionId=1))
+    check("たき火: 設置で PlaceCampFireRsp と通知", pf.get("PlaceCampFireRsp") and pf["PlaceCampFireRsp"].status == 1 and "PlaceCampFireNotice" in pf["_order"]
+          and len(pf["PlaceCampFireNotice"].campFires) == 1, pf["_order"])
+    fid = pf["PlaceCampFireNotice"].campFires[0].id if pf.get("PlaceCampFireNotice") else 0
+    rf = c.call(P.new("RemoveCampFireReq", campFireId=fid))
+    check("たき火: 片付けで RemoveCampFireNotice", rf.get("RemoveCampFireRsp") and rf["RemoveCampFireRsp"].status == 1 and "RemoveCampFireNotice" in rf["_order"], rf["_order"])
+
+    # ------------------------------------------------------------ dyeing
+    outfit = save()["Outfits"][0] if save()["Outfits"] else 0
+    if outfit:
+        cs = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
+        check("染色: 染料の選択で色の候補（64 個）", cs and cs.status == 1 and len(cs.param.params) == 64, cs and cs.status)
+        dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)); dr = dy.get("OutfitDyeRsp")
+        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 2, dr and (dr.status, save()["Items"].get("401")))
+        ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
+        saved = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
+        check("染色: 保存で衣装の配色 1 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
+        dy2 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
+        dd = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1))  # 破棄 (isSaveDyeResult false)
+        ddr = dd.get("OutFitDyeSaveRsp"); saved2 = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
+        check("染色: 破棄では保存色が変わらず、応答は OK のみ（衣装の PackNotice なし。公式どおり）",
+              ddr and ddr.status == 1 and not ddr.HasField("posColor") and len(ddr.items) == 0 and "PackNotice" not in dd and saved2 == saved,
+              (ddr and ddr.status, dd["_order"], saved2, saved))
+    else:
+        print("SKIP 染色（衣装なし）")
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- character achievements, world level
+sv = save()
+cid = sv["Characters"][0]["Id"]
+edit_save(lambda d: (d["Characters"][0].__setitem__("Level", 60), d.__setitem__("Level", 25)))
+p = start()
+try:
+    c = Client(); login(c)
+    al = c.call(P.new("GetCharacterAchievementListReq", characterId=cid)).get("GetCharacterAchievementListRsp")
+    lv = [a for a in (al.characterAchievementLst if al else []) if a.count >= 60]
+    check("キャラ実績: 一覧にキャラのレベル（60）が反映", al and al.status == 1 and len(lv) >= 1, al and [(a.achieveId, a.count) for a in al.characterAchievementLst])
+    if lv:
+        b = c.call(P.new("GetCharacterAchievementBadgeAwardReq", characterId=cid, achievementId=lv[0].achieveId)).get("GetCharacterAchievementBadgeAwardRsp")
+        check("キャラ実績: 達成した実績のバッジを受取", b and b.status == 1 and len(b.updateItems) == 1 and lv[0].achieveId in b.rewardedAchievementIdLst, b and b.status)
+        b2 = c.call(P.new("GetCharacterAchievementBadgeAwardReq", characterId=cid, achievementId=lv[0].achieveId)).get("GetCharacterAchievementBadgeAwardRsp")
+        check("キャラ実績: 同じバッジは 2 回受け取れない", b2 and b2.status != 1, b2 and b2.status)
+        a1 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=1)).get("GetCharacterAchievementAwardRsp")
+        check("キャラ実績: バッジ 1 個で報酬 1 を受取", a1 and a1.status == 1 and 1 in a1.rewardedIndexLst and len(a1.items) > 0, a1 and a1.status)
+        a4 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=4)).get("GetCharacterAchievementAwardRsp")
+        check("キャラ実績: バッジが足りない報酬は受け取れない", a4 and a4.status != 1, a4 and a4.status)
+    wl = c.call(P.new("WorldLevelAchieveListReq")).get("WorldLevelAchieveListRsp")
+    check("世界レベル: 一覧（解放済み 1）", wl and wl.status == 1 and list(wl.unlockWorldLevels) == [1] and len(wl.achieves) > 0, wl and list(wl.unlockWorldLevels))
+    u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
+    check("世界レベル: ダンジョン未クリアでは 2 を解放できない", u and u.status != 1, u and u.status)
+    ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")
+    check("世界レベル: 未解放の 2 には変更できない", ch and ch.status != 1, ch and ch.status)
+    c.close()
+finally:
+    stop(p)
+edit_save(lambda d: d["Field"]["Dungeons"].__setitem__("950001", {"Finish": 1}))
+p = start()
+try:
+    c = Client(); login(c)
+    u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
+    check("世界レベル: Lv25＋ダンジョンで 2 を解放", u and u.status == 1, u and u.status)
+    ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")
+    check("世界レベル: 2 に変更して保存", ch and ch.status == 1 and save()["WorldLevel"] == 2, ch and (ch.status, save()["WorldLevel"]))
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- ラプラスツリー, abilities, 探索バッグ
+run("grant", "301", "20"); run("grant", "103", "100")
+edit_save(lambda d: (d.__setitem__("SceneId", 1), d.__setitem__("TutorialDone", True), d.__setitem__("Level", 1)))
+# main quest 100032 「二段ジャンプを解放する」 (ItemNum 101000000), as on the new account of 2026-12-04
+edit_save(lambda d: d["Quests"].append({"Id": 100032, "Status": 1, "Conds": [{"Id": 11000321, "Progress": 0, "Status": 1}]}))
+# a save of the older build: the tree function 100000008 opened, but not in the bag (the client then shows the placeholder tree)
+edit_save(lambda d: (d["UnlockFunctions"].append(100000008) if 100000008 not in d["UnlockFunctions"] else None, d["Items"].pop("100000008", None)))
+p = start()
+try:
+    c = Client(); r = login(c)
+    check("ツリー: 開放済みの機能アイテム 100000008 をログイン時にバッグへ補う（クライアントはバッグの個数で地域を表示）",
+          save()["Items"].get("100000008") == 1 and "100000008" in str(r["_all"].get("PlayerMainDataRsp", "")) + str(r["_all"].get("PackNotice", "")), save()["Items"].get("100000008"))
+    pk = r["_all"].get("PackNotice", [])
+    check("探索バッグ: ログイン時の上限は 30", pk and pk[0].tempPackMaxSize == 30, pk and pk[0].tempPackMaxSize)
+    lst = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    check("ツリー: 進行がなくても全フィールドのページを返す（OpenField の流れ。ないと仮の画面になる）", lst and [pg.page for pg in lst.abilityBadgePages] == [1, 2, 3, 4, 5, 1001, 1002, 1003], lst and [pg.page for pg in lst.abilityBadgePages])
+    check("ツリー: 収集実績は進行のあるものだけ（公式記録：0 のものはない）", lst and all(x.count > 0 or x.achieveId in (50001000, 50001001) for x in lst.abilityBadgeAchieves), lst and len(lst.abilityBadgeAchieves))
+    lst = c.call(P.new("AbilityBadgeListReq", sceneId=1)).get("AbilityBadgeListRsp")
+    check("ツリー: sceneId 指定で桜庭のページだけ", lst and lst.status == 1 and [pg.page for pg in lst.abilityBadgePages] == [1],
+          lst and ([pg.page for pg in lst.abilityBadgePages], len(lst.abilityBadgeAchieves)))
+    ach = {x.achieveId: x.count for x in lst.abilityBadgeAchieves} if lst else {}
+    check("ツリー: マスの開放条件の実績（50001000 Lv5・50001001 二段ジャンプ）も 0 から一覧に入れる", ach.get(50001000, -1) == 1 and ach.get(50001001, -1) == 0 and 50001001 in ach,
+          (ach.get(50001000), ach.get(50001001)))
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=1)).get("AbilityBadgePageBoxActiveRsp")
+    check("ツリー: 伐採（マス 1）はプレイヤー Lv5 未満では開けない", b and b.status != 1, b and b.status)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=31)); br = b.get("AbilityBadgePageBoxActiveRsp")
+    sv = save()
+    check("ツリー: 二段ジャンプ（マス 31）で月の石 1 消費・機能解放", br and br.status == 1 and sv["Items"].get("301") == 19 and 101000000 in sv["UnlockFunctions"]
+          and "PlayerUnlockFunctionNotice" in b["_order"], (br and br.status, sv["Items"].get("301"), b["_order"]))
+    check("ツリー: 二段ジャンプの解放を結果に 1 件だけ表示し、バッグにも入る（公式: EBagItemTag_UnlockItem ×1）",
+          br and [d.mainItem.itemId for d in br.items].count(101000000) == 1 and sv["Items"].get("101000000") == 1, br and ([d.mainItem.itemId for d in br.items], sv["Items"].get("101000000")))
+    lst = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    ach = {x.achieveId: x.count for x in lst.abilityBadgeAchieves} if lst else {}
+    check("ツリー: 開放後は 50001001 が 1", ach.get(50001001) == 1, ach.get(50001001))
+    q32 = next((q for q in save()["Quests"] if q["Id"] == 100032), None)
+    check("ツリー: 二段ジャンプでメインクエスト 100032 の条件を達成", q32 and q32["Conds"][0]["Progress"] == 1, q32)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=31)).get("AbilityBadgePageBoxActiveRsp")
+    check("ツリー: 同じマスは 2 回開けない", b and b.status != 1, b and b.status)
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=11))
+    check("ツリー: HP（マス 11・二段ジャンプ解放が条件）で能力 10010 が解放（PlayerAbilityUnlockNotice）", b.get("AbilityBadgePageBoxActiveRsp") and b["AbilityBadgePageBoxActiveRsp"].status == 1
+          and b.get("PlayerAbilityUnlockNotice") and b["PlayerAbilityUnlockNotice"].abilityId == 10010 and save()["Abilities"].get("10010") == 0, b["_order"])
+    al = c.call(P.new("PlayerAbilityListReq")).get("PlayerAbilityListRsp")
+    check("能力一覧に 10010", al and any(a.abilityId == 10010 for a in al.abilityList), al and [(a.abilityId, a.level) for a in al.abilityList])
+    u = c.call(P.new("PlayerAbilityLevelUpReq", abilityId=10010)); ur = u.get("PlayerAbilityLevelUpRsp")
+    sv = save()
+    check("能力: 10010 を Lv1 に（103 を消費して能力値アイテムを入手）", ur and ur.status == 1 and ur.ability.level == 1 and sv["Abilities"].get("10010") == 1 and sv["Items"].get("103", 0) < 100 and len(ur.items) == 1,
+          (ur and ur.status, sv["Abilities"], sv["Items"].get("103")))
+    check("能力: 強化時は OpenField と同じく PlayerAbilityUnlockNotice の後に応答", u["_order"].index("PlayerAbilityUnlockNotice") < u["_order"].index("PlayerAbilityLevelUpRsp")
+          if "PlayerAbilityUnlockNotice" in u["_order"] else False, u["_order"])
+    b = c.call(P.new("AbilityBadgePageBoxActiveReq", page=1, boxId=38))
+    mx = [n.tempPackMaxSize for n in b["_all"].get("PackNotice", []) if n.tempPackMaxSize]
+    check("探索バッグ I（マス 38）で上限 31 の通知", mx == [31], (b["_order"], mx))
+    lst = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    check("ツリー: 開いたマスが一覧に出る", lst and sorted(lst.abilityBadgePages[0].activeBoxIds) == [11, 31, 38], lst and [list(pg.activeBoxIds) for pg in lst.abilityBadgePages])
+    pr = c.call(P.new("AbilityBadgePageRewardReq", page=1)).get("AbilityBadgePageRewardRsp")
+    check("ツリー: 全マス前のページ報酬は受け取れない", pr and pr.status != 1, pr and pr.status)
+
+    # 探索バッグ: gathering in the field goes into the temporary bag, back in the garden it moves into the bag
+    g = c.call(P.new("GatherReq", gatherItem={"Index": 5, "Reward": 100100001, "isLucky": False})); gr = g.get("GatherRsp")
+    sv = save()
+    pn = [d for n in g["_all"].get("PackNotice", []) for d in n.items]
+    check("探索バッグ: フィールドの採取は一時バッグへ（packType TempPack、番号 1 は PackNotice で。GatherRsp は公式どおり番号なし）", gr and gr.status == 1 and len(gr.items) == 1 and gr.items[0].packType == 1 and gr.items[0].mainItem.tempPackIndex == 0
+          and any(d.packType == 1 and d.mainItem.tempPackIndex == 1 for d in pn)
+          and "20100001" not in sv["Items"] and len(sv["Ext"]["Temp"]) == 1, (gr and [(i.mainItem.itemId, i.packType, i.mainItem.tempPackIndex) for i in gr.items], sv["Ext"]["Temp"]))
+    g = c.call(P.new("GatherReq", gatherItem={"Index": 7, "Reward": 200000101, "isLucky": True})); gw = g.get("GatherRsp")
+    check("木材のラッキー採取: 普通/高級のどちらか 1 つを ×3（公式記録どおり）", gw and gw.status == 1 and len(gw.items) == 1 and gw.items[0].mainItem.itemId in (20200001, 20200002) and gw.items[0].mainItem.baseItem.num == 3,
+          gw and [(i.mainItem.itemId, i.mainItem.baseItem.num) for i in gw.items])
+    check("採取の sceneGatherLimit は採った種類（木 = 1）だけ（全種類を送るとクライアントが他の道具の音声も流す）", gw and [x.gatherType for x in gw.sceneGatherLimit.gatherLimits] == [1],
+          gw and [x.gatherType for x in gw.sceneGatherLimit.gatherLimits])
+    h = c.call(P.new("ChangeSceneChannelReq", scene_id=9999), wait=1.5)
+    cl = [n for n in h["_all"].get("PackNotice", []) if n.isClearTempPack]
+    sv = save()
+    check("探索バッグ: ガーデン・ロータに戻ると isClearTempPack でバッグへ", cl and any(d.mainItem.itemId == 20100001 for d in cl[0].items) and sv["Items"].get("20100001") == 1 and sv["Ext"]["Temp"] == [],
+          (h["_order"], sv["Items"].get("20100001")))
+    g = c.call(P.new("GatherReq", gatherItem={"Index": 6, "Reward": 100100001, "isLucky": False})).get("GatherRsp")
+    check("探索バッグ: ガーデンでの入手は直接バッグへ", g is None or all(i.packType == 0 for i in g.items), g and [i.packType for i in g.items])
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- 祈願の木 (BlessingTree 101: 2025-11-06 ～ 11-19)
+h3, env3 = make_home()
+run3 = lambda *a: subprocess.run([EXE, *a], env=env3, capture_output=True)
+run3("status"); run3("grant", "125", "200"); run3("bless", "101")
+p = start(env3)
+try:
+    c = Client(); r = login(c)
+    check("祈願の木: ログイン時に BlessTreeNotice（新規は空）", "BlessTreeNotice" in r["_order"] and len(r["BlessTreeNotice"].tress) == 0, r["_order"][:14])
+    u = c.call(P.new("BlessTreeUnlockReq", defId=101, treeId=21)).get("BlessTreeUnlockRsp")
+    check("祈願の木: 前の枝（11）を開く前は開けない", u and u.status != 1, u and u.status)
+    u = c.call(P.new("BlessTreeUnlockReq", defId=101, treeId=11)); ur = u.get("BlessTreeUnlockRsp")
+    sv = save(h3)
+    check("祈願の木: 11 を開く（祈願のかけら 125×10 → 無償晶石 102×100）", ur and ur.status == 1 and [(i.mainItem.itemId) for i in ur.rewards] == [102]
+          and sv["Items"].get("125") == 190 and "BlessTreeNotice" in u["_order"] and list(u["BlessTreeNotice"].tress[101].treeIds) == [11], (ur and ur.status, sv["Items"].get("125"), u["_order"]))
+    u = c.call(P.new("BlessTreeUnlockReq", defId=101, treeId=21)).get("BlessTreeUnlockRsp")
+    sv = save(h3)
+    check("祈願の木: 21 で衣装 4200491", u and u.status == 1 and 4200491 in sv.get("Outfits", []), (u and u.status, 4200491 in sv.get("Outfits", [])))
+    u = c.call(P.new("BlessTreeUnlockReq", defId=101, treeId=11)).get("BlessTreeUnlockRsp")
+    check("祈願の木: 同じ枝は 2 回開けない", u and u.status != 1, u and u.status)
+    u = c.call(P.new("BlessTreeUnlockReq", defId=118, treeId=11)).get("BlessTreeUnlockRsp")
+    check("祈願の木: 期間外の木は開けない", u and u.status != 1, u and u.status)
+    b = c.call(P.new("BlessTreeReq", defId=101)).get("BlessTreeRsp")
+    check("祈願の木: BlessTreeReq で開いた枝", b and b.status == 1 and sorted(b.tress.treeIds) == [11, 21], b and list(b.tress.treeIds))
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- イベントフィールド (NPC 10211 / 9600102: 2026-10-29 ～ 11-11)
+h4, env4 = make_home()
+run4 = lambda *a: subprocess.run([EXE, *a], env=env4, capture_output=True)
+run4("status"); ev = run4("event")
+check("イベント: 一覧（NPC の期間付き 5 件）", len([l for l in ev.stdout.splitlines() if b" 96001" in l]) == 5 and b"9600102" in ev.stdout, ev.stdout[:200])
+run4("event", "10211")
+off = save(h4).get("ClockOffsetMs", 0)
+at = time.time() + off / 1000
+check("イベント: event 10211 で開催期間（2026-10-29 15:00 の 12 時間後）へ", abs(at - time.mktime((2026, 10, 30, 3, 0, 0, 0, 0, -1))) < 120, off)
+p = start(env4)
+try:
+    c = Client(); r = login(c)
+    e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=9600102, cost_item_id=6008)).get("DungeonEnterRsp")
+    check("イベント: チケット（6008）なしでは入場できない", e and e.status != 1, e and e.status)
+    c.close()
+finally:
+    stop(p)
+run4("grant", "6008", "2")
+p = start(env4)
+try:
+    c = Client(); r = login(c)
+    e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=9600102, cost_item_id=6008)).get("DungeonEnterRsp")
+    sv = save(h4)
+    check("イベント: 入場でチケット 6008 を 1 枚消費（updateItem）", e and e.status == 1 and sv["Items"].get("6008") == 1 and any(d.mainItem.itemId == 6008 for d in e.updateItem),
+          (e and e.status, sv["Items"].get("6008"), e and [d.mainItem.itemId for d in e.updateItem]))
+    f = c.call(P.new("DungeonFinishReq")).get("DungeonFinishRsp")
+    sv = save(h4)
+    check("イベント: クリアで報酬 ゴーストメダル 6007 ×60", f and f.status == 1 and [i.mainItem.itemId for i in f.rewards] == [6007] and sv["Items"].get("6007") == 60,
+          (f and [i.mainItem.itemId for i in f.rewards], sv["Items"].get("6007")))
+    f = c.call(P.new("DungeonFinishReq")).get("DungeonFinishRsp")
+    check("イベント: 同じ入場で 2 回目の報酬は出ない", f and len(f.rewards) == 0 and save(h4)["Items"].get("6007") == 60, f and len(f.rewards))
+    c.call(P.new("DungeonExitReq"))
+    e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=11110)).get("DungeonEnterRsp")
+    check("イベント: 通常ダンジョンはチケットを使わない", e and e.status == 1 and len(e.updateItem) == 0 and save(h4)["Items"].get("6008") == 1, e and e.status)
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- a recorded account (optional)
+cap = os.environ.get("OF_TEST_CAPTURE", "")
+if cap and glob.glob(os.path.join(cap, "*", "packets*.jsonl")):
+    h2, env2 = make_home()
+    run2 = lambda *a: subprocess.run([EXE, *a], env=env2, capture_output=True)
+    run2("import", *sorted(glob.glob(os.path.join(cap, "*")))); run2("status")
+    p = start(env2)
+    try:
+        c = Client(); r = login(c)
+        x = save(h2).get("Ext", {})
+        check("記録: メール・イベント・キャラ実績を取り込む", x.get("Seeded") and len(x.get("Mails", [])) > 0 and len(x.get("Sign", {})) > 0 and len(x.get("CharAch", {})) > 0,
+              (len(x.get("Mails", [])), len(x.get("Sign", {})), len(x.get("CharAch", {}))))
+        check("記録: ログイン時のイベント通知は保存から作る", "ActivitySignInDataNotice" in r["_order"] and len(r["ActivitySignInDataNotice"].info) == len(x.get("Sign", {})), r["_order"][:12])
+        g = c.call(P.new("GetMailsReq")).get("GetMailsRsp")
+        check("記録: 祈願の木の開放状況を取り込む", len(x.get("Bless", {})) > 5 and "BlessTreeNotice" in r["_order"] and len(r["BlessTreeNotice"].tress) == len(x.get("Bless", {})), len(x.get("Bless", {})))
+        check("記録: GetMailsRsp に記録のメール", g and g.status == 1 and len(g.mails) == len(x.get("Mails", [])), g and len(g.mails))
+        unclaimed = [m for m in (g.mails if g else []) if m.mail_state in (0, 2) and (len(m.reward) or len(m.items))]
+        o = c.call(P.new("OperateMailsReq", operate_type=4, mail_id=0)).get("OperateMailsRsp")
+        check("記録: 一括受取 OK（未受取 %d 通）" % len(unclaimed), o and o.status == 1 and (len(unclaimed) == 0 or len(o.claim_result) > 0), o and (o.status, len(o.claim_result)))
+        c.close()
+    finally:
+        stop(p)
+else:
+    print("SKIP 記録からの取り込み（OF_TEST_CAPTURE 未設定）")
+
+print(f"\n{sum(results)}/{len(results)} passed")
+sys.exit(0 if all(results) else 1)

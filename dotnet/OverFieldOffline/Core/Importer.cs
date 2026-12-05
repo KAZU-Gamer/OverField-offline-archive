@@ -21,6 +21,20 @@ public static class Importer
     /// <summary>Answers kept in full (ReplayData.All): one per life type / achievement group / bag page.</summary>
     static readonly HashSet<string> KeepAll = new() { "GetLifeInfoRsp", "GetAchieveOneGroupRsp", "GetWeaponRsp", "GetArmorRsp", "GetPosterRsp", "GetPetRsp", "GetAllCharacterEquipRsp", "ShopInfoRsp" };
 
+    /// <summary>
+    /// Pushed notices kept in full: SceneDataNotice comes once per scene visited, and the sequences keep only the
+    /// last one of a request (investigation 2026-12-03: areas and collectibles of the other scenes were lost).
+    /// </summary>
+    static readonly HashSet<string> KeepAllNotices = new() { "SceneDataNotice" };
+
+    /// <summary>Distinct request bodies kept per request name (the latest ones).</summary>
+    const int MaxPairs = 300;
+    /// <summary>
+    /// replay.json layout: 2 = request/answer pairs and every SceneDataNotice are kept (2.15/2.17). An older
+    /// replay.json is imported again from the kept captures when the server starts (Store.Reload).
+    /// </summary>
+    public const int Format = 2;
+
     public sealed record Result(int Packets, int Requests, int Responses, string? PlayerName, uint UserId);
 
     public static Result Import(IEnumerable<string> captureDirs, int gatePort)
@@ -49,6 +63,7 @@ public static class Importer
             {
                 string? current = null;
                 var open = new Dictionary<string, List<ReplayEntry>>();
+                var reqBody = new Dictionary<string, string>();
                 foreach (var r in recs)
                 {
                     var name = r.GetProperty("name").GetString()!;
@@ -58,6 +73,7 @@ public static class Importer
                     {
                         current = name;
                         open[name] = new();
+                        reqBody[name] = r.GetProperty("body").GetString()!;
                         replay.Sequences[name] = open[name];
                         continue;
                     }
@@ -66,6 +82,11 @@ public static class Importer
                     {
                         if (name == "PlayerMainDataRsp" && (js.TryGetProperty("playerName", out var pn) || js.TryGetProperty("player_name", out pn))) playerName = pn.GetString();
                         if (name == "VerifyLoginTokenRsp" && (js.TryGetProperty("userId", out var uid) || js.TryGetProperty("user_id", out uid))) userId = uid.GetUInt32();
+                    }
+                    if (KeepAllNotices.Contains(name))
+                    {
+                        if (!all.TryGetValue(name, out var keepN)) all[name] = keepN = new();
+                        if (!keepN.Contains(entry.Body)) keepN.Add(entry.Body);
                     }
                     if (name.EndsWith("Rsp"))
                     {
@@ -77,6 +98,13 @@ public static class Importer
                         }
                         if (open.TryGetValue(name[..^3] + "Req", out var target))
                         {
+                            if (!target.Any(e => e.Name == name) && reqBody.TryGetValue(name[..^3] + "Req", out var rq))
+                            {
+                                if (!replay.Pairs.TryGetValue(name[..^3] + "Req", out var pl)) replay.Pairs[name[..^3] + "Req"] = pl = new();
+                                pl.RemoveAll(x => x.Req == rq);
+                                pl.Add(new ReplayPair { Req = rq, Rsp = entry.Body });
+                                if (pl.Count > MaxPairs) pl.RemoveRange(0, pl.Count - MaxPairs);
+                            }
                             if (!target.Any(e => e.Name == name)) target.Insert(0, entry);
                             continue;
                         }
@@ -86,6 +114,7 @@ public static class Importer
             }
         }
         foreach (var (k, v) in all) replay.All[k] = v; // the latest recording's answers replace older ones
+        replay.Meta["format"] = JsonSerializer.SerializeToElement(Format);
         if (playerName != null) replay.Meta["player_name"] = JsonSerializer.SerializeToElement(playerName);
         if (userId != 0) replay.Meta["user_id"] = JsonSerializer.SerializeToElement(userId);
         Directory.CreateDirectory(AppConfig.DataDir);

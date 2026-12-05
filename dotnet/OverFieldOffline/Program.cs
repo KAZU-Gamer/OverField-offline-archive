@@ -13,6 +13,8 @@ static class Program
     ///   run | capture           headless server (Ctrl+C / kill to stop)
     ///   import [dir...]         captures -> data/replay.json
     ///   status
+    ///   env                     ロータ season / day-night / weather and the gathering period (Time 1…16)
+    ///   slot [name | copy name | delete name]   list / switch / copy / delete save slots (server stopped)
     /// </summary>
     [STAThread]
     static int Main(string[] args)
@@ -57,12 +59,52 @@ static class Program
                     Log.Info($"付与: {GameData.ItemName(int.Parse(args[1]))} x{(args.Length > 2 ? args[2] : "1")}");
                     return 0;
                 }
+                case "env": Console.WriteLine("ロータ: " + GardenEnv.Describe(new Store().Save)); return 0;
+                case "slot":
+                {
+                    if (args.Length == 2) SaveSlots.Switch(args[1]);
+                    else if (args.Length == 3 && args[1] == "copy") SaveSlots.CopyCurrent(args[2]);
+                    else if (args.Length == 3 && args[1] == "delete") SaveSlots.Delete(args[2]);
+                    foreach (var n in SaveSlots.List())
+                        Console.WriteLine($"{(n == SaveSlots.Active ? "*" : " ")} {n}	{SaveSlots.Describe(n)}");
+                    return 0;
+                }
                 case "banner":
                 {
                     var st = new Store();
                     Commerce.SetBannerPeriod(st.Save, args.Length > 1 ? int.Parse(args[1]) : 0);
                     st.Persist();
                     Log.Info($"ガチャ期間: {(args.Length > 1 ? args[1] : "現在")} (offset {st.Save.ClockOffsetMs} ms)");
+                    return 0;
+                }
+                case "bless":
+                {
+                    // bless        -> list the wish trees
+                    // bless <id>   -> move the clock into that tree's period (0 = real time)
+                    if (args.Length == 1)
+                    {
+                        foreach (var t in Bless.Trees.Value) Console.WriteLine(t.Label);
+                        return 0;
+                    }
+                    var st = new Store();
+                    Bless.SetPeriod(st.Save, uint.Parse(args[1]));
+                    st.Persist();
+                    Log.Info($"祈願の木: {Bless.Find(uint.Parse(args[1]))?.Label ?? "現在"} の期間にしました (offset {st.Save.ClockOffsetMs} ms)");
+                    return 0;
+                }
+                case "event":
+                {
+                    // event              -> list the event fields
+                    // event <npc|dungeon> -> move the clock into that event's period (0 = real time)
+                    if (args.Length == 1)
+                    {
+                        foreach (var e in EventField.Events.Value) Console.WriteLine(e.Label);
+                        return 0;
+                    }
+                    var st = new Store();
+                    EventField.SetPeriod(st.Save, uint.Parse(args[1]));
+                    st.Persist();
+                    Log.Info($"イベント: {EventField.Find(uint.Parse(args[1]))?.Label ?? "現在"} の期間にしました (offset {st.Save.ClockOffsetMs} ms)");
                     return 0;
                 }
                 case "pass":
@@ -97,7 +139,11 @@ static class Program
                     host.Start(cfg, args[0] == "run" ? ServerMode.Offline : ServerMode.Capture);
                     var done = new ManualResetEventSlim();
                     Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
-                    done.Wait();
+                    // Ctrl+C, or the file data/stop (lets scripts stop the server cleanly)
+                    var stopFile = Path.Combine(AppConfig.DataDir, "stop");
+                    try { File.Delete(stopFile); } catch { }
+                    while (!done.Wait(1000))
+                        if (File.Exists(stopFile)) { try { File.Delete(stopFile); } catch { } break; }
                     host.Stop();
                     if (args[0] == "capture" && host.CaptureDir != null)
                     {

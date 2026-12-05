@@ -117,10 +117,11 @@ finally:
 r = subprocess.run([EXE, "import"], env=env, capture_output=True)
 rep = json.load(open(os.path.join(home2, "data", "replay.json"), encoding="utf-8"))
 check("import built replay sequences", "PlayerMainDataReq" in rep["sequences"] and "ChangeSceneChannelReq" in rep["sequences"], list(rep["sequences"]))
+check("import keeps request/answer pairs (answers that depend on the request)", "PlayerMainDataReq" in rep.get("pairs", {}) and all(x["req"] is not None and x["rsp"] for x in rep["pairs"]["PlayerMainDataReq"]), list(rep.get("pairs", {}))[:5])
 
 # ---------------------------------------------------------------- 3. replay offline
 # the UID shown in game is playerLabel, not playerId (0.3). Simulate a save imported by an older version:
-# no PlayerLabel and the my-channel number equal to the internal id.
+# no PlayerLabel, in the my channel (channel id = player id, channel label = the shown UID).
 savep = os.path.join(home2, "data", "save.json")
 sv = json.load(open(savep, encoding="utf-8"))
 check("import keeps the shown UID (playerLabel) apart from playerId", sv.get("PlayerLabel") == sv["UserId"] + 476000, (sv.get("UserId"), sv.get("PlayerLabel")))
@@ -128,7 +129,12 @@ sv.pop("PlayerLabel", None); sv["SceneId"] = 9999; sv["ChannelId"] = sv["UserId"
 json.dump(sv, open(savep, "w", encoding="utf-8"))
 subprocess.run([EXE, "status"], env=dict(os.environ, OF_HOME=home2), capture_output=True)  # loading the save migrates it
 sv2 = json.load(open(savep, encoding="utf-8"))
-check("old save: UID and my-channel number fixed to the label", sv2.get("PlayerLabel") == sv["UserId"] + 476000 and sv2["ChannelId"] == sv2["PlayerLabel"], (sv2.get("PlayerLabel"), sv2.get("ChannelId")))
+check("old save: UID fixed to the label, my channel stays the player id", sv2.get("PlayerLabel") == sv["UserId"] + 476000 and sv2["ChannelId"] == sv["UserId"], (sv2.get("PlayerLabel"), sv2.get("ChannelId")))
+# a 0.3 build of 2026-12-03 moved the my-channel to the label; the official channel id is the player id
+sv2["ChannelId"] = sv2["PlayerLabel"]; json.dump(sv2, open(savep, "w", encoding="utf-8"))
+subprocess.run([EXE, "status"], env=dict(os.environ, OF_HOME=home2), capture_output=True)
+sv3 = json.load(open(savep, encoding="utf-8"))
+check("my channel moved to the label is moved back to the player id", sv3["ChannelId"] == sv["UserId"], sv3.get("ChannelId"))
 p, env = start_exe("run", home2, {})
 try:
     wait_port(11001)
@@ -138,6 +144,58 @@ try:
     check("offline shows the recorded UID (playerLabel), playerId unchanged", md.player_label == sv["UserId"] + 476000 and md.player_id == sv["UserId"], (md.player_id, md.player_label))
 finally:
     p.kill(); p.wait()
+
+# --- save slots: switch to an empty slot (new account), back again; files move, nothing is lost
+env2 = dict(os.environ, OF_HOME=home2)
+def slot(*a):
+    return subprocess.run([EXE, "slot", *a], env=env2, capture_output=True, text=True, encoding="cp932", errors="replace").stdout
+data2, saves2 = os.path.join(home2, "data"), os.path.join(home2, "saves")
+before = open(savep, encoding="utf-8").read()
+lst = slot("サブ")
+check("slot switch: the current files move to saves/既定, data/ is empty",
+      os.path.exists(os.path.join(saves2, "既定", "save.json")) and os.path.exists(os.path.join(saves2, "既定", "replay.json"))
+      and not os.path.exists(savep), lst)
+check("slot list marks the slot in use", "* サブ" in lst and "既定" in lst, lst)
+p, env = start_exe("run", home2, {})
+try:
+    wait_port(11001)
+    region, out = client_session(login_reqs()[:3])
+    md = out["PlayerMainDataReq"][0][2]
+    check("an empty slot starts a new account", md.player_name != "RealPlayer", md.player_name)
+finally:
+    p.kill(); p.wait()
+slot("copy", "サブ控え")
+check("slot copy keeps the slot in use", os.path.exists(os.path.join(saves2, "サブ控え", "save.json")) and os.path.exists(savep))
+lst = slot("既定")
+check("switching back restores the recorded account unchanged", open(savep, encoding="utf-8").read() == before
+      and os.path.exists(os.path.join(data2, "replay.json")) and os.path.exists(os.path.join(saves2, "サブ", "save.json")), lst)
+check("refuses a bad slot name", not os.path.exists(os.path.join(saves2, "a")) and "既定" in slot("a/b") + slot())
+slot("delete", "サブ控え")
+check("slot delete removes an unused slot (to the recycle bin)", not os.path.exists(os.path.join(saves2, "サブ控え")))
+
+# --- ロータ gathering period (MainCityGather Time 1..16 = season x day/night x rain, GameAssembly 2026-12-05)
+import datetime
+def env_with(weekday, hour_offset, weather):
+    sv = json.load(open(savep, encoding="utf-8"))
+    now = datetime.datetime.now()
+    day = (now + datetime.timedelta(days=(int(weekday) - now.weekday()) % 7)).date()
+    target = datetime.datetime.combine(day, datetime.time()) + datetime.timedelta(hours=(weekday - int(weekday)) * 24)
+    sv["ClockOffsetMs"] = int((target - now).total_seconds() * 1000) or 1
+    sv["TodOffsetSec"] = hour_offset * 3600; sv["WeatherMode"] = weather
+    json.dump(sv, open(savep, "w", encoding="utf-8"))
+    return subprocess.run([EXE, "env"], env=env2, capture_output=True, text=True, encoding="cp932", errors="replace").stdout
+orig = open(savep, encoding="utf-8").read()
+o = env_with(4.5, 12, 2)   # Friday, 08:00 + 12 h = 20:00, rain
+check("env: Friday night rain = 秋・夜・雨, period 12", "秋・夜・雨" in o and "区分 12" in o, o.strip())
+o = env_with(0.5, 0, 1)    # Monday 08:00 sunny
+check("env: Monday day sunny = 春・昼・晴れ, period 1", "春・昼・晴れ" in o and "区分 1）" in o, o.strip())
+o = env_with(6.5, 4, 2)    # Sunday 12:00 rain
+check("env: Sunday day rain = 冬・昼・雨, period 14", "冬・昼・雨" in o and "区分 14" in o, o.strip())
+o = env_with(5 + 4 / 24, 0, 1)   # Saturday 04:00 is still Friday (the day turns at 05:00, like the daily reset)
+check("env: Saturday 04:00 is still 秋 (day turns at 05:00)", "秋・" in o, o.strip())
+o = env_with(5 + 6 / 24, 0, 1)   # Saturday 06:00
+check("env: Saturday 06:00 is 冬", "冬・" in o, o.strip())
+open(savep, "w", encoding="utf-8").write(orig)
 
 ok = all(c for _, c in results)
 print(f"\n{sum(c for _, c in results)}/{len(results)} passed -> {'ALL PASS' if ok else 'FAILURES'}")

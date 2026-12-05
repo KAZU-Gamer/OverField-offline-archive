@@ -131,7 +131,8 @@ public static class World
     {
         var rsp = new BattleEncounterInfoRsp { Status = StatusCode.Ok };
         foreach (var id in req.EncounterIds)
-            rsp.Encounters.Add(new BattleEncounterData { BattleId = id, State = (BattleState)s.Field.Encounters.GetValueOrDefault(id) });
+            // an encounter the player has no state for is reported closed (recording 2026-12-03: 1031, 1014, 1015 = Close)
+            rsp.Encounters.Add(new BattleEncounterData { BattleId = id, State = s.Field.Encounters.TryGetValue(id, out var st) ? (BattleState)st : BattleState.Close });
         return new() { rsp };
     }
 
@@ -154,21 +155,61 @@ public static class World
     public static List<IMessage> DungeonEnter(PlayerSave s, DungeonEnterReq req)
     {
         if (!Dungeons.Value.TryGetValue(req.DungeonId, out _)) return new() { new DungeonEnterRsp { Status = StatusCode.CfgNotFound } };
+        var paid = new List<ItemDetail>();
+        if (!EventField.PayTicket(s, req.DungeonId, paid)) return new() { new DungeonEnterRsp { Status = StatusCode.ItemNotEnough } };
         if (!s.Field.Dungeons.TryGetValue(req.DungeonId, out var d)) s.Field.Dungeons[req.DungeonId] = d = new DungeonSave();
         d.Enter++;
         d.LastEnterMs = Commerce.RealNowMs;
+        d.OperateStartMs = 0; d.LastConsumeMs = 0; d.AccumMs = 0;
+        s.LastDungeonId = req.DungeonId; s.AbyssHalf = 0; s.AbyssBonus = AbyssRankType.Bonus100;
+        d.Chars = new[] { req.Char1, req.Char2, req.Char3 };
+        d.Pos = Account.FromPb(req.Pos); d.Rot = Account.FromPb(req.Rot);
         s.DungeonId = req.DungeonId;
         var chars = new[] { req.Char1, req.Char2, req.Char3 };
+        // team on the dungeon's spawn points (Account.DungeonTeam): no team = no character, field position = under the floor.
         var rsp = new DungeonEnterRsp
         {
             Status = StatusCode.Ok,
-            Team = new SceneTeam { Char1 = Account.SceneChar(s, chars[0]), Char2 = Account.SceneChar(s, chars[1]), Char3 = Account.SceneChar(s, chars[2]) },
+            Team = Account.DungeonTeam(s, req.DungeonId, chars),
             DungeonData = DungeonPb(req.DungeonId, d),
         };
         rsp.DungeonData.Char1 = chars[0]; rsp.DungeonData.Char2 = chars[1]; rsp.DungeonData.Char3 = chars[2];
         if (req.Pos != null) rsp.DungeonData.Pos = req.Pos;
         if (req.Rot != null) rsp.DungeonData.Rot = req.Rot;
+        rsp.UpdateItem.AddRange(paid);
+        rsp.TreasureBoxes.AddRange(Field.DungeonBoxList(s, req.DungeonId));
         Log.Info($"ダンジョン {req.DungeonId} に入場");
+        return new() { rsp };
+    }
+
+    public static int DungeonMissionType(uint id) => Dungeons.Value.TryGetValue(id, out var d) ? d.NewMissionType : 0;
+    public static int DungeonWorld(uint id) => Dungeons.Value.TryGetValue(id, out var d) ? d.WorldID : 0;
+
+    /// <summary>
+    /// START / END of the timed part. Recording 2026-12-03: END answers consumeTime (ms since START) and, for
+    /// dungeons with StarTimer columns (99030009: 300 / 240 / 180 s), the stars (65.9 s and 127.9 s -> 3).
+    /// </summary>
+    public static List<IMessage> DungeonOperate(PlayerSave s, DungeonOperateReq req)
+    {
+        if (s.DungeonId == 0 || !s.Field.Dungeons.TryGetValue(s.DungeonId, out var d)) return new() { new DungeonOperateRsp { Status = StatusCode.PlayerNotInDungeon } };
+        var now = Commerce.RealNowMs;
+        s.AbyssBonus = req.BonusType;
+        if (req.OperateType == DungeonOperateReq.Types.DungeonOperateType.Start)
+        {
+            d.OperateStartMs = now;
+            return new() { new DungeonOperateRsp { Status = StatusCode.Ok } };
+        }
+        // the second half of a double-team abyss stage continues the clock (recording: 65919 then 127879 ms)
+        var start = d.OperateStartMs != 0 ? d.OperateStartMs : d.LastEnterMs;
+        d.AccumMs += Math.Max(0, now - start);
+        d.OperateStartMs = 0;
+        d.LastConsumeMs = d.AccumMs;
+        var rsp = new DungeonOperateRsp { Status = StatusCode.Ok, ConsumeTime = (ulong)d.LastConsumeMs };
+        if (Dungeons.Value.TryGetValue(s.DungeonId, out var cfg))
+        {
+            rsp.Star = Field.Stars(cfg.StarTimer1, cfg.StarTimer2, cfg.StarTimer3, (ulong)d.LastConsumeMs);
+            d.Star = Math.Max(d.Star, rsp.Star);
+        }
         return new() { rsp };
     }
 
@@ -177,30 +218,48 @@ public static class World
         if (s.DungeonId == 0 || !s.Field.Dungeons.TryGetValue(s.DungeonId, out var d))
             return new() { new DungeonFinishRsp { Status = StatusCode.PlayerNotInDungeon } };
         var quests = new List<QuestSave>();
+        var g = new Field.Grants();
         if (d.FinishedRun != d.Enter)
         {
+            EventField.ClearReward(s, s.DungeonId, g);
             d.FinishedRun = d.Enter;
             d.Finish++;
             d.LastFinishMs = Commerce.RealNowMs;
             quests.AddRange(Account.Progress(s, EAchieveCondition.DungeonPass, s.DungeonId, requireParam: true));
+            quests.AddRange(OverFieldOffline.Core.Dungeons.OnFinish(s, s.DungeonId, d));
             Log.Info($"ダンジョン {s.DungeonId} をクリア（{d.Finish} 回目）");
         }
         var rsp = new DungeonFinishRsp { Status = StatusCode.Ok, SceneId = s.SceneId, DungeonData = DungeonPb(s.DungeonId, d) };
-        return Field.WithPack(rsp, new Field.Grants(), s, quests);
+        rsp.Rewards.AddRange(g.Shown);
+        return Field.WithPack(rsp, g, s, quests);
     }
 
     /// <summary>Leaving: DungeonExitRsp, then the field scene again (the caller adds ChangeSceneChannelRsp + SceneDataNotice).</summary>
     public static DungeonExitRsp DungeonExit(PlayerSave s)
     {
-        if (s.DungeonId != 0 && s.Field.Dungeons.TryGetValue(s.DungeonId, out var d)) d.Exit++;
+        if (s.DungeonId != 0 && s.Field.Dungeons.TryGetValue(s.DungeonId, out var d))
+        {
+            d.Exit++;
+            // back on the field where the dungeon was entered (positions inside the dungeon are its own coordinates)
+            if (d.Pos != null && (d.Pos.X != 0 || d.Pos.Z != 0)) { s.Pos = d.Pos; s.Rot = d.Rot; }
+        }
         s.DungeonId = 0;
         return new DungeonExitRsp { Status = StatusCode.Ok, SceneId = s.SceneId };
     }
 
-    static DungeonData DungeonPb(uint id, DungeonSave d) => new()
+    /// <summary>The live server's lastFinishTime is the run's consumeTime (ms), not a clock time (recording 2026-12-03).</summary>
+    internal static DungeonData DungeonPb(uint id, DungeonSave d)
     {
-        DungeonId = id, EnterTimes = d.Enter, ExitTimes = d.Exit, FinishTimes = d.Finish, LastFinishTime = d.LastFinishMs / 1000, LastEnterTime = d.LastEnterMs / 1000,
-    };
+        var o = new DungeonData
+        {
+            DungeonId = id, EnterTimes = d.Enter, ExitTimes = d.Exit, FinishTimes = d.Finish,
+            LastFinishTime = d.LastConsumeMs > 0 ? d.LastConsumeMs : d.LastFinishMs / 1000, LastEnterTime = d.LastEnterMs / 1000,
+            Pos = Account.ToPb(d.Pos), Rot = Account.ToPb(d.Rot),
+        };
+        if (d.Chars is { Length: 3 }) { o.Char1 = d.Chars[0]; o.Char2 = d.Chars[1]; o.Char3 = d.Chars[2]; }
+        o.Coins.AddRange(d.Coins); o.Monsters.AddRange(d.Monsters); o.IsOpenSecretBox = d.SecretBox;
+        return o;
+    }
 
     // ------------------------------------------------------------ cooking
     public static List<IMessage> Cooking(PlayerSave s, CookingFoodReq req)
@@ -256,10 +315,12 @@ public static class World
     public static List<IMessage> SceneProcessList(PlayerSave s)
     {
         var rsp = new SceneProcessListRsp { Status = StatusCode.Ok };
-        foreach (var scene in Field.ExploredScenes(s))
+        // the recorded value counts what the official server tracked (more than the points known here)
+        foreach (var scene in Field.ExploredScenes(s).Union(s.SceneProcessRecorded.Keys).Distinct())
         {
             var (done, _) = Field.Exploration(s, scene);
-            if (done > 0) rsp.SceneProcessList.Add(new SceneProcess { SceneId = scene, Process = (uint)done });
+            var v = Math.Max((uint)Math.Max(0, done), s.SceneProcessRecorded.GetValueOrDefault(scene));
+            if (v > 0) rsp.SceneProcessList.Add(new SceneProcess { SceneId = scene, Process = v });
         }
         return new() { rsp };
     }
@@ -300,7 +361,7 @@ public static class World
     }
 
     public static List<IMessage> GetArchive(PlayerSave s, GetArchiveInfoReq req) =>
-        new() { new GetArchiveInfoRsp { Status = StatusCode.Ok, Key = req.Key, Value = s.Archive.GetValueOrDefault(req.Key) ?? "" } };
+        new() { new GetArchiveInfoRsp { Status = StatusCode.Ok, Value = s.Archive.GetValueOrDefault(req.Key) ?? "" } }; // the live server sends the value only
 
     // ------------------------------------------------------------ supply box
     /// <summary>
@@ -348,4 +409,22 @@ public sealed class DungeonSave
     public uint FinishedRun { get; set; }
     public long LastEnterMs { get; set; }
     public long LastFinishMs { get; set; }
+    public long OperateStartMs { get; set; }
+    /// <summary>Time of the last timed part (DungeonOperate END), ms.</summary>
+    public long LastConsumeMs { get; set; }
+    public uint Star { get; set; }
+    public uint[]? Chars { get; set; }
+    public Vec3? Pos { get; set; }
+    public Vec3? Rot { get; set; }
+    /// <summary>Total timed play of the current run (both halves of an abyss stage), ms.</summary>
+    public long AccumMs { get; set; }
+    public List<uint> Coins { get; set; } = new();
+    /// <summary>monsterIndex of the monsters killed (DungeonData.monsters).</summary>
+    public List<uint> Monsters { get; set; } = new();
+    /// <summary>Dungeon task (DungeonQuest) counters: Achieve.ID -> count.</summary>
+    public Dictionary<uint, uint> Tasks { get; set; } = new();
+    public HashSet<uint> Boxes { get; set; } = new();
+    public bool SecretBox { get; set; }
+    public bool TaskRewarded { get; set; }
+    public bool StarRewarded { get; set; }
 }
