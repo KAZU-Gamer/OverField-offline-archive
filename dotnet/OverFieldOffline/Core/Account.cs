@@ -566,7 +566,7 @@ public static class Account
     public static List<QuestSave> Progress(PlayerSave s, EAchieveCondition type, uint param, uint amount = 1, bool requireParam = false)
     {
         Achievements.Track(s, type, param, amount); // achievements / life tasks of the same condition
-        Laplace.OnEvent(s, type, amount); // ラプラスツリーの収集実績（フィールドごと）
+        Laplace.OnEvent(s, type, amount, param); // ラプラスツリーの収集実績（フィールドごと）
         return Advance(s, type, param, requireParam, c => c + amount);
     }
 

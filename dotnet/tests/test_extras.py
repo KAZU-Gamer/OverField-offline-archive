@@ -292,7 +292,10 @@ try:
         l = c.call(P.new("AbilityBadgeListReq", sceneId=1)).get("AbilityBadgeListRsp")
         return {x.achieveId: x.count for x in l.abilityBadgeAchieves} if l else {}
     b0 = badge()
-    o18 = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=18, loc_type=0))["TreasureBoxOpenRsp"]
+    r18 = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=18, loc_type=0)); o18 = r18["TreasureBoxOpenRsp"]
+    an = {a.achieveId: a.count for n in r18["_all"].get("AchieveNotice", []) for a in n.achieves}
+    check("ツリー: 宝箱を開けた応答に AchieveNotice（50101010 の新しい数）が付き、再接続なしで画面に出る",
+          an.get(50101010) == b0.get(50101010, 0) + 1, (an, r18["_order"]))
     b1 = badge()
     check("ツリー: 桜庭の宝箱を開けると補給箱の実績 50101010 が +1", b1.get(50101010, 0) == b0.get(50101010, 0) + 1, (b0.get(50101010), b1.get(50101010)))
     r = c.call(P.new("CollectingReq", itemId=10401025))
@@ -390,6 +393,39 @@ try:
     check("ツリー 1-1: 伐採斧 1002001 と機能 100000013 だけを表示し、既存キャラのカードを入れない（装備の更新は PackNotice）",
           br and br.status == 1 and sorted(i for i, _ in shown) == [1002001, 100000013] and all(t != 7 for _, t in shown) and cards,
           (br and br.status, shown, cards))
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- amulet audit (2026-12-05): counts read from the save
+def amulet_save(d):
+    f = d["Field"]
+    f["Missions"].update({"1001": {"Type": 1, "State": 3, "FinishTimes": 1}, "1002": {"Type": 1, "State": 3, "FinishTimes": 1},
+                          "2001": {"Type": 1, "State": 3, "FinishTimes": 1}, "1003": {"Type": 0, "State": 3, "FinishTimes": 1}})
+    f["Areas"].update({str(1000 + i): {"SceneId": 1, "State": 1, "Level": 1, "Rewarded": True} for i in range(1, 5)})
+    f["GatherTotal"].update({"1:0": 12, "1:1": 3, "1:2": 4, "1:3": 5, "1:4": 6, "2:1": 9})
+    f["Challenges"].update({"200001": {"State": 0, "Win": True}, "200002": {"State": 3, "Rewarded": True}, "200003": {"State": 1}})
+    f["Riddles"].update({"100001": {"State": 0, "Win": True}})
+    f["Dungeons"]["120101"] = {"Finish": 1}; d["SceneId"] = 9999  # 戦闘演習[I] (桜庭・昼, WorldID 1), swept from the garden
+    d["Quests"].extend([{"Id": 301000 + i, "Status": 3, "Conds": []} for i in range(1, 7)] +
+                       [{"Id": 301100, "Status": 1, "Conds": []}, {"Id": 351001, "Status": 3, "Conds": []}])
+run("grant", "10", "100")
+edit_save(amulet_save)
+p = start()
+try:
+    c = Client(); r = login(c)
+    l0 = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    d0 = {x.achieveId: x.count for x in l0.abilityBadgeAchieves}.get(50101160, 0) if l0 else 0
+    sw = c.call(P.new("DungeonSweepReq", dungeon_id=120101)).get("DungeonSweepRsp")
+    l = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    got = {x.achieveId: x.count for x in l.abilityBadgeAchieves} if l else {}
+    check("アミュレット: 異変フィールドの掃討（ガーデンから）は所属のフィールド（桜庭・昼 50101160）に +1", sw and sw.status == 1 and got.get(50101160, 0) == d0 + 1, (sw and sw.status, d0, got.get(50101160)))
+    want = {50101070: 2, 50201070: 1, 50101100: 3, 50101101: 4, 50101150: 5, 50101151: 6, 55101150: 1,
+            50101180: 10, 50101181: 12, 50101210: 3, 50101200: 4, 50101190: 5, 50101220: 6, 50201210: 9, 50101130: 1}
+    bad = {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v}
+    if got.get(50101120, 0) < 2: bad[50101120] = (got.get(50101120), ">=2")  # earlier blocks may have cleared one too
+    check("アミュレット: 絶景・エリア・サブクエスト・採取5種・挑戦・謎解きをセーブ（マップ）から数える（上限で止まる）", not bad, bad)
+    check("アミュレット: 戦闘任務は絶景に数えない・進行中のサブクエストは数えない", got.get(50301070) is None and got.get(50101152) == 6, (got.get(50301070), got.get(50101152)))
     c.close()
 finally:
     stop(p)

@@ -98,40 +98,105 @@ public static class Laplace
     {
         [EAchieveCondition.OpenBox] = EAchieveCondition.OpenBox,
         [EAchieveCondition.KillMonest] = EAchieveCondition.Monster12,
-        [EAchieveCondition.FinishChallenge] = EAchieveCondition.Challenge12,
-        [EAchieveCondition.FinishRiddle] = EAchieveCondition.Riddle12,
         [EAchieveCondition.FinishEncounter] = EAchieveCondition.BattleEncounter12,
         [EAchieveCondition.DungeonPass] = EAchieveCondition.Dungeon12,
     };
+
+    /// <summary>異変フィールド (Dungeon table) -> the field it belongs to (WorldID: 1 桜庭・昼, 2 ベハイム・正 …; 0 = none).</summary>
+    static readonly Lazy<Dictionary<uint, uint>> DungeonWorld = new(() =>
+        GameData.LoadTable<M.AllDungeonDatas>("Dungeon").Dungeon.Datas.GroupBy(x => (uint)x.ID).ToDictionary(g => g.Key, g => (uint)g.First().WorldID));
 
     /// <summary>
     /// An event of the player (Account.Progress): the tree's achievements of that kind for the current field go up.
     /// Before 2026-12-05 nothing counted them, so the progress stayed 0 (bug report: supply boxes and tapes).
     /// </summary>
-    public static void OnEvent(PlayerSave s, EAchieveCondition type, uint amount)
+    public static void OnEvent(PlayerSave s, EAchieveCondition type, uint amount, uint param = 0)
     {
         if (!EventTypes.TryGetValue(type, out var t)) return;
+        // a 異変フィールド clear counts for the field it belongs to (also a sweep from the garden), 2026-12-06
+        var scene = type == EAchieveCondition.DungeonPass ? DungeonWorld.Value.GetValueOrDefault(param) : s.SceneId;
+        if (scene == 0) return;
         foreach (var a in AllAchieves.Value)
-            if (a.NewAchieveCondition == (int)t && a.Param.Count > 0 && a.Param[0] == s.SceneId)
-                s.Ext.BadgeCounts[(uint)a.ID] = s.Ext.BadgeCounts.GetValueOrDefault((uint)a.ID) + amount;
+            if (a.NewAchieveCondition == (int)t && a.Param.Count > 0 && a.Param[0] == scene)
+                s.Ext.BadgeTool[(uint)a.ID] = s.Ext.BadgeTool.GetValueOrDefault((uint)a.ID) + amount;
     }
 
+    /// <summary>Gather achievements -> EGatherType (Field.GatherTotal "scene:type"; matches the recording 2026-12-03).</summary>
+    static readonly Dictionary<EAchieveCondition, uint> GatherTypes = new()
+    {
+        [EAchieveCondition.CollectionGloves12] = 0, [EAchieveCondition.LoggingAxe12] = 1, [EAchieveCondition.MiningHammer12] = 2,
+        [EAchieveCondition.InsectNet12] = 3, [EAchieveCondition.WaterBottle12] = 4,
+    };
+
+    /// <summary>Field of a side quest (EQuestType SideQuest): 301xxx..305xxx = field 1..5, 351xxx/352xxx = 1001/1002 (ID ranges).</summary>
+    internal static uint SideQuestScene(uint id)
+    {
+        var g = id / 1000;
+        return g is > 300 and < 350 ? g - 300 : g is > 350 and < 400 ? 1000 + (g - 350) : 0;
+    }
+
+    /// <summary>
+    /// Counts read from the save itself (2026-12-05, amulet audit). Checked against the recording 2026-12-03 for field 1:
+    /// scenic spots 2 (missions 1001/1002), areas 8 (goals 3/6 reached), side quests 18 finished (goals 5/10/15), photos 0.
+    /// </summary>
+    static long? Derived(PlayerSave s, EAchieveCondition c, uint scene)
+    {
+        var f = s.Field;
+        if (GatherTypes.TryGetValue(c, out var gt)) return f.GatherTotal.GetValueOrDefault($"{scene}:{gt}");
+        return c switch
+        {
+            // scenic spots are battle missions of type ScenicSpot, ID = scene × 1000 + n (Scenic table: 1001.., 1001001..)
+            EAchieveCondition.CollectScenic12 => f.Missions.Count(x => x.Value.Type == (int)EMissionType.ScenicSpot && x.Value.FinishTimes > 0 && x.Key / 1000 == scene),
+            EAchieveCondition.CollectPhoto12 => f.Collected.Keys.Count(id => Field.CollectionType(id) == 7 && Field.SceneOfCollection(id) == scene),
+            // challenges / riddles cleared on the map (the tool counts a challenge only at its first clear too).
+            // recording 2026-12-03: riddles 6 (field 1) / 4 (field 2) = the map; challenges 8 / 6 against 6 / 5 on the map
+            EAchieveCondition.Challenge12 => f.Challenges.Count(x => Field.Cleared(x.Value) && Field.SceneOfChallenge(x.Key) == scene),
+            EAchieveCondition.Riddle12 => f.Riddles.Count(x => Field.Cleared(x.Value) && Field.SceneOfRiddle(x.Key) == scene),
+            EAchieveCondition.CollectArea12 => f.Areas.Values.Count(x => x.SceneId == scene && x.State >= 1),
+            EAchieveCondition.SideQuest12 => s.Quests.Count(q => q.Status >= (int)QuestStatus.Completed && SideQuestScene(q.Id) == scene),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Progress shown for a tree achievement: only what this tool counted, never the recording's official count
+    /// (2026-12-05, user request). Collections and the save-derived kinds from the save; the event kinds from BadgeTool.
+    /// </summary>
     internal static long Count(PlayerSave s, uint achieveId)
     {
-        long v = Math.Max(s.AchieveCounts.GetValueOrDefault(achieveId), s.Ext.BadgeCounts.GetValueOrDefault(achieveId));
-        if (GameData.Achieves.TryGetValue((int)achieveId, out var a) && CollectTypes.TryGetValue(a.NewAchieveCondition, out var type) && a.Param.Count > 0)
+        if (!GameData.Achieves.TryGetValue((int)achieveId, out var a)) return 0;
+        long v;
+        if (CollectTypes.TryGetValue(a.NewAchieveCondition, out var type) && a.Param.Count > 0)
         {
             var scene = (uint)a.Param[0];
-            v = Math.Max(v, s.Field.Collected.Keys.Count(id => Field.CollectionType(id) == type && Field.SceneOfCollection(id) == scene));
+            v = s.Field.Collected.Keys.Count(id => Field.CollectionType(id) == type && Field.SceneOfCollection(id) == scene);
         }
-        else if (a != null && a.NewAchieveCondition == (int)EAchieveCondition.OpenBox && a.Param.Count > 0)
+        else if (a.Param.Count > 0 && Derived(s, (EAchieveCondition)a.NewAchieveCondition, (uint)a.Param[0]) is long d) v = d;
+        else v = s.Ext.BadgeTool.GetValueOrDefault(achieveId);
+        return Math.Min(v, Math.Max(1, a.CountParam)); // the recording caps each at its goal
+    }
+
+    static readonly Lazy<Dictionary<uint, List<uint>>> AchievesByScene = new(() =>
+        AllAchieves.Value.Where(a => a.Param.Count > 0).GroupBy(a => (uint)a.Param[0]).ToDictionary(g => g.Key, g => g.Select(a => (uint)a.ID).ToList()));
+
+    /// <summary>
+    /// Tree progress of the current field that changed since the client last saw it, as AchieveNotice (after every request).
+    /// The client keeps the counts in its condition data and the tree reads them from there
+    /// (MoonStoneSystem.UpdateAchievementAchieved -> IConditionSystem.TryGetConditionData, also showing 「達成」);
+    /// before 2026-12-05 nothing was sent, so boxes / crystals counted only after a reconnect (bug report 12-05 23:00).
+    /// </summary>
+    public static AchieveNotice? Changes(PlayerSave s)
+    {
+        if (s.Ext.BadgeSent.Count == 0 || !AchievesByScene.Value.TryGetValue(s.SceneId, out var ids)) return null;
+        AchieveNotice? n = null;
+        foreach (var id in ids)
         {
-            // chests opened before the counter existed: those of this field still in their refresh time (a lower bound)
-            var prefix = $"{a.Param[0]}:";
-            v = Math.Max(v, s.Field.Boxes.Count(x => x.Key.StartsWith(prefix) && x.Value.Opened));
-            s.Ext.BadgeCounts[achieveId] = v; // kept, so it does not drop when the chests come back
+            var v = Count(s, id);
+            if (v == s.Ext.BadgeSent.GetValueOrDefault(id)) continue;
+            s.Ext.BadgeSent[id] = v;
+            (n ??= new AchieveNotice { Status = StatusCode.Ok }).Achieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Math.Max(0, v) });
         }
-        return a == null ? v : Math.Min(v, Math.Max(1, a.CountParam)); // the recording caps each at its goal
+        return n;
     }
 
     static readonly Lazy<List<uint>> UnlockAchieveIds = new(() => Stones.Value.StoneUnlockData.Datas
@@ -154,7 +219,11 @@ public static class Laplace
         // collection achievements: only those with progress (recording: 140 entries, none at 0)
         foreach (var a in Stones.Value.StoneAreaData.Datas)
             foreach (var id in AchieveIds(a).Distinct())
-                if (Count(s, id) > 0) rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Count(s, id) });
+                {
+                    var n = Count(s, id);
+                    s.Ext.BadgeSent[id] = n;
+                    if (n > 0) rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)n });
+                }
         // the boxes' unlock conditions (50001000 Lv5, 50001001 二段ジャンプ) are listed too, even at 0: without them the
         // client cannot evaluate the tree and does not let a new character open a box (2026-12-04, new account)
         foreach (var id in UnlockAchieveIds.Value)

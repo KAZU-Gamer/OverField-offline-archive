@@ -1026,6 +1026,10 @@ public sealed class ExtraSave
     public HashSet<uint> GamePlayRewarded { get; set; } = new();
     public Dictionary<uint, BadgePageSave> Badge { get; set; } = new();
     public Dictionary<uint, long> BadgeCounts { get; set; } = new();
+    /// <summary>Tree achievements counted by this tool only (box / kill / challenge / riddle / encounter / dungeon events). BadgeCounts keeps the recording's official counts, not shown (2026-12-05).</summary>
+    public Dictionary<uint, long> BadgeTool { get; set; } = new();
+    /// <summary>Tree counts the client was last told (AbilityBadgeListRsp / AchieveNotice), this run only.</summary>
+    [JsonIgnore] public Dictionary<uint, long> BadgeSent { get; set; } = new();
     public HashSet<uint> BadgeAchRewarded { get; set; } = new();
     /// <summary>探索バッグ: what was picked up in the field and not brought back yet.</summary>
     public List<TempSlot> Temp { get; set; } = new();

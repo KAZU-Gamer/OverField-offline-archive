@@ -301,6 +301,7 @@ public static class Handlers
             sv.PendingFlagRemove.Clear();
         }
         World.SyncExploration(sv);
+        if (Laplace.Changes(sv) is { } badge) o.Add(OutMsg.Of(badge));
         if (sv.PendingQuests.Count > 0)
         {
             // quests the handler already reported (with their final state) are not sent twice

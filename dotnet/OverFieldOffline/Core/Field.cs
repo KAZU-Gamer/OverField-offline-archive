@@ -72,6 +72,23 @@ public static class Field
         return d;
     });
 
+    /// <summary>Field of a challenge / riddle through its area (AreaRelationData -> AreaData): for the tree's counts.</summary>
+    static readonly Lazy<(Dictionary<uint, uint> Challenge, Dictionary<uint, uint> Riddle)> StageScenes = new(() =>
+    {
+        var ch = new Dictionary<uint, uint>(); var ri = new Dictionary<uint, uint>();
+        foreach (var (area, rel) in AreaRels.Value)
+        {
+            if (!Areas.Value.TryGetValue(area, out var info)) continue;
+            foreach (var c in rel.Challenges) ch.TryAdd(c, info.Scene);
+            foreach (var r in rel.Riddles) ri.TryAdd(r, info.Scene);
+        }
+        return (ch, ri);
+    });
+    internal static uint SceneOfChallenge(uint id) => StageScenes.Value.Challenge.GetValueOrDefault(id);
+    internal static uint SceneOfRiddle(uint id) => StageScenes.Value.Riddle.GetValueOrDefault(id);
+    /// <summary>Cleared as the map shows it (recorded: Win; played here: Rewarded / Finish).</summary>
+    internal static bool Cleared(StageSave x) => x.Win || x.Rewarded || x.State == (int)BattleState.Finish;
+
     static readonly Lazy<Dictionary<int, List<int>>> AreaMissions = new(() =>
         GameData.LoadTable<M.AllAreaDatas>("Area").AreaMissionData.Datas
             .ToDictionary(x => x.ID, x => x.AreaMissionDataGroup.Select(g => g.AchieveConditionID).ToList()));
