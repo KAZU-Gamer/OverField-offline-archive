@@ -340,6 +340,7 @@ public static class Dungeons
         if (r.Teams.Count == 0 && d.Chars != null) r.Teams.Add(d.Chars.ToArray());
         if (Cfg.Value.TryGetValue(dungeon, out var c)) r.Star = Math.Max(r.Star, Field.Stars(c.StarTimer1, c.StarTimer2, c.StarTimer3, t));
         Log.Info($"深淵 {dungeon} クリア：{t / 1000.0:0.0} 秒、星 {r.Star}");
+        BattlePass.OnEvent(s, EAchieveCondition.AbyssStar, 0, 1); // 通行証「任意の深淵ステージをクリアする」(the abyss quests use absolute counts)
         return SyncQuests(s);
     }
 

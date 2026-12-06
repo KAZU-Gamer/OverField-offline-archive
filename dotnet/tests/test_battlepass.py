@@ -36,9 +36,9 @@ class Client:
                 continue
             if not data: break
             got += self.fr.feed(data)
-        out = {}
-        for pk, _ in got: out.setdefault(pk.name, pk.decode())
-        out["_order"] = [pk.name for pk, _ in got]
+        out = {}; allm = {}
+        for pk, _ in got: m = pk.decode(); out.setdefault(pk.name, m); allm.setdefault(pk.name, []).append(m)
+        out["_order"] = [pk.name for pk, _ in got]; out["_all"] = allm
         return out
     def close(self): self.s.close()
 
@@ -140,6 +140,120 @@ try:
     md = login(c)["PlayerMainDataRsp"]
     ts = time.strftime("%Y-%m", time.localtime(time.time() + md.player_time_offset))
     check("CLI pass 10000 moves the client clock into 2025-11", ts == "2025-11", ts)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# ---------------------------------------------------------------- missions (2026-12-06: none was sent / counted before)
+def missions(quests):
+    return {q.conditions[0].conditionId: (q.conditions[0].progress, q.status) for q in quests if q.activityId == DEC and len(q.conditions)}
+
+run("pass", str(DEC))
+p = start()
+try:
+    c = Client()
+    r = login(c)
+    ms = missions(r["PlayerMainDataRsp"].quest_detail.quests)
+    check("missions: PlayerMainDataRsp has the season's 22 missions (activityId, one condition each)", len(ms) == 22, len(ms))
+    check("missions: 毎日ログインする (80200100) is done at login", ms.get(80200100) == (1, 2), ms.get(80200100))  # QuestStatus_Completed = 2
+    q = c.call(P.new("GetActivityBattlePassQuestRewardReq", activityBattlePassId=DEC, achieveId=80200101)).get("GetActivityBattlePassQuestRewardRsp")
+    check("missions: an unfinished mission cannot be claimed", q and q.status != 1, q and q.status)
+    q = c.call(P.new("GetActivityBattlePassQuestRewardReq", activityBattlePassId=DEC, achieveId=80200100)).get("GetActivityBattlePassQuestRewardRsp")
+    check("missions: the login mission gives 200 exp", q and q.status == 1 and q.addExp == 200, q and (q.status, q.addExp))
+    q = c.call(P.new("GetActivityBattlePassQuestRewardReq", activityBattlePassId=DEC, achieveId=80200100)).get("GetActivityBattlePassQuestRewardRsp")
+    check("missions: ... only once a day", q and q.status != 1, q and q.status)
+    r = c.call(P.new("PopEmojiReq", emojiId=1))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: a stamp (PopEmojiReq) -> 80200203 1/3 in QuestNotice", n.get(80200203) == (1, 1), (r["_order"], n))
+    r = c.call(P.new("SendActionReq", actionId=1041))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: a photo (SendActionReq 1041) -> 80200102 done", n.get(80200102) == (1, 2), (r["_order"], n))
+    r = c.call(P.new("SendActionReq", actionId=1010))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: another action (1010) does not count", 80200102 not in n, n)
+    r = c.call(P.new("GatherReq", gatherItem={"Index": 7, "Reward": 200000101, "isLucky": False}))  # wood (斧)
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: any gather (wood) -> 採取を3回行う 80200103 1/3, 伐採 80200507 +1 (not twice)", n.get(80200103) == (1, 1) and n.get(80200507) == (1, 1), (r["_order"], n))  # 伐採 80200507: once per gather
+    c.close()
+finally:
+    p.kill(); p.wait()
+p = start()
+try:
+    c = Client()
+    r = login(c)
+    ms = missions(r["PlayerMainDataRsp"].quest_detail.quests)
+    s = season(r["ActivityBattlePassInfoNotice"], DEC)
+    check("missions: progress and the daily claim are kept (dailyAchieveRewardLst)", ms.get(80200203) == (1, 1) and 80200100 in s.dailyAchieveRewardLst,
+          (ms.get(80200203), list(s.dailyAchieveRewardLst)))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# ---------------------------------------------------------------- 祈願クエスト (日課の 4 つ, 2026-12-06: none was handed out before)
+SAVE = os.path.join(home, "data", "save.json")
+WISH_OK = set(range(521001, 521009)) | set(range(522001, 522008)) | set(range(523001, 523019)) | set(range(524001, 524009))
+WISH_NO = {522003, 522004}
+p = start()
+try:
+    c = Client()
+    md = login(c)["PlayerMainDataRsp"]
+    tasks = dict(md.daily_task.tasks)
+    qs = {q.questId: q.status for q in md.quest_detail.quests}
+    check("wish: dailyTask has 4 slots of 祈願クエスト (521xxx..524xxx, nothing not doable offline)",
+          sorted(tasks) == [1, 2, 3, 4] and set(tasks.values()) <= WISH_OK - WISH_NO, tasks)
+    check("wish: the 4 quests are in the quest list (in progress, or done by a stamp sent earlier)", all(qs.get(v) in (1, 2) for v in tasks.values()), {v: qs.get(v) for v in tasks.values()})
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# a known set for today (the draw is random): スタンプ / インタラクティブアイテム / 潮干狩り / コスチューム
+run("grant", "2070", "2")  # 紙飛行機
+sv = json.load(open(SAVE, encoding="utf-8"))
+today = time.strftime("%Y%m%d", time.localtime(time.time() - 5 * 3600))
+fixed = {"1": 522001, "2": 522007, "3": 524004, "4": 522006}
+sv["Ext"]["WishDay"] = today; sv["Ext"]["WishTasks"] = fixed
+sv["Quests"] = [q for q in sv["Quests"] if not 520000 <= q["Id"] < 530000] + [
+    {"Id": v, "Status": 1, "Conds": [{"Id": int("15" + str(v)[1:] + "1"), "Progress": 0, "Status": 1}]} for v in fixed.values()]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    md = login(c)["PlayerMainDataRsp"]
+    check("wish: the set of the day is kept over a restart", {str(k): v for k, v in md.daily_task.tasks.items()} == fixed, dict(md.daily_task.tasks))
+    def notice(r):
+        return {q.questId: q.status for m in r["_all"].get("QuestNotice", []) for q in m.quests if q.questId}
+    r = c.call(P.new("PopEmojiReq", emojiId=1))
+    check("wish: a stamp completes 522001 (スタンプを1回送信する)", notice(r).get(522001) == 2, (r["_order"], notice(r)))
+    r = c.call(P.new("OutfitPresetSwitchReq", charId=md.team.char1, usePresetIndex=1))
+    check("wish: an outfit change completes 522006 (コスチュームを1回装着する)", notice(r).get(522006) == 2, (r["_order"], notice(r)))
+    r = c.call(P.new("SendActionReq", actionId=1070))
+    pk = [(d.mainItem.itemId, d.mainItem.baseItem.num) for m in r["_all"].get("PackNotice", []) for d in m.items]
+    check("wish: a paper plane (SendActionReq 1070) uses one 紙飛行機 and completes 522007 (インタラクティブアイテム)",
+          notice(r).get(522007) == 2 and (2070, 1) in pk, (r["_order"], notice(r), pk))
+    r = c.call(P.new("GatherReq", gatherItem={"Index": 9, "Reward": 600000001, "isLucky": False}))
+    check("wish: a shovel gather (ロータの貝, 600000001) completes 524004 (潮干狩り)", notice(r).get(524004) == 2, (r["_order"], notice(r)))
+    r = c.call(P.new("ClaimQuestRewardReq", questId=522001))
+    cr = r.get("ClaimQuestRewardRsp")
+    bp = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("wish: claiming it gives its reward and counts 祈願クエストを2回完了する (80200105 1/2)",
+          cr and cr.status == 1 and len(cr.items) > 0 and bp.get(80200105) == (1, 1), (r["_order"], cr and len(cr.items), bp))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# the next day (05:00): a new set, yesterday's quests gone
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["Ext"]["WishDay"] = "20000101"
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    md = login(c)["PlayerMainDataRsp"]
+    tasks = dict(md.daily_task.tasks)
+    wish_in_list = [q.questId for q in md.quest_detail.quests if 520000 <= q.questId < 530000]
+    check("wish: a new day draws 4 new ones and drops yesterday's",
+          len(tasks) == 4 and sorted(wish_in_list) == sorted(tasks.values()) and json.load(open(SAVE, encoding="utf-8"))["Ext"]["WishDay"] == today,
+          (tasks, wish_in_list))
     c.close()
 finally:
     p.kill(); p.wait()

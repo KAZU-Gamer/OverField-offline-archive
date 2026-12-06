@@ -22,6 +22,7 @@ public sealed class ServerHost
         if (Running) return;
         Mode = mode;
         _gameDir = cfg.GameDir;
+        Handlers.Config = cfg;
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         Directory.CreateDirectory(AppConfig.LogDir);

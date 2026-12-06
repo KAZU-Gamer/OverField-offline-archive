@@ -36,7 +36,7 @@ GIFT = 6000010
 run("grant", str(MAKE_MAT), "100")
 run("grant", "170", "2"); run("grant", str(GIFT), "1"); run("grant", "124", "1000"); run("grant", "102", "50")
 run("grant", str(WEAPON))
-run("grant", "401", "3")  # a colourant (recording: 401)
+run("grant", "401", "4")  # a colourant (recording: 401)
 p = start()
 try:
     c = Client(); r = login(c)
@@ -139,7 +139,7 @@ try:
         cs = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
         check("染色: 染料の選択で色の候補（64 個）", cs and cs.status == 1 and len(cs.param.params) == 64, cs and cs.status)
         dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)); dr = dy.get("OutfitDyeRsp")
-        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 2, dr and (dr.status, save()["Items"].get("401")))
+        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 3, dr and (dr.status, save()["Items"].get("401")))
         ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
         saved = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
         check("染色: 保存で衣装の配色 1 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
@@ -156,6 +156,13 @@ try:
             fa = [x for x in dw.get("_all", {}).get("ServerSceneSyncDataNotice", [])]
             check("染色: 着ている衣装の保存では UPDATE_FASHION で見た目を更新",
                   fa and any(sd.action_type == 4 for d in fa for sd in d.data[0].serverData) and "ServerSceneSyncDataNotice" in dw["_order"], dw["_order"])
+        # 部位 0 (pos omitted) with addRateColorIndex 3, as the client sent it (2026-12-05 13:45): part 0 is dyed, not part 3
+        d0 = c.call(P.new("OutfitDyeReq", outfitId=outfit, schemeIndex=1, addRateColorIndex=3, uvy=0.806)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, isSaveDyeResult=True))
+        saved3 = {x.get("Pos", 0): x for x in save()["Ext"]["Dyes"].get(f"{outfit}:1", [])}
+        check("染色: 部位 0（pos なし・addRateColorIndex 3）は部位 0 に付き、部位 1 の色は残る（以前は部位 3 に付いた）",
+              d0 and d0.posColor.pos == 0 and 0 in saved3 and 3 not in saved3 and saved3[0]["R"] == d0.posColor.red and 1 in saved3,
+              (d0 and d0.posColor.pos, sorted(saved3)))
     else:
         print("SKIP 染色（衣装なし）")
     c.close()

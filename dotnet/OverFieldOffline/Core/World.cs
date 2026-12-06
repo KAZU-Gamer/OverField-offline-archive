@@ -103,6 +103,7 @@ public static class World
         bool finished = data.State == BattleState.Finish;
         if (finished)
         {
+            if (req.MissionType != EMissionType.ScenicSpot) quests.AddRange(Account.Victory(s));
             m.FinishTimes++;
             m.State = (int)BattleState.Finish;
             if (first)
@@ -146,6 +147,7 @@ public static class World
         {
             quests.AddRange(Account.Progress(s, EAchieveCondition.FinishTheEncounter, req.EncounterId, requireParam: true));
             quests.AddRange(Account.Progress(s, EAchieveCondition.FinishEncounter, s.SceneId));
+            quests.AddRange(Account.Victory(s));
         }
         var rsp = new BattleEncounterStateUpdateRsp { Status = StatusCode.Ok, Encounter = new BattleEncounterData { BattleId = req.EncounterId, State = state } };
         return Field.WithPack(rsp, new Field.Grants(), s, quests);
@@ -226,6 +228,7 @@ public static class World
             d.Finish++;
             d.LastFinishMs = Commerce.RealNowMs;
             quests.AddRange(Account.Progress(s, EAchieveCondition.DungeonPass, s.DungeonId, requireParam: true));
+            quests.AddRange(Account.Victory(s));
             quests.AddRange(OverFieldOffline.Core.Dungeons.OnFinish(s, s.DungeonId, d));
             Log.Info($"ダンジョン {s.DungeonId} をクリア（{d.Finish} 回目）");
         }

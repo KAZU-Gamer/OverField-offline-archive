@@ -799,7 +799,7 @@ public static class Field
                 Rewards = DropRoll.Apply(s, BoxContents(s, boxId, refresh <= 0)),
             };
             s.Field.Boxes[key] = b;
-            quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, (uint)BoxTypes.Value.GetValueOrDefault((int)boxId, 1)));
+            quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, s.SceneId) /* Achieve.Param of OpenBox = the field (桜庭・昼で補給箱を開ける: 1), not the box type */);
             Log.Info($"宝箱 {boxId}（シーン {scene} #{req.TreasureBoxIndex}{(refresh > 0 ? $"、{refresh / 3600.0:0.#}時間で復活" : "、1回限り")}）を開封");
         }
         // contents left in other chests go to the bag first (they must not be handed out by a later pickup, see TreasureBoxPickup)
@@ -898,7 +898,7 @@ public static class Field
         if (!b.Opened)
         {
             b.Opened = true;
-            quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, (uint)BoxTypes.Value.GetValueOrDefault((int)b.BoxId, 4)));
+            quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, s.SceneId) /* Achieve.Param of OpenBox = the field (桜庭・昼で補給箱を開ける: 1), not the box type */);
         }
         var rsp = new TreasureBoxOpenRsp { Status = StatusCode.Ok };
         rsp.Items.AddRange(b.Rewards.Select(Shown));
@@ -1074,6 +1074,10 @@ public static class Field
         if (it.IsLucky) s.Field.GatherDaily[$"{Today}:L{type}"] = s.Field.GatherDaily.GetValueOrDefault($"{Today}:L{type}") + 1;
         var tk = $"{s.SceneId}:{type}";
         s.Field.GatherTotal[tk] = s.Field.GatherTotal.GetValueOrDefault(tk) + 1;
+        // 通行証の日課「採取を3回行う」(EAchieveCondition.ExploreNum): 実ゲームでは木材・岩・ロータの貝など、どの採取でも進む（2026-12-06 ユーザー確認）
+        Account.Progress(s, EAchieveCondition.ExploreNum, 0);
+        // 潮干狩り (CatchTheSea, 祈願クエスト 524004): シャベルでの採取（EGatherType 5、ロータの貝・ウニ・ヒトデなど）
+        if (type == 5) Account.Progress(s, EAchieveCondition.CatchTheSea, 0);
         var entries = reward.GatherRewardGroupInfo.Where(x => x.Lucky == it.IsLucky && x.ItemID != 0).ToList();
         if (entries.Count == 0) entries = reward.GatherRewardGroupInfo.Where(x => !x.Lucky && x.ItemID != 0).ToList();
         // the rows are candidates: one of them per gather (official recording 2026-12-03: rock 300000101 / wood
@@ -1126,6 +1130,7 @@ public static class Field
     public static List<IMessage> MonsterDead(PlayerSave s, MonsterDeadReq req)
     {
         var quests = Account.Progress(s, EAchieveCondition.KillMonest, req.MonsterId);
+        quests.AddRange(Account.Progress(s, EAchieveCondition.KillMonsterNum, 0)); // 灰物を10体撃破 (祈願クエスト 521006)
         var drop = new DropItem();
         List<ItemCount>? items = null;
         if (MonsterPools.Value.TryGetValue((int)req.MonsterId, out var pool))
@@ -1269,6 +1274,7 @@ public static class Field
         {
             if (c.UseTime == 0 || (req.UseTime > 0 && req.UseTime < c.UseTime)) c.UseTime = req.UseTime;
             if (!c.Rewarded) { c.Rewarded = true; firstClear = true; quests.AddRange(Account.Progress(s, EAchieveCondition.FinishChallenge, req.ChallengeId)); }
+            quests.AddRange(Account.Victory(s));
         }
         DynamicTreasureBoxBaseData? box = null;
         if (req.BattleState == BattleState.Finish)

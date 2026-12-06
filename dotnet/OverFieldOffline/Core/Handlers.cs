@@ -35,6 +35,9 @@ public static class Handlers
         ["NpcTalkReq"] = Gen(NpcTalk),
         ["AcceptQuestReq"] = Gen(AcceptQuest),
         ["ClaimQuestRewardReq"] = Gen(ClaimQuest),
+        // スタンプ（絵文字）と動作（写真 1041 など）: 通行証のミッション「スタンプを送信する」「写真を撮る」
+        ["PopEmojiReq"] = Gen((s, p, r) => { Account.Progress(s.Save, EAchieveCondition.Emotion, ((PopEmojiReq)r).EmojiId); return Out(new PopEmojiRsp { Status = StatusCode.Ok }); }),
+        ["SendActionReq"] = Gen((s, p, r) => SendAction(s.Save, ((SendActionReq)r).ActionId)),
         ["GachaListReq"] = Gen((s, p, r) => Out(Commerce.GachaList(s.Save))),
         ["GachaReq"] = Gen((s, p, r) => Out(Commerce.Gacha(s.Save, (GachaReq)r))),
         // answers that depend on the request: the recorded answer to the same list type / character, else empty
@@ -55,7 +58,7 @@ public static class Handlers
         ["GetActivityBattlePassQuestRewardReq"] = Gen((s, p, r) => Out(BattlePass.QuestReward(s.Cfg, s.Save, (GetActivityBattlePassQuestRewardReq)r))),
         ["GetGardenInfoReq"] = Gen((s, p, r) => Out(new GetGardenInfoRsp { Status = StatusCode.Ok, GardenInfo = Garden.BaseInfo(s.Cfg, s.Save) })),
         ["HandingFurnitureReq"] = Gen((s, p, r) => Out(Garden.Handing(s.Save, (HandingFurnitureReq)r))),
-        ["PlaceFurnitureReq"] = Gen((s, p, r) => Out(Garden.Place(s.Cfg, s.Save, (PlaceFurnitureReq)r))),
+        ["PlaceFurnitureReq"] = Gen((s, p, r) => { var o = Garden.Place(s.Cfg, s.Save, (PlaceFurnitureReq)r); if (o.FirstOrDefault() is PlaceFurnitureRsp { Status: StatusCode.Ok }) Account.Progress(s.Save, EAchieveCondition.PlacingFurniture0, 0); return Out(o); }),
         ["TakeOutFurnitureReq"] = Gen((s, p, r) => Out(Garden.TakeOut(s.Save, (TakeOutFurnitureReq)r))),
         ["TakeOutHandingFurnitureReq"] = Gen((s, p, r) => Out(new TakeOutHandingFurnitureRsp { Status = StatusCode.Ok, FurnitureId = ((TakeOutHandingFurnitureReq)r).FurnitureId })),
         ["GardenFurnitureRemoveAllReq"] = Gen((s, p, r) => Out(Garden.RemoveAll(s.Save))),
@@ -129,8 +132,8 @@ public static class Handlers
         ["CharacterDeadReq"] = Gen((s, p, r) => Out(new CharacterDeadRsp { Status = StatusCode.Ok })),
         ["CharacterReviveReq"] = Gen((s, p, r) => Out(new CharacterReviveRsp { Status = StatusCode.Ok })),
         ["CollapseFailReq"] = Gen((s, p, r) => Out(new CollapseFailRsp { Status = StatusCode.Ok })),
-        ["OutfitPresetUpdateReq"] = Gen((s, p, r) => Out(Account.OutfitUpdate(s.Save, NameOf(s, null), (OutfitPresetUpdateReq)r))),
-        ["OutfitPresetSwitchReq"] = Gen((s, p, r) => Out(Account.OutfitSwitch(s.Save, NameOf(s, null), (OutfitPresetSwitchReq)r))),
+        ["OutfitPresetUpdateReq"] = Gen((s, p, r) => Out(Wearing(s.Save, Account.OutfitUpdate(s.Save, NameOf(s, null), (OutfitPresetUpdateReq)r)))),
+        ["OutfitPresetSwitchReq"] = Gen((s, p, r) => Out(Wearing(s.Save, Account.OutfitSwitch(s.Save, NameOf(s, null), (OutfitPresetSwitchReq)r)))),
         // energy and fishing (Life.cs)
         ["PlayerEnergyInfoReq"] = Gen((s, p, r) => Out(Life.EnergyInfo(s.Save))),
         ["PlayerEnergyBuyReq"] = Gen((s, p, r) => Out(Life.EnergyBuy(s.Save))),
@@ -259,6 +262,9 @@ public static class Handlers
     /// <summary>In-game time of day (game seconds 0 … 86400, ×48; GardenEnv).</summary>
     public static uint TodTime => GardenEnv.Tod(null);
 
+    /// <summary>The running server's settings (time zone of the pass notices).</summary>
+    public static AppConfig? Config;
+
     /// <summary>Side-effect notices (quest rewards, unlocks, level, quest changes) after a handler.</summary>
     public static void Flush(PlayerSave sv, List<OutMsg> o)
     {
@@ -302,6 +308,8 @@ public static class Handlers
         }
         World.SyncExploration(sv);
         if (Laplace.Changes(sv) is { } badge) o.Add(OutMsg.Of(badge));
+        foreach (var m in WishQuests.Changes(sv)) o.Add(OutMsg.Of(m)); // 祈願クエスト: 05:00 を越えたら新しい 4 つ
+        if (Config != null) foreach (var m in BattlePass.Changes(Config, sv)) o.Add(OutMsg.Of(m)); // 通行証のミッション
         if (sv.PendingQuests.Count > 0)
         {
             // quests the handler already reported (with their final state) are not sent twice
@@ -312,6 +320,37 @@ public static class Handlers
             if (rest.Count > 0) o.Add(QuestNotice(rest));
             sv.PendingQuests.Clear();
         }
+    }
+
+    /// <summary>
+    /// インタラクティブアイテム: the expressions that use up an item (Expression.ExpressionGroupInfo NeedItemID ×1), by action ID.
+    /// ダイス 1004, 紙飛行機 1070, 回転花火 1190, 手持ち花火 1191, 噴出花火 1192, 線香花火 1210, 孔明灯 1170. The 焚き火 ones
+    /// (1050..1052) are left out: the campfire has its own requests (Extras, campfire).
+    /// </summary>
+    static readonly Dictionary<uint, uint> InteractiveActions = new()
+    {
+        [1004] = 2020, [1070] = 2070, [1190] = 2072, [1191] = 2074, [1192] = 2073, [1210] = 2071, [1170] = 2080,
+    };
+
+    /// <summary>SendActionReq: an action / expression (写真 1041 = 通行証のミッション; インタラクティブアイテムは 1 つ使う).</summary>
+    static List<OutMsg> SendAction(PlayerSave s, uint actionId)
+    {
+        Account.Progress(s, EAchieveCondition.Action01, actionId);
+        if (InteractiveActions.TryGetValue(actionId, out var item))
+        {
+            Account.Consume(s, item, 1, s.PendingPack); // PackNotice by Flush
+            Account.Progress(s, EAchieveCondition.UseInteractiveItemNum, item); // 祈願クエスト 522007
+            Log.Info($"インタラクティブアイテム {GameData.ItemName((int)item)} を使用");
+        }
+        return Out(new SendActionRsp { Status = StatusCode.Ok });
+    }
+
+    /// <summary>コスチュームを装着する (WearingFashing0, 祈願クエスト 522006): an outfit change that went through.</summary>
+    static List<IMessage> Wearing(PlayerSave s, List<IMessage> o)
+    {
+        if (o.FirstOrDefault() is OutfitPresetUpdateRsp { Status: StatusCode.Ok } or OutfitPresetSwitchRsp { Status: StatusCode.Ok })
+            Account.Progress(s, EAchieveCondition.WearingFashing0, 0);
+        return o;
     }
 
     static List<OutMsg> Out(params IMessage[] m) => m.Select(OutMsg.Of).ToList();
@@ -430,6 +469,7 @@ public static class Handlers
             Growth.MigratePosters(sv);
             Account.MigrateUnlockItems(sv);
             Extras.OnLogin(s.Store); // log-in days of the log-in bonuses, daily rewards reset
+            if (WishQuests.Refresh(sv)) sv.PendingQuests.RemoveWhere(WishQuests.IsWish); // 祈願クエスト（日課）: the main data below carries them
             s.Store.Persist();
             sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
             rsp.PlayerId = sv.UserId;
@@ -449,12 +489,13 @@ public static class Handlers
             rsp.UnlockFunctions.AddRange(sv.UnlockFunctions);
             rsp.QuestDetail = new QuestDetail { RandomQuestBonusLeft = new RandomQuestBonus() };
             foreach (var q in sv.Quests) rsp.QuestDetail.Quests.Add(Account.QuestPb(q));
+            rsp.QuestDetail.Quests.AddRange(BattlePass.Quests(sv)); // 通行証のミッション（quest ID なし・activityId 付き）
             rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
             rsp.PlayerBuffs.Add(new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global });
             rsp.UnSaveOutfitDyeScheme = new UnSaveOutfitDyeScheme();
             rsp.PlayerDropRateInfo = new PlayerDropRateInfo { KillDropRate = 100, TreasureDropRate = 100 };
             rsp.QuestionnaireInfo = new PlayerQuestionnaireInfo();
-            rsp.DailyTask ??= new PlayerDailyTask();
+            rsp.DailyTask = WishQuests.Pb(sv); // 祈願クエスト（日課の 4 つ）と今日の交換
             rsp.Appearance = Profile.AppearancePb(sv);
             rsp.PhoneBackground = sv.PhoneBackground;
             rsp.PhoneCase = sv.PhoneCase;
@@ -681,6 +722,9 @@ public static class Handlers
         var got = new List<ItemDetail>();
         if (q.Status != (int)QuestStatus.Finish)
         {
+            // アルバイト (依頼, EQuestType Delegate) / 祈願クエスト (RandomEvent): 通行証のミッションなどの回数
+            if (GameData.Quests.TryGetValue((int)q.Id, out var qc) && qc.NewType == (int)EQuestType.DelegateQuest) Account.Progress(sv, EAchieveCondition.DailyQuestNum, q.Id);
+            if (GameData.Quests.TryGetValue((int)q.Id, out var qw) && qw.NewType == (int)EQuestType.RandomEventQuest) Account.Progress(sv, EAchieveCondition.FinishWishQuest, q.Id);
             foreach (var c in q.Conds) { c.Status = (int)QuestStatus.Finish; c.Progress = Math.Max(1, c.Progress); }
             q.Status = (int)QuestStatus.Finish;
             if (GameData.Quests.TryGetValue((int)q.Id, out var cfg))

@@ -13,6 +13,7 @@ public static class Account
     public const uint TutorialScene = 100;   // 瓶詰めの小道 (SceneGuide)
     public const uint HomeScene = 9999;      // ガーデン・ロータ
     public const uint StarterCharacter = 101001;
+    public const uint CoinItem = 101, VitalityItem = 10; // コイン・スタミナ
     /// <summary>Quests a fresh account owns on its first login (tutorial mechanism trackers).</summary>
     public static readonly uint[] InitialQuests = { 910121, 910122, 910131, 910111, 900111, 900112, 900113, 910112 };
     /// <summary>First main-story quest, given when the tutorial ends.</summary>
@@ -305,6 +306,9 @@ public static class Account
         if (s.Items.GetValueOrDefault(itemId) < count) return false;
         s.Items[itemId] -= count;
         changes.Add(BaseDetail(itemId, s.Items[itemId]));
+        // コインの消費・スタミナの消費（通行証・日課のミッション）
+        if (itemId == CoinItem) Progress(s, EAchieveCondition.UseGoldNum, 0, (uint)Math.Min(uint.MaxValue, count));
+        else if (itemId == VitalityItem) Progress(s, EAchieveCondition.UseVitality, 0, (uint)Math.Min(uint.MaxValue, count));
         return true;
     }
 
@@ -531,6 +535,8 @@ public static class Account
         q.Status = (int)QuestStatus.Completed;
         s.PendingQuests.Add(q.Id);
         World.OnQuestFinished(s, q);
+        // サブクエストの完了（祈願クエスト「〇〇のサブを完了する」, Achieve.Param = field）
+        if (Laplace.SideQuestScene(q.Id) is var sideField and > 0) Progress(s, EAchieveCondition.SideQuest12, sideField);
         if (GameData.Quests.TryGetValue((int)q.Id, out var cfg) && cfg.IsImmedReward)
         {
             q.Status = (int)QuestStatus.Finish;
@@ -563,11 +569,20 @@ public static class Account
     /// Advance quest conditions of the given achieve type whose Param contains <paramref name="param"/>.
     /// Returns the quests that changed (for QuestNotice).
     /// </summary>
+    /// <summary>A battle won (encounter, mission, 異変フィールド, challenge): 「〇〇をチーフとしてバトルする」 for the team leader.</summary>
+    public static List<QuestSave> Victory(PlayerSave s) =>
+        s.Team.ElementAtOrDefault(0) is var chief and not 0 ? Progress(s, EAchieveCondition.CharacterVictory, chief) : new();
+
     public static List<QuestSave> Progress(PlayerSave s, EAchieveCondition type, uint param, uint amount = 1, bool requireParam = false)
     {
         Achievements.Track(s, type, param, amount); // achievements / life tasks of the same condition
         Laplace.OnEvent(s, type, amount, param); // ラプラスツリーの収集実績（フィールドごと）
-        return Advance(s, type, param, requireParam, c => c + amount);
+        BattlePass.OnEvent(s, type, param, amount); // 通行証のミッション
+        var changed = Advance(s, type, param, requireParam, c => c + amount);
+        // the same action also counts for the "any" conditions (補給箱を開ける, 任意のステージをクリア)
+        if (type == EAchieveCondition.OpenBox) changed.AddRange(Progress(s, EAchieveCondition.OpenBox0, 0, amount));
+        if (type == EAchieveCondition.DungeonPass) changed.AddRange(Progress(s, EAchieveCondition.FinishDungeon0, 0, amount));
+        return changed;
     }
 
     /// <summary>Like Progress but sets the progress to an absolute value (counts such as ItemNum / AreaUlockNum).</summary>

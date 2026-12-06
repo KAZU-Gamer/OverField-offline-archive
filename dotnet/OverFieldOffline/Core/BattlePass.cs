@@ -19,11 +19,13 @@ public static class BattlePass
 
     public sealed record Level(int Lv, int Exp, uint FreeItem, long FreeNum, uint PaidItem, long PaidNum);
     public sealed record Season(uint ActivityId, uint PassId, uint ShopId, DateTime Open, DateTime Close, List<Level> Levels,
-                                Dictionary<uint, int> QuestExp)
+                                Dictionary<uint, int> QuestExp, Dictionary<uint, QuestKind> QuestKinds)
     {
         public string Label => $"{Open:yyyy年M月}の通行証";
         public int MaxLevel => Levels.Count == 0 ? 1 : Levels.Max(l => l.Lv);
     }
+
+    public enum QuestKind { Day, Week, Season }
 
     public static readonly Lazy<List<Season>> Seasons = new(() =>
     {
@@ -40,10 +42,11 @@ public static class BattlePass
                 (uint)(l.BattlePassReward.ElementAtOrDefault(0)?.ItemID ?? 0), l.BattlePassReward.ElementAtOrDefault(0)?.ItemNum ?? 0,
                 (uint)(l.BattlePassReward.ElementAtOrDefault(1)?.ItemID ?? 0), l.BattlePassReward.ElementAtOrDefault(1)?.ItemNum ?? 0)).ToList();
             var qexp = new Dictionary<uint, int>();
-            foreach (var gid in new[] { p.DayQuestID, p.WeekQuestID, p.SeasonQuestID })
+            var kinds = new Dictionary<uint, QuestKind>();
+            foreach (var (gid, kind) in new[] { (p.DayQuestID, QuestKind.Day), (p.WeekQuestID, QuestKind.Week), (p.SeasonQuestID, QuestKind.Season) })
                 if (questGroups.TryGetValue(gid, out var items))
-                    foreach (var it in items) qexp[(uint)it.AchieveID] = it.Exp;
-            list.Add(new Season((uint)a.ID, (uint)p.ID, (uint)p.ShopID, open, close, levels, qexp));
+                    foreach (var it in items) { qexp[(uint)it.AchieveID] = it.Exp; kinds[(uint)it.AchieveID] = kind; }
+            list.Add(new Season((uint)a.ID, (uint)p.ID, (uint)p.ShopID, open, close, levels, qexp, kinds));
         }
         return list.OrderBy(s => s.Open).ToList();
     });
@@ -96,6 +99,9 @@ public static class BattlePass
         };
         pb.FreeLvRewardLst.AddRange(st.FreeClaimed);
         pb.PaymentLvRewardLst.AddRange(st.PaidClaimed);
+        Reset(s, season);
+        pb.DailyAchieveRewardLst.AddRange(st.DailyClaimed);
+        pb.WeeklyAchieveRewardLst.AddRange(st.WeeklyClaimed);
         pb.SeasonAchieveRewardLst.AddRange(st.QuestClaimed);
         return pb;
     }
@@ -192,13 +198,105 @@ public static class BattlePass
         if (season == null || !season.QuestExp.TryGetValue(req.AchieveId, out var exp))
             return Fail(new GetActivityBattlePassQuestRewardRsp { Status = StatusCode.Fail });
         var st = State(s, season);
-        if (st.QuestClaimed.Contains(req.AchieveId)) return Fail(new GetActivityBattlePassQuestRewardRsp { Status = StatusCode.Fail });
-        st.QuestClaimed.Add(req.AchieveId);
+        Reset(s, season);
+        var claimed = Claimed(st, season.QuestKinds.GetValueOrDefault(req.AchieveId));
+        // only a quest whose condition is met, once per day / week / season (2026-12-06: any quest could be claimed before)
+        if (claimed.Contains(req.AchieveId) || st.QuestProgress.GetValueOrDefault(req.AchieveId) < Goal(req.AchieveId))
+            return Fail(new GetActivityBattlePassQuestRewardRsp { Status = StatusCode.Fail });
+        claimed.Add(req.AchieveId);
         var (lv, cur) = AddExp(s, season, (uint)exp);
         return new()
         {
             new GetActivityBattlePassQuestRewardRsp { Status = StatusCode.Ok, AddExp = (uint)exp, CurrentLv = lv, CurrentWeekExp = st.WeekExp, CurrentTotalExp = st.TotalExp, CurrentExp = cur },
         };
+    }
+
+    // ------------------------------------------------------------ pass quests (daily / weekly / season missions)
+    // The live server sends them as quests without a quest ID: activityId = the season, one condition = the achievement
+    // (recording 2026-12-04: PlayerMainDataRsp / QuestNotice, InProgress -> Completed at the goal). Claimed ones are listed
+    // in ActivityBattlePassInfoNotice (daily / weekly / season lists); the daily ones clear at 05:00, the weekly on Monday.
+    // Before 2026-12-06 the tool sent none of them, so no mission advanced.
+
+    static List<uint> Claimed(PassSave st, QuestKind k) => k switch { QuestKind.Day => st.DailyClaimed, QuestKind.Week => st.WeeklyClaimed, _ => st.QuestClaimed };
+    static long Goal(uint achieveId) => GameData.Achieves.TryGetValue((int)achieveId, out var a) ? Math.Max(1, a.CountParam) : 1;
+
+    static DateTime GameDay(PlayerSave s) => Commerce.Now(s).AddHours(-5).Date; // the day turns at 05:00
+    static string DayKey(PlayerSave s) => GameDay(s).ToString("yyyyMMdd");
+    static string WeekKey(PlayerSave s) { var d = GameDay(s); return d.AddDays(-(((int)d.DayOfWeek + 6) % 7)).ToString("yyyyMMdd"); }
+
+    /// <summary>Day / week turned: clear those missions and their claims. True when something was reset.</summary>
+    static bool Reset(PlayerSave s, Season season)
+    {
+        var st = State(s, season);
+        bool changed = false;
+        var day = DayKey(s);
+        if (st.DayKey != day)
+        {
+            if (st.DayKey == "") st.QuestClaimed.RemoveAll(id => season.QuestKinds.GetValueOrDefault(id) != QuestKind.Season); // claims of older versions
+            st.DayKey = day; st.DailyClaimed.Clear(); changed = true;
+            foreach (var id in season.QuestKinds.Where(k => k.Value == QuestKind.Day).Select(k => k.Key)) { st.QuestProgress.Remove(id); st.Pending.Add(id); }
+            // 毎日ログインする: being here is the login of the day
+            foreach (var id in season.QuestKinds.Keys.Where(id => GameData.Achieves.TryGetValue((int)id, out var a) && a.NewAchieveCondition == (int)EAchieveCondition.LoginDays))
+                if (season.QuestKinds[id] == QuestKind.Day || st.LoginDay != day) { st.QuestProgress[id] = st.QuestProgress.GetValueOrDefault(id) + 1; st.Pending.Add(id); }
+            st.LoginDay = day;
+        }
+        var week = WeekKey(s);
+        if (st.WeekKey != week)
+        {
+            st.WeekKey = week; st.WeeklyClaimed.Clear(); st.WeekExp = 0; changed = true;
+            foreach (var id in season.QuestKinds.Where(k => k.Value == QuestKind.Week).Select(k => k.Key)) { st.QuestProgress.Remove(id); st.Pending.Add(id); }
+        }
+        return changed;
+    }
+
+    /// <summary>An event of the player (Account.Progress): the open season's missions of that condition go up.</summary>
+    public static void OnEvent(PlayerSave s, EAchieveCondition type, uint param, uint amount)
+    {
+        if (amount == 0 || Current(s) is not { } season) return;
+        Reset(s, season);
+        var st = State(s, season);
+        foreach (var id in season.QuestKinds.Keys)
+        {
+            if (!GameData.Achieves.TryGetValue((int)id, out var a) || a.NewAchieveCondition != (int)type) continue;
+            if (a.Param.Count > 0 && !a.Param.Contains((int)param)) continue;
+            st.QuestProgress[id] = st.QuestProgress.GetValueOrDefault(id) + amount;
+            st.Pending.Add(id);
+        }
+    }
+
+    static Pb.Quest QuestPb(Season season, PassSave st, uint id)
+    {
+        var v = st.QuestProgress.GetValueOrDefault(id);
+        var status = v >= Goal(id) ? QuestStatus.Completed : QuestStatus.InProgress;
+        var q = new Pb.Quest { Status = status, BonusTimes = 1, ActivityId = season.ActivityId };
+        q.Conditions.Add(new Condition { ConditionId = id, Progress = (uint)Math.Min(uint.MaxValue, v), Status = status });
+        return q;
+    }
+
+    /// <summary>The open season's missions, for PlayerMainDataRsp.</summary>
+    public static IEnumerable<Pb.Quest> Quests(PlayerSave s)
+    {
+        if (Current(s) is not { } season) yield break;
+        Reset(s, season);
+        var st = State(s, season);
+        st.Pending.Clear();
+        foreach (var id in season.QuestKinds.Keys.OrderBy(x => x)) yield return QuestPb(season, st, id);
+    }
+
+    /// <summary>After every request: missions that changed (QuestNotice), and the pass state when the day / week turned.</summary>
+    public static IEnumerable<IMessage> Changes(AppConfig cfg, PlayerSave s)
+    {
+        if (Current(s) is not { } season) yield break;
+        var reset = Reset(s, season);
+        var st = State(s, season);
+        if (st.Pending.Count > 0)
+        {
+            var n = new QuestNotice { Status = StatusCode.Ok };
+            foreach (var id in st.Pending.OrderBy(x => x)) n.Quests.Add(QuestPb(season, st, id));
+            st.Pending.Clear();
+            yield return n;
+        }
+        if (reset) yield return InfoNotice(cfg, s);
     }
 
     public static (uint level, uint current) AddExp(PlayerSave s, Season season, uint exp)
@@ -239,5 +337,14 @@ public sealed class PassSave
     public uint WeekExp { get; set; }
     public List<uint> FreeClaimed { get; set; } = new();
     public List<uint> PaidClaimed { get; set; } = new();
+    /// <summary>Season missions claimed (and, before 2026-12-06, any mission).</summary>
     public List<uint> QuestClaimed { get; set; } = new();
+    public List<uint> DailyClaimed { get; set; } = new();
+    public List<uint> WeeklyClaimed { get; set; } = new();
+    /// <summary>Mission progress: Achieve.ID -> count (daily / weekly ones cleared when the day / week turns).</summary>
+    public Dictionary<uint, long> QuestProgress { get; set; } = new();
+    public string DayKey { get; set; } = "";
+    public string WeekKey { get; set; } = "";
+    public string LoginDay { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> Pending { get; set; } = new();
 }

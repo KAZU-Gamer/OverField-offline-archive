@@ -128,7 +128,7 @@ public static class Extras
         Log.Info($"記録から追加の状態を取り込みました：キャラ実績 {x.CharAch.Count} 人、メール {x.Mails.Count} 通、探索派遣 {x.Explores.Count} 件、イベント {x.Sign.Count + x.Quest.Count + x.Regular.Count} 件");
     }
 
-    static string Today => DateTime.Now.AddHours(-5).ToString("yyyyMMdd"); // daily reset 05:00
+    internal static string Today => DateTime.Now.AddHours(-5).ToString("yyyyMMdd"); // daily reset 05:00
 
     /// <summary>At log-in: a new day counts one more log-in day for the log-in bonuses; daily rewards reset.</summary>
     public static void OnLogin(Store store)
@@ -307,6 +307,7 @@ public static class Extras
         rsp.Items.AddRange(g.Shown);
         var quests = new List<QuestSave>();
         if (weapons.Count > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.DisassembleWeaponNum, 0, (uint)weapons.Count));
+        quests.AddRange(Account.Progress(s, EAchieveCondition.Decompose0, 0)); // 1回分解を実行する (祈願クエスト 524003)
         if (armors.Count > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.DisassembleArmorNum, 0, (uint)armors.Count));
         Log.Info($"分解: 武器 {weapons.Count}・モジュール {armors.Count} → {string.Join("、", gains.Select(x => $"{GameData.ItemName((int)x.Key)}×{x.Value}"))}");
         return Field.WithPack(rsp, g, s, quests);
@@ -354,6 +355,7 @@ public static class Extras
             case EBagItemTag.Food:
             case EBagItemTag.Agentia:
                 Account.Consume(s, q.ItemId, num, used); // the effect (a buff) is applied by the client
+                if (tag == EBagItemTag.Food) Account.Progress(s, EAchieveCondition.EatFood, q.ItemId, num); // 食べ物を使う（通行証のミッションなど）
                 break;
             default:
                 return new() { new ItemUseRsp { Status = StatusCode.BadReq } };
@@ -652,6 +654,13 @@ public static class Extras
     /// Daily exchange: each exchange takes the next step's cost of item 124 (DailyTask: step = exchanges done today)
     /// and gives one item 125; exchangeAll repeats while it can be paid.
     /// </summary>
+    /// <summary>Today's exchanges and how many are left (dailyTask / DailyTaskUpdateNotice).</summary>
+    internal static (uint Done, uint Left) DailyExchangeState(PlayerSave s)
+    {
+        var done = s.Ext.DailyDay == Today ? s.Ext.DailyConverted : 0;
+        return (done, (uint)Math.Max(0, DailySteps.Value.Count - (int)done));
+    }
+
     public static List<IMessage> DailyExchange(PlayerSave s, DailyTaskExchangeReq q)
     {
         var x = s.Ext;
@@ -948,13 +957,17 @@ public static class Extras
         if (!s.Outfits.Contains(q.OutfitId) || !x.Colorant.TryGetValue(q.OutfitId, out var colorant)) return new() { new OutfitDyeRsp { Status = StatusCode.BadReq, OutfitId = q.OutfitId } };
         var used = new List<ItemDetail>();
         if (!Account.Consume(s, colorant, 1, used)) return new() { new OutfitDyeRsp { Status = StatusCode.ItemNotEnough, OutfitId = q.OutfitId } };
-        var pos = q.Pos != 0 ? q.Pos : Math.Max(1u, q.AddRateColorIndex);
+        // pos 0 is a part like the others (the live outfits carry colours of pos 0..6, 0 the most). ≤ 2.27 took 0 for
+        // "not given" and used addRateColorIndex (another field) instead: dyeing part A (pos 0) coloured another part
+        // (pos 3) and A went back (investigation 2026-12-06).
+        var pos = q.Pos;
         var c = q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0
             ? new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue }
             : new ColorSave { Pos = pos, R = (uint)Random.Shared.Next(256), G = (uint)Random.Shared.Next(256), B = (uint)Random.Shared.Next(256) };
-        x.PendingDye[$"{q.OutfitId}:{q.SchemeIndex}"] = c;
+        x.PendingDye[$"{q.OutfitId}:{q.SchemeIndex}:{pos}"] = c;
         x.DyeCount++;
         var g = new Field.Grants(); g.Pack.AddRange(used);
+        Account.Progress(s, EAchieveCondition.FashionStainNum, q.OutfitId); // カラーリングの回数（通行証のミッションなど）
         return Field.WithPack(new OutfitDyeRsp { Status = StatusCode.Ok, OutfitId = q.OutfitId, PosColor = c.Pb(), TotalGuaranteeDyeNum = x.DyeCount }, g, s);
     }
 
@@ -963,7 +976,9 @@ public static class Extras
     {
         var x = s.Ext;
         var key = $"{q.OutfitId}:{q.SchemeIndex}";
-        if (!x.PendingDye.Remove(key, out var c)) return new() { new OutFitDyeSaveRsp { Status = StatusCode.Ok, SchemeIndex = q.SchemeIndex } };
+        // the rolled colour of the part named by the save (OutFitDyeSaveReq.pos), else the one rolled last for this scheme
+        var pk = x.PendingDye.ContainsKey($"{key}:{q.Pos}") ? $"{key}:{q.Pos}" : x.PendingDye.Keys.LastOrDefault(k => k.StartsWith(key + ":"));
+        if (pk == null || !x.PendingDye.Remove(pk, out var c)) return new() { new OutFitDyeSaveRsp { Status = StatusCode.Ok, SchemeIndex = q.SchemeIndex } };
         // 破棄 (isSaveDyeResult false): drop the rolled colour only. The live server answered OK with nothing else
         // (recording 2026-12-03); ≤ 2.19 saved it anyway and the outfit kept the discarded colour (investigation 2026-12-05).
         if (!q.IsSaveDyeResult)
@@ -1006,6 +1021,9 @@ public sealed class ExtraSave
     public Dictionary<uint, ActQuestSave> Quest { get; set; } = new();
     public Dictionary<uint, RegularSave> Regular { get; set; } = new();
     public string DailyDay { get; set; } = "";
+    /// <summary>祈願クエスト（日課の 4 つ）: the day drawn and slot -> quest ID (WishQuests).</summary>
+    public string WishDay { get; set; } = "";
+    public Dictionary<uint, uint> WishTasks { get; set; } = new();
     public uint DailyConverted { get; set; }
     public List<MailSave> Mails { get; set; } = new();
     public uint NextMailId { get; set; } = 1;

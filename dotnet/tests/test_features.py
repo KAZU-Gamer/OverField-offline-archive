@@ -76,7 +76,7 @@ try:
     md = r["PlayerMainDataRsp"]
     check("only Fei (101001), team (101001,0,0)", [x.characterId for x in md.characters] == [101001] and md.team.char1 == 101001 and md.team.char2 == 0)
     check("player_id == player_label == UID", md.player_id == uid and md.player_label == uid)
-    qids = sorted(q.questId for q in md.quest_detail.quests)
+    qids = sorted(q.questId for q in md.quest_detail.quests if q.questId)  # pass missions (questId 0) excluded
     check("8 initial tutorial quests", len(qids) == 8 and 910121 in qids, qids)
     pack = r["PackNotice"]
     outfits = [d for d in pack.items if d.mainItem.HasField("outfit")]
