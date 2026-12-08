@@ -145,6 +145,8 @@ public sealed class WeaponSave
     public uint Inscription { get; set; }
     /// <summary>The captured pb.WeaponInstance (base64): attack, random properties, durability.</summary>
     public string? Raw { get; set; }
+    /// <summary>Durability changed by play (釣り竿); null = the one of Raw / Weapon.bytes.</summary>
+    public uint? Durability { get; set; }
 }
 
 public sealed class CondSave
@@ -348,6 +350,9 @@ public sealed class PlayerSave
     [System.Text.Json.Serialization.JsonIgnore] public long? ChannelClockOffsetMs { get; set; }
     /// <summary>通行証 per season (Activity.ID).</summary>
     public Dictionary<uint, PassSave> Passes { get; set; } = new();
+    /// <summary>通行証 the client has open (Activity.ID): set at login from the clock and by the pass tool. Missions count
+    /// only here; another clock change while running (ガチャ期間 …) does not move it. 0 = by the clock.</summary>
+    public uint PassActive { get; set; }
     public uint NextInstanceId { get; set; } = 10000;
     /// <summary>One-time field progress: landmarks, collectibles, chests, warp points, puzzles (see Field.cs).</summary>
     public FieldSave Field { get; set; } = new();

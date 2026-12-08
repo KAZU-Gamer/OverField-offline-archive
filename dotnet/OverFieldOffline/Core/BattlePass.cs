@@ -54,17 +54,24 @@ public static class BattlePass
     /// <summary>Accepts Activity.ID (what the client is given) or BattlePass.ID.</summary>
     public static Season? Find(uint id) => Seasons.Value.FirstOrDefault(s => s.ActivityId == id) ?? Seasons.Value.FirstOrDefault(s => s.PassId == id);
     public static Season? ByShop(uint shopId) => Seasons.Value.FirstOrDefault(s => s.ShopId == shopId);
-    public static Season? Current(PlayerSave s)
+    /// <summary>The pass the client has open: PassActive (login / pass tool), else the one of the server clock.</summary>
+    public static Season? Current(PlayerSave s) => (s.PassActive != 0 ? Find(s.PassActive) : null) ?? ByClock(s);
+
+    static Season? ByClock(PlayerSave s)
     {
         var now = Commerce.Now(s);
         return Seasons.Value.FirstOrDefault(x => x.Open <= now && now <= x.Close);
     }
+
+    /// <summary>Login: the client takes the pass of the clock it is given now.</summary>
+    public static void OnLogin(PlayerSave s) => s.PassActive = ByClock(s)?.ActivityId ?? 0;
 
     /// <summary>Move the server clock into a season (day 2, noon) so its pass is open. 0 = real time.</summary>
     public static void SetPeriod(PlayerSave s, uint id)
     {
         var season = id == 0 ? null : Find(id);
         s.ClockOffsetMs = season == null ? 0 : (long)(season.Open.AddDays(1).AddHours(12) - DateTime.Now).TotalMilliseconds;
+        s.PassActive = season?.ActivityId ?? ByClock(s)?.ActivityId ?? 0;
     }
 
     static PassSave State(PlayerSave s, Season season)
@@ -249,19 +256,21 @@ public static class BattlePass
         return changed;
     }
 
-    /// <summary>An event of the player (Account.Progress): the open season's missions of that condition go up.</summary>
+    /// <summary>
+    /// An event of the player (Account.Progress): the missions of that condition go up in the open pass only (Current).
+    /// Each pass keeps its own progress and claims (ユーザー指定 2026-12-07: 通行証 A の課題は A でのみ進行・受け取り).
+    /// The 2026-12-06 report (progress in 10001, claims for 26031970) came from the server clock being moved while the
+    /// client kept the pass of its login; PassActive now keeps the pass the client has open.
+    /// </summary>
     public static void OnEvent(PlayerSave s, EAchieveCondition type, uint param, uint amount)
     {
         if (amount == 0 || Current(s) is not { } season) return;
+        var ids = season.QuestKinds.Keys.Where(id => GameData.Achieves.TryGetValue((int)id, out var a) && a.NewAchieveCondition == (int)type
+            && (a.Param.Count == 0 || a.Param.Contains((int)param))).ToList();
+        if (ids.Count == 0) return;
         Reset(s, season);
         var st = State(s, season);
-        foreach (var id in season.QuestKinds.Keys)
-        {
-            if (!GameData.Achieves.TryGetValue((int)id, out var a) || a.NewAchieveCondition != (int)type) continue;
-            if (a.Param.Count > 0 && !a.Param.Contains((int)param)) continue;
-            st.QuestProgress[id] = st.QuestProgress.GetValueOrDefault(id) + amount;
-            st.Pending.Add(id);
-        }
+        foreach (var id in ids) { st.QuestProgress[id] = st.QuestProgress.GetValueOrDefault(id) + amount; st.Pending.Add(id); }
     }
 
     static Pb.Quest QuestPb(Season season, PassSave st, uint id)

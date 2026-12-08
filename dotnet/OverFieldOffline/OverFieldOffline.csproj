@@ -41,6 +41,7 @@
     <EmbeddedResource Include="Resources\dungeon_born.json" LogicalName="dungeon_born.json" />
     <EmbeddedResource Include="Resources\dungeon_boxes.json" LogicalName="dungeon_boxes.json" />
     <EmbeddedResource Include="Resources\laplace_rewards.json" LogicalName="laplace_rewards.json" />
+    <EmbeddedResource Include="Resources\swirlnoise2.rgb" LogicalName="swirlnoise2.rgb" />
     <EmbeddedResource Include="Resources\tables\*.bytes" LogicalName="tables.%(Filename).bytes" />
   </ItemGroup>
 

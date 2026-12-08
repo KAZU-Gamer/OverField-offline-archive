@@ -212,6 +212,14 @@ public static class Extras
         [5] = (EAchieveCondition.SpinSuccess1, EAchieveCondition.SpinProcess1, EAchieveCondition.SpinNum01, LifeType.Sewing, "裁縫"),
     };
 
+    static readonly Dictionary<int, (ELifeSpellEffectType SuccessRate, ELifeSpellEffectType ProcessRate, ELifeSpellEffectType Reduce, ELifeSpellEffectType Return, ELifeSpellEffectType Restore)> SkillKinds = new()
+    {
+        [3] = (ELifeSpellEffectType.MakeSuccessRateAdd, ELifeSpellEffectType.MakeSuccessRateAdd, ELifeSpellEffectType.MakeReduceMaterials, ELifeSpellEffectType.None, ELifeSpellEffectType.MakeRestoreEnergy),
+        [4] = (ELifeSpellEffectType.HandicraftSuccessRateAdd, ELifeSpellEffectType.HandicraftProcessRateAdd, ELifeSpellEffectType.HandicraftReduceMaterials, ELifeSpellEffectType.HandicraftReturnMaterials, ELifeSpellEffectType.HandicraftRestoreEnergy),
+        [5] = (ELifeSpellEffectType.SpinSuccessRateAdd, ELifeSpellEffectType.SpinProcessingRateAdd, ELifeSpellEffectType.SpinReduceMaterials, ELifeSpellEffectType.SpinReturnMaterials, ELifeSpellEffectType.SpinRestoreEnergy),
+    };
+    internal static bool Roll(float p) => p > 0 && Random.Shared.NextDouble() < p;
+
     /// <summary>
     /// Same flow as cooking: check level, energy (item 11) and materials, use them, roll the success rate, give the
     /// product, then count the life conditions (they raise proficiency and the life achievements).
@@ -231,10 +239,39 @@ public static class Extras
         Life.DailyRefill(s);
         if (needs.TryGetValue(11, out var en) && s.Items.GetValueOrDefault(11u) < en) return (StatusCode.EnergyNotEnough, res, g, quests);
         if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
+        // 生産スキル（ユーザー指定 2026-12-07: 習得したスキルの効果が実際に出る）: 成功率・加工の成功率・材料の節約・材料の返却・エネルギーの回復
+        var fx = SkillKinds[life];
+        float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, life, e).P1;
+        bool saved = Roll(Fx(fx.Reduce));
         var used = new List<ItemDetail>();
-        foreach (var (i, n) in needs) Account.Consume(s, i, n, used);
-        bool ok = r.Rate <= 0 || Random.Shared.NextDouble() < r.Rate;
+        foreach (var (i, n) in needs)
+        {
+            if (saved && i != 11) { res.SkillReturnItems.Add(new BaseItem { ItemId = i, Num = n }); continue; }
+            Account.Consume(s, i, n, used);
+        }
+        if (saved) { res.IsLuckyReturn = true; Log.Info($"{k.Label}: スキルで材料を使わなかった"); }
+        var rateAdd = Fx(r.Process ? fx.ProcessRate : fx.SuccessRate);
+        bool ok = r.Rate <= 0 || Random.Shared.NextDouble() < r.Rate + rateAdd;
         res.IsSuccess = ok;
+        var energyUsed = needs.GetValueOrDefault(11u);
+        if (fx.Restore != ELifeSpellEffectType.None && Fx(fx.Restore) is var back and > 0 && energyUsed > 0)
+        {
+            var n = Math.Min(energyUsed, (long)Math.Round(back));
+            Account.Grant(s, 11, n, used);
+            res.SkillReturnItems.Add(new BaseItem { ItemId = 11, Num = n });
+        }
+        if (!saved && fx.Return != ELifeSpellEffectType.None && Achievements.SkillEffect(s, life, fx.Return) is var (rp, rn) && Roll(rp))
+        {
+            var mats = needs.Where(x => x.Key != 11).ToList();
+            if (mats.Count > 0)
+            {
+                var (item, cnt) = mats[Random.Shared.Next(mats.Count)];
+                var n = Math.Min(cnt, Math.Max(1, (long)Math.Round(rn)));
+                Account.Grant(s, item, n, used);
+                res.SkillReturnItems.Add(new BaseItem { ItemId = item, Num = n });
+                res.IsLuckyReturn = true;
+            }
+        }
         if (ok)
         {
             Field.Give(s, r.Product, 1, g);
@@ -325,6 +362,7 @@ public static class Extras
         var tag = (EBagItemTag)item.NewBagItemTag;
         var g = new Field.Grants();
         var used = new List<ItemDetail>();
+        Buff? buff = null;
         switch (tag)
         {
             case EBagItemTag.Vitality:
@@ -354,8 +392,9 @@ public static class Extras
             }
             case EBagItemTag.Food:
             case EBagItemTag.Agentia:
-                Account.Consume(s, q.ItemId, num, used); // the effect (a buff) is applied by the client
+                Account.Consume(s, q.ItemId, num, used); // the effect itself is applied by the client
                 if (tag == EBagItemTag.Food) Account.Progress(s, EAchieveCondition.EatFood, q.ItemId, num); // 食べ物を使う（通行証のミッションなど）
+                buff = FoodBuff(s, q.ItemId);
                 break;
             default:
                 return new() { new ItemUseRsp { Status = StatusCode.BadReq } };
@@ -364,7 +403,37 @@ public static class Extras
         var rsp = new ItemUseRsp { Status = StatusCode.Ok };
         rsp.Items.AddRange(g.Shown);
         Log.Info($"アイテム使用 {GameData.ItemName((int)q.ItemId)}×{num}");
-        return Field.WithPack(rsp, g, s);
+        var outp = Field.WithPack(rsp, g, s);
+        if (buff != null) outp.Add(new PlayerBuffNotice { Status = StatusCode.Ok, PlayerBuffs = { new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Life, BuffLst = { buff } } } });
+        return outp;
+    }
+
+    // ------------------------------------------------------------ food buffs
+    static readonly Lazy<Dictionary<uint, M.CookAffectConfigure>> CookAffects = new(() =>
+        GameData.LoadTable<M.AllCookingDatas>("Cooking").CookAffect.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+
+    /// <summary>
+    /// Eating a dish starts its buff (CookAffect: BuffID; NewCookFoodEffectType 1 = FoodEffectTypeParam seconds), made longer
+    /// by the cooking skill 料理の効果時間 (FoodTimeAdd, +10 %..+55 %). The live server sent PlayerBuffNotice (LIFE) with only
+    /// that buff: 5013023 (900 s) with the skill at Lv1 ended 990 s after the use (recording 2026-12-03).
+    /// </summary>
+    static Buff? FoodBuff(PlayerSave s, uint item)
+    {
+        if (!CookAffects.Value.TryGetValue(item, out var a) || a.BuffID == 0 || a.NewCookFoodEffectType != 1 || a.FoodEffectTypeParam <= 0) return null;
+        var add = Achievements.SkillEffect(s, (int)LifeType.Cooking, ELifeSpellEffectType.FoodTimeAdd).P1;
+        var end = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)(a.FoodEffectTypeParam * (1 + (double)add) + 1e-6);
+        s.Ext.FoodBuffs[(uint)a.BuffID] = end;
+        return new Buff { BuffId = (uint)a.BuffID, EndTime = end };
+    }
+
+    /// <summary>The food buffs still running (PlayerLoginRsp.playerBuffs LIFE, as the live server lists it before GLOBAL).</summary>
+    public static PlayerBuff LifeBuffs(PlayerSave s)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var k in s.Ext.FoodBuffs.Where(x => x.Value <= now).Select(x => x.Key).ToList()) s.Ext.FoodBuffs.Remove(k);
+        var p = new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Life };
+        foreach (var (id, end) in s.Ext.FoodBuffs) p.BuffLst.Add(new Buff { BuffId = id, EndTime = end });
+        return p;
     }
 
     // ------------------------------------------------------------ character achievements
@@ -940,13 +1009,14 @@ public static class Extras
     }
 
     // ------------------------------------------------------------ outfit dyeing
-    /// <summary>Choosing a colourant shows its colour picture (pictureId 2 and 64 values in the recording; generated here).</summary>
+    /// <summary>Choosing a colourant shows its colour picture: pictureId 2 and the 64 swirl values the live server sent
+    /// (DyeSwirl; the client draws the 5 swatches from them and the uvy slider).</summary>
     public static List<IMessage> ColorantSelect(PlayerSave s, OutfitColorantSelectReq q)
     {
         if (!s.Outfits.Contains(q.OutfitId) || s.Items.GetValueOrDefault(q.ColorantItemId) <= 0) return new() { new OutfitColorantSelectRsp { Status = StatusCode.BadReq } };
         s.Ext.Colorant[q.OutfitId] = q.ColorantItemId;
-        var p = new OutfitDyeParam { PictureId = 2 };
-        for (int i = 0; i < 64; i++) p.Params.Add(Math.Round(Random.Shared.NextDouble() * 2 - 1, 2));
+        var p = new OutfitDyeParam { PictureId = DyeSwirl.PictureId };
+        p.Params.Add(DyeSwirl.OfficialParams);
         return new() { new OutfitColorantSelectRsp { Status = StatusCode.Ok, Param = p } };
     }
 
@@ -961,14 +1031,36 @@ public static class Extras
         // "not given" and used addRateColorIndex (another field) instead: dyeing part A (pos 0) coloured another part
         // (pos 3) and A went back (investigation 2026-12-06).
         var pos = q.Pos;
-        var c = q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0
-            ? new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue }
-            : new ColorSave { Pos = pos, R = (uint)Random.Shared.Next(256), G = (uint)Random.Shared.Next(256), B = (uint)Random.Shared.Next(256) };
+        // colour: the one asked for, else the colourant's fixed colour (DyeStuff NewDyeType 1), else one of the 5
+        // swatches the client shows for this uvy (DyeSwirl). The recording's one roll gave exactly the swatch of
+        // addRateColorIndex; its odds are not known, so the chosen swatch comes 60 %, the others 10 % each.
+        // 保証 (Tips_Fashion_Color_Guarantee「カラーリングを5回行うと、次は選択した色が100%確実に染まります」):
+        // totalGuaranteeDyeNum counts the random rolls; at 5 the next roll is the chosen swatch and the count starts
+        // again. The chosen swatch coming by luck does not reset it (recording 2026-12-03: 3 -> 4 with the chosen colour).
+        ColorSave c;
+        if (q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0) c = new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue };
+        else if (DyeSwirl.FixedColor(colorant) is { } f) c = new ColorSave { Pos = pos, R = f.R, G = f.G, B = f.B };
+        else
+        {
+            bool sure = x.DyeCount >= DyeGuarantee && q.AddRateColorIndex < DyeSwirl.PaletteSize;
+            c = RollDye(q.Uvy, q.AddRateColorIndex, pos, sure);
+            x.DyeCount = sure ? 0 : x.DyeCount + 1;
+            if (sure) Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色：{DyeGuarantee} 回の保証で選んだ色");
+        }
         x.PendingDye[$"{q.OutfitId}:{q.SchemeIndex}:{pos}"] = c;
-        x.DyeCount++;
         var g = new Field.Grants(); g.Pack.AddRange(used);
         Account.Progress(s, EAchieveCondition.FashionStainNum, q.OutfitId); // カラーリングの回数（通行証のミッションなど）
         return Field.WithPack(new OutfitDyeRsp { Status = StatusCode.Ok, OutfitId = q.OutfitId, PosColor = c.Pb(), TotalGuaranteeDyeNum = x.DyeCount }, g, s);
+    }
+
+    /// <summary>Random dye rolls before the chosen colour is sure (Tips_Fashion_Color_Guarantee).</summary>
+    public const uint DyeGuarantee = 5;
+
+    static ColorSave RollDye(float uvy, uint addRate, uint pos, bool sure)
+    {
+        var pal = DyeSwirl.Palette(DyeSwirl.OfficialParams, uvy);
+        int i = addRate < pal.Count && (sure || Random.Shared.Next(100) < 50) ? (int)addRate : Random.Shared.Next(pal.Count);
+        return new ColorSave { Pos = pos, R = pal[i].R, G = pal[i].G, B = pal[i].B };
     }
 
     /// <summary>Keep the rolled colour in the outfit's scheme (shown in the bag and on the character).</summary>
@@ -1035,6 +1127,12 @@ public sealed class ExtraSave
     /// <summary>Saved dye colours: "outfit:scheme" -> colours by part.</summary>
     public Dictionary<string, List<ColorSave>> Dyes { get; set; } = new();
     public uint DyeCount { get; set; }
+    /// <summary>Likes given today (DoLikesReq; reset by day) and the likes the offline gardens got from this player.</summary>
+    public string LikesDay { get; set; } = "";
+    public uint LikesUsed { get; set; }
+    public Dictionary<uint, long> ChannelLikes { get; set; } = new();
+    /// <summary>Food buffs: buff id -> end (unix seconds).</summary>
+    public Dictionary<uint, long> FoodBuffs { get; set; } = new();
     /// <summary>ラプラスツリー (Laplace.cs): pages by scene, collection achievements counted / rewarded.</summary>
     public bool BadgeSeeded { get; set; }
     public bool BlessSeeded { get; set; }
@@ -1049,6 +1147,11 @@ public sealed class ExtraSave
     /// <summary>Tree counts the client was last told (AbilityBadgeListRsp / AchieveNotice), this run only.</summary>
     [JsonIgnore] public Dictionary<uint, long> BadgeSent { get; set; } = new();
     public HashSet<uint> BadgeAchRewarded { get; set; } = new();
+    /// <summary>Tree achievement rewards claimed before the counts restarted from 0 (v0.4.7) or seen in the recording: they do not block a claim on the tool's own count (2026-12-07).</summary>
+    public HashSet<uint> BadgeAchRewardedOld { get; set; } = new();
+    public bool BadgeRewardRecount { get; set; }
+    /// <summary>The event counts were rebuilt once from the tool's logs (server.log / packets_offline.jsonl, v0.4.9).</summary>
+    public bool BadgeLogImported { get; set; }
     /// <summary>探索バッグ: what was picked up in the field and not brought back yet.</summary>
     public List<TempSlot> Temp { get; set; } = new();
     [JsonIgnore] public Dictionary<uint, uint> Colorant { get; set; } = new();

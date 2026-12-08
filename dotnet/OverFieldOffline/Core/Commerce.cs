@@ -103,6 +103,8 @@ public static class Commerce
     {
         if (!GameData.Gachas.TryGetValue((int)req.GachaId, out var g))
             return new() { new OptionalUpPoolItemRsp { Status = StatusCode.Fail } };
+        if (req.ItemId != 0 && !WishOpen(s, req.ItemId))
+            return new() { new OptionalUpPoolItemRsp { Status = StatusCode.Fail, Info = Info(s, g) } };
         s.GachaOptionalItem[req.GachaId] = req.ItemId;
         if (!s.GachaOptionalValue.ContainsKey(req.GachaId)) s.GachaOptionalValue[req.GachaId] = OptionalBase;
         return new() { new OptionalUpPoolItemRsp { Status = StatusCode.Ok, Info = Info(s, g) } };
@@ -192,6 +194,66 @@ public static class Commerce
         return item;
     }
 
+    // ------------------------------------------------------------ 衣装ガチャ（ストアロータ、4000）
+    // 2.29: ゲーム内の「募集説明」の基礎確率（ユーザー提供の画面 2026-12-07）: コスチューム 2 %・家具 50 %・
+    // ブキ（金）4 %・ブキ（紫）35 %・カラーリング剤 9 %。段の中は均等。
+    // 「ウィッシュリストに追加可能なアイテムには期限設定あり。期間終了後も一定確率にて入手可能」: 期間つきの品も
+    // 期間に関係なく出る（公式の記録 2026-12-03 でも期間外の 4200072 が出ている）。期間はウィッシュリストの選択だけに使う。
+    // 公式の記録（10 連×8 = 80 回）: 染色剤 8・家具 32・★3 武器 26・★4 武器 6・衣装 8。
+    public const int OutfitGachaType = 5;
+    /// <summary>Base rates (%) of the pools of banner 4000, by reward pool ID.</summary>
+    public static readonly Dictionary<int, double> OutfitPoolPercent = new()
+    {
+        [40000] = 9,   // カラーリング剤
+        [40001] = 50,  // 家具
+        [40002] = 35,  // ブキ（紫）
+        [40003] = 4,   // ブキ（金）
+        [40004] = 2,   // コスチューム
+    };
+
+    static int RollOutfit(PlayerSave s, global::Protocol.GachaInfoConfigure g, ref bool gotSsr)
+    {
+        var poolId = GameData.GachaPools.ContainsKey(g.Method1ID) ? g.Method1ID : g.ID;
+        var pools = (GameData.GachaPools.GetValueOrDefault(poolId) ?? new())
+            .Where(id => GameData.GachaRewardPools.ContainsKey(id))
+            .Select(id => (Id: id, Items: GameData.GachaRewardPools[id].Items.Select(i => i.ItemID).ToList()))
+            .Where(p => p.Items.Count > 0).ToList();
+        s.GachaTimes[(uint)g.ID] = s.GachaTimes.GetValueOrDefault((uint)g.ID) + 1;
+        if (pools.Count == 0) return 0;
+        // pools not in the table (another outfit banner) share what is left equally
+        var known = pools.Where(p => OutfitPoolPercent.ContainsKey(p.Id)).Sum(p => OutfitPoolPercent[p.Id]);
+        var unknown = pools.Count(p => !OutfitPoolPercent.ContainsKey(p.Id));
+        var weights = pools.Select(p => OutfitPoolPercent.TryGetValue(p.Id, out var w) ? w : Math.Max(0, 100 - known) / Math.Max(1, unknown)).ToList();
+        if (weights.Sum() <= 0) weights = pools.Select(_ => 1.0).ToList();
+        var r = Random.Shared.NextDouble() * weights.Sum();
+        var pick = pools[^1].Items;
+        for (int i = 0; i < pools.Count; i++) { if (r < weights[i]) { pick = pools[i].Items; break; } r -= weights[i]; }
+        var item = Pick(pick);
+        if (Tier(g, item) >= 4) gotSsr = true;
+        return item;
+    }
+
+    /// <summary>Whether an item of an outfit banner may be put on the wishlist now (dated items: only in their period).</summary>
+    static bool WishOpen(PlayerSave s, uint itemId)
+    {
+        var dated = GameData.GachaRewardPools.Values.SelectMany(p => p.Items).Where(i => i.ItemID == (int)itemId && GameData.ParseTime(i.OpeningTime) != null).ToList();
+        return dated.Count == 0 || dated.Any(i => IsOpen(new(GameData.ParseTime(i.OpeningTime), GameData.ParseTime(i.ClosingTime)), Now(s)));
+    }
+
+    /// <summary>Periods of the dated items of the outfit banners (期間限定の衣装など): (open, close, items), oldest first.</summary>
+    public static List<(DateTime Open, DateTime Close, List<int> Items)> OutfitPeriods() =>
+        GameData.Gachas.Values.Where(g => g.NewUIGachaType == OutfitGachaType)
+            .SelectMany(g => GameData.GachaPools.GetValueOrDefault(GameData.GachaPools.ContainsKey(g.Method1ID) ? g.Method1ID : g.ID) ?? new())
+            .Distinct()
+            .SelectMany(id => GameData.GachaRewardPools.TryGetValue(id, out var p) ? p.Items : Enumerable.Empty<global::Protocol.GachaRewardPoolItem>())
+            .Where(i => GameData.ParseTime(i.OpeningTime) != null && GameData.ParseTime(i.ClosingTime) != null)
+            .GroupBy(i => (GameData.ParseTime(i.OpeningTime)!.Value, GameData.ParseTime(i.ClosingTime)!.Value))
+            .OrderBy(x => x.Key.Item1)
+            .Select(x => (x.Key.Item1, x.Key.Item2, x.Select(i => i.ItemID).Distinct().ToList())).ToList();
+
+    /// <summary>Shift the server clock into a dated outfit period (day 1, noon).</summary>
+    public static void SetClockTo(PlayerSave s, DateTime open) => s.ClockOffsetMs = (long)(open.AddHours(12) - DateTime.Now).TotalMilliseconds;
+
     public static List<IMessage> Gacha(PlayerSave s, GachaReq req)
     {
         if (!GameData.Gachas.TryGetValue((int)req.GachaId, out var g))
@@ -213,7 +275,7 @@ public static class Commerce
         bool ssr = false;
         for (int i = 0; i < times; i++)
         {
-            var item = RollOne(s, g, pools, ref ssr, req.IsSingle);
+            var item = g.NewUIGachaType == OutfitGachaType ? RollOutfit(s, g, ref ssr) : RollOne(s, g, pools, ref ssr, req.IsSingle);
             var isNew = !Owned(s, (uint)item);
             var got = new List<ItemDetail>();
             var had = new Dictionary<uint, long>(s.Items);

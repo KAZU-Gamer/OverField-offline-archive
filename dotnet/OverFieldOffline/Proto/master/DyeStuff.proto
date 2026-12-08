@@ -1,0 +1,18 @@
+syntax = "proto3";
+package protocol;
+
+message AllDyeStuffDatas {
+  protocol.DyeDataDatas DyeData = 1;
+}
+
+message DyeDataDatas {
+  repeated protocol.DyeDataConfigure datas = 1;
+}
+
+message DyeDataConfigure {
+  int32 ID = 1;
+  int32 ColorR = 2;
+  int32 ColorG = 3;
+  int32 ColorB = 4;
+  int32 NewDyeType = 5;
+}

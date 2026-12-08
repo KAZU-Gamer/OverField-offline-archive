@@ -258,5 +258,53 @@ try:
 finally:
     p.kill(); p.wait()
 
+# ---------------------------------------------------------------- each pass keeps its own missions (ユーザー指定 2026-12-07)
+APR = 26031970
+p = start()
+try:
+    c = Client()
+    login(c)
+    c.call(P.new("PopEmojiReq", emojiId=1)); c.call(P.new("PopEmojiReq", emojiId=1))
+    q = c.call(P.new("GetActivityBattlePassQuestRewardReq", activityBattlePassId=APR, achieveId=80200203)).get("GetActivityBattlePassQuestRewardRsp")
+    check("pass: stamps counted in the open 2026-12 pass cannot be claimed in 2026-04", q and q.status != 1, q and q.status)
+    q = c.call(P.new("GetActivityBattlePassQuestRewardReq", activityBattlePassId=DEC, achieveId=80200203)).get("GetActivityBattlePassQuestRewardRsp")
+    check("pass: ... but in 2026-12, where they were counted", q and q.status == 1 and q.addExp > 0, q and (q.status, q.addExp))
+    c.close()
+finally:
+    p.kill(); p.wait()
+sv = json.load(open(SAVE, encoding="utf-8"))
+check("pass: the open pass is kept in the save (PassActive)", sv.get("PassActive") == DEC, sv.get("PassActive"))
+
+# ---------------------------------------------------------------- プロローグ05 stuck in an old save (2026-12-06 不具合ログ)
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] not in (100053, 100054)] + [
+    {"Id": 100053, "Status": 1, "Conds": [{"Id": 11000531, "Progress": 1, "Status": 3}, {"Id": 11000532, "Progress": 0, "Status": 1}]}]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    md = login(c)["PlayerMainDataRsp"]
+    qs = {q.questId: q.status for q in md.quest_detail.quests}
+    check("prologue 05: a save stuck with the battle done completes 100053 at login and starts 100054", qs.get(100053) in (2, 3) and 100054 in qs, (qs.get(100053), qs.get(100054)))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# プロローグ05 by the other way: the researcher's gather point (Event1000532_采集物 sends NpcTalkReq Mechanism 1000532)
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] not in (100053, 100054)] + [
+    {"Id": 100053, "Status": 1, "Conds": [{"Id": 11000531, "Progress": 0, "Status": 1}, {"Id": 11000532, "Progress": 0, "Status": 1}]}]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    login(c)
+    r = c.call(P.new("NpcTalkReq", talkType=1, id=1000532))
+    qs = {q.questId: q.status for m in r["_all"].get("QuestNotice", []) for q in m.quests if q.questId}
+    check("prologue 05: the gather (NpcTalk Mechanism 1000532) alone completes 100053 and starts 100054", qs.get(100053) in (2, 3) and 100054 in qs, (r["_order"], qs))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
 print(f"\n{sum(results)}/{len(results)} passed -> {'ALL PASS' if all(results) else 'FAILURES'}")
 sys.exit(0 if all(results) else 1)

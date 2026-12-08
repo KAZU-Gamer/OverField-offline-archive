@@ -115,6 +115,8 @@ public sealed class MainForm : Form
     readonly NumericUpDown _itemNum = new() { Width = 80, Minimum = 1, Maximum = 999999, Value = 1 };
     readonly NumericUpDown _rotaNum = new() { Width = 100, Minimum = 1, Maximum = 99999999, Value = 6000, ThousandsSeparator = true };
 
+    const int OutfitKeep = -4000, OutfitPeriodBase = 1_000_000;
+
     sealed record Choice(int Id, string Text) { public override string ToString() => Text; }
 
     Control BuildAccountPanel()
@@ -125,6 +127,16 @@ public sealed class MainForm : Form
             var who = g.CharacterID1 != 0 ? GameData.ItemName(g.CharacterID1) : "";
             _banner.Items.Add(new Choice(g.ID, $"[{g.ID}] {g.OpeningTime[..10]} ～ {g.ClosingTime[..10]}  {who}"));
         }
+        // 衣装ガチャ（ストアロータ 4000）: 常設は今のゲーム内日時のまま（時計を PC の日時に戻すと通行証・イベント・ロータの季節も変わるため）。
+        // 期間限定の衣装はその期間に時計を合わせる（キャラガチャと同じ）
+        _banner.Items.Add(new Choice(OutfitKeep, "[4000] 衣装ガチャ（常設）: ゲーム内の日時はそのまま"));
+        var outfitPeriods = Commerce.OutfitPeriods();
+        for (int i = 0; i < outfitPeriods.Count; i++)
+        {
+            var (open, close, items) = outfitPeriods[i];
+            var names = string.Join("・", items.Take(3).Select(GameData.ItemName)) + (items.Count > 3 ? " ほか" : "");
+            _banner.Items.Add(new Choice(OutfitPeriodBase + i, $"[4000] 衣装ガチャ ウィッシュリスト期間 {open:yyyy-MM-dd} ～ {close:yyyy-MM-dd}  {names}"));
+        }
         foreach (var c in GameData.Characters.Values.Where(c => c.IsShow).OrderBy(c => c.ID))
             _chara.Items.Add(new Choice(c.ID, $"{GameData.ItemName(c.ID)} ({c.ID})"));
         if (_chara.Items.Count > 0) _chara.SelectedIndex = 0;
@@ -132,6 +144,18 @@ public sealed class MainForm : Form
         btnBanner.Click += (_, _) => WithSave(sv =>
         {
             var id = (_banner.SelectedItem as Choice)?.Id ?? 0;
+            if (id == OutfitKeep)
+            {
+                Log.Info($"ガチャ期間: 衣装ガチャ（常設）はいつでも引けます。ゲーム内の日時（{Commerce.Now(sv):yyyy-MM-dd HH:mm}）は変えません");
+                return null;
+            }
+            if (id >= OutfitPeriodBase)
+            {
+                var (open, close, _) = Commerce.OutfitPeriods()[id - OutfitPeriodBase];
+                Commerce.SetClockTo(sv, open);
+                Log.Info($"ガチャ期間: 衣装ガチャの {open:yyyy-MM-dd} ～ {close:yyyy-MM-dd} の期間限定品が出るよう、サーバー時刻を合わせました（ログインし直すと反映）");
+                return new List<OutMsg> { Handlers.ClockUpdate(sv) };
+            }
             Commerce.SetBannerPeriod(sv, id);
             Log.Info(id == 0 ? "ガチャ期間: 現在の日時に戻しました" : $"ガチャ期間: {_banner.SelectedItem} の期間にサーバー時刻を合わせました（ガチャの一覧はログイン時に読み込まれるため、タイトルに戻ってログインし直すと反映。ロータのチャンネルの装飾より優先します）");
             return new List<OutMsg> { Handlers.ClockUpdate(sv) };
@@ -183,6 +207,17 @@ public sealed class MainForm : Form
         {
             if (uint.TryParse(_itemId.Text.Trim(), out var id) && GameData.Items.ContainsKey((int)id)) Grant(id, (long)_itemNum.Value);
             else Log.Warn("アイテムIDが不正です");
+        };
+        // 品を選んで付与する画面（調査報告 §8 の設計案）
+        var btnFind = new Button { Text = "アイテムを探す…", AutoSize = true };
+        btnFind.Click += (_, _) =>
+        {
+            // stopped: the saved save is read once per dialog (each call read save.json again) and again after a grant
+            PlayerSave? stopped = null;
+            using var f = new ItemGrantForm(
+                () => _host.Running && _host.Mode == ServerMode.Offline && _host.Store != null ? _host.Store.Save : stopped ??= new Store().Save,
+                l => { GrantMany(l); stopped = null; });
+            f.ShowDialog(this);
         };
         // ROTAポイント (item 119): the currency of ROTAポイントショップ; a charge gives price × 10 (6.00 -> 6000, shown as 60)
         var btnRota = new Button { Text = "ROTAポイントを付与", AutoSize = true };
@@ -249,7 +284,7 @@ public sealed class MainForm : Form
             Row(new Label { Text = "通行証", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _pass, btnPass, _passLv, btnPassLv),
             Row(new Label { Text = "祈願の木", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _bless, btnBless),
             Row(new Label { Text = "イベント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _event, btnEvent, btnTicket),
-            Row(new Label { Text = "付与", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _chara, btnChara, _itemId, _itemNum, btnItem),
+            Row(new Label { Text = "付与", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _chara, btnChara, _itemId, _itemNum, btnItem, btnFind),
             Row(quick.ToArray()),
             Row(new Label { Text = "ROTAポイント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _rotaNum, btnRota,
                 Hint("ROTAポイントショップの価格と同じ単位。擬似課金でも 1 回ごとに価格×10 が入る（例：6 元の商品で 6000）")),
@@ -271,6 +306,18 @@ public sealed class MainForm : Form
     {
         var msgs = Handlers.GrantFromTool(sv, id, n);
         Log.Info($"付与: {GameData.ItemName((int)id)} x{n}{(_host.Running ? "（ゲームに即時反映）" : "（次回ログイン時に反映）")}");
+        return msgs;
+    });
+
+    void GrantMany(List<(uint Id, long Num)> items) => WithSave(sv =>
+    {
+        var msgs = new List<OutMsg>();
+        foreach (var (id, n) in items)
+        {
+            msgs.AddRange(Handlers.GrantFromTool(sv, id, n));
+            Log.Info($"付与: {GameData.ItemName((int)id)} x{n}");
+        }
+        Log.Info($"{items.Count} 品を付与しました{(_host.Running ? "（ゲームに即時反映）" : "（次回ログイン時に反映）")}");
         return msgs;
     });
 

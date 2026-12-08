@@ -193,6 +193,7 @@ public static class Handlers
         ["SewingReq"] = Gen((s, p, r) => Out(Extras.Sewing(s.Save, (SewingReq)r))),
         ["EquipDisassembleReq"] = Gen((s, p, r) => Out(Extras.Disassemble(s.Save, (EquipDisassembleReq)r))),
         ["ItemUseReq"] = Gen((s, p, r) => Out(Extras.ItemUse(s.Save, (ItemUseReq)r))),
+        ["DoLikesReq"] = Gen((s, p, r) => Out(Garden.DoLikes(s.Save))),
         ["GetCharacterAchievementBadgeAwardReq"] = Gen((s, p, r) => Out(Extras.CharBadgeAward(s.Save, (GetCharacterAchievementBadgeAwardReq)r))),
         ["GetCharacterAchievementAwardReq"] = Gen((s, p, r) => Out(Extras.CharAward(s.Save, (GetCharacterAchievementAwardReq)r))),
         ["PosterIllustrationRewardReq"] = Gen((s, p, r) => Out(Extras.PosterReward(s.Save, (PosterIllustrationRewardReq)r))),
@@ -466,9 +467,11 @@ public static class Handlers
             sv.PendingPack.Clear(); // the main data below carries the items
             Field.RecoverDynamicBoxes(sv); // battle rewards left in boxes of an earlier session
             Achievements.Refresh(sv); // level / star / owned-item achievements reached elsewhere
+            Account.RecheckQuests(sv); // quests stuck with their conditions met (プロローグ05, 2.28)
             Growth.MigratePosters(sv);
             Account.MigrateUnlockItems(sv);
             Extras.OnLogin(s.Store); // log-in days of the log-in bonuses, daily rewards reset
+            BattlePass.OnLogin(sv); // 通行証: the client takes the pass of the clock given at login; missions count there only
             if (WishQuests.Refresh(sv)) sv.PendingQuests.RemoveWhere(WishQuests.IsWish); // 祈願クエスト（日課）: the main data below carries them
             s.Store.Persist();
             sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
@@ -491,8 +494,10 @@ public static class Handlers
             foreach (var q in sv.Quests) rsp.QuestDetail.Quests.Add(Account.QuestPb(q));
             rsp.QuestDetail.Quests.AddRange(BattlePass.Quests(sv)); // 通行証のミッション（quest ID なし・activityId 付き）
             rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
+            rsp.PlayerBuffs.Add(Extras.LifeBuffs(sv)); // 料理のバフ（残り時間のあるもの）
             rsp.PlayerBuffs.Add(new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global });
             rsp.UnSaveOutfitDyeScheme = new UnSaveOutfitDyeScheme();
+            rsp.TotalGuaranteeDyeNum = sv.Ext.DyeCount; // 染色の保証までの回数
             rsp.PlayerDropRateInfo = new PlayerDropRateInfo { KillDropRate = 100, TreasureDropRate = 100 };
             rsp.QuestionnaireInfo = new PlayerQuestionnaireInfo();
             rsp.DailyTask = WishQuests.Pb(sv); // 祈願クエスト（日課の 4 つ）と今日の交換

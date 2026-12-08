@@ -31,8 +31,10 @@ public sealed class AppConfig
     /// <summary>マイチャンネルの家具上限.</summary>
     /// <summary>Not used since 0.3 (the limit is in points: <see cref="FurniturePointLimit"/>).</summary>
     public uint FurnitureLimit { get; set; } = 100;
-    /// <summary>Furniture points allowed in the my-channel garden (live server: 60000).</summary>
+    /// <summary>Not used since 0.4.9: the limit is GlobalConfig HomeItemPointMax (50000) + 収納の達人 (see <see cref="FurniturePointOverride"/>).</summary>
     public uint FurniturePointLimit { get; set; } = 60000;
+    /// <summary>Furniture points allowed in the my-channel garden; 0 = as the live server (50000 + skill 収納の達人).</summary>
+    public uint FurniturePointOverride { get; set; }
 
     [JsonIgnore] public static string BaseDir { get; } = ResolveBaseDir();
     [JsonIgnore] public static string DataDir => Path.Combine(BaseDir, "data");

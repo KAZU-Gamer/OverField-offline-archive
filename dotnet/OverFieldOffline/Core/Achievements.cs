@@ -338,6 +338,31 @@ public static class Achievements
         return WithPack(new LifeLeveUpRsp { Status = StatusCode.Ok, LifeBaseInfo = BasePb(s, t) }, changes);
     }
 
+    /// <summary>
+    /// The effect of a learned life skill (XxxSpell level row of the learned level; a level still in study counts as the
+    /// one below): (SpellParam1, SpellParam2), or (0, 0) when no learned skill of this life type has the effect.
+    /// </summary>
+    public static (float P1, float P2) SkillEffect(PlayerSave s, int life, ELifeSpellEffectType effect)
+    {
+        if (!Lifes.Value.TryGetValue(life, out var d) || s.Life.GetValueOrDefault(life) is not { } l) return (0, 0);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var (id, k) in l.Skills)
+        {
+            var lv = k.Until != 0 && now < k.Until ? (long)k.Lv - 1 : k.Lv;
+            if (lv <= 0) continue;
+            var spell = d.Spells.FirstOrDefault(r => Int(r, "ID") == id);
+            var row = spell == null ? null : Rep(spell, n => n.EndsWith("SpellItems")).FirstOrDefault(r => Int(r, "Level") == lv);
+            if (row == null || Int(row, "NewLifeSpellEffectType") != (int)effect) continue;
+            return (Flt(row, "SpellParam1", "Param1"), Flt(row, "SpellParam2", "Param2"));
+        }
+        return (0, 0);
+    }
+    static float Flt(IMessage m, params string[] names)
+    {
+        foreach (var n in names) if (m.Descriptor.FindFieldByName(n)?.Accessor.GetValue(m) is { } v) return Convert.ToSingle(v);
+        return 0;
+    }
+
     /// <summary>LifeSkillLevelUpReq: XxxSpell level rows (Need…Level, NeedCurrency, Xxx NeedItem, NeedTime of study).</summary>
     public static List<IMessage> LifeSkillLevelUp(PlayerSave s, LifeSkillLevelUpReq req)
     {

@@ -198,8 +198,9 @@ public static class Equipment
         if (a.ShovelInstanceId != 0) ap.Shovel = a.ShovelInstanceId;
         c.LocalEquip = true;
         Log.Info($"{GameData.ItemName((int)c.Id)} の外観・道具を変更");
-        var full = Account.AppearancePb(ap);
-        return new() { new UpdateCharacterAppearanceRsp { Status = StatusCode.Ok, CharId = c.Id, Appearance = full }, new CharacterAppearanceUpdateNotice { Status = StatusCode.Ok, Appearance = full.Clone() } };
+        // Official (capture 2026-12-03): only the Rsp, echoing the requested fields. A full appearance plus an extra
+        // CharacterAppearanceUpdateNotice made the client show the "changed" popup more than once.
+        return new() { new UpdateCharacterAppearanceRsp { Status = StatusCode.Ok, CharId = c.Id, Appearance = a.Clone() } };
     }
 
     public static List<IMessage> GatherWeaponUpdate(PlayerSave s, CharacterGatherWeaponUpdateReq req)

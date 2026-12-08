@@ -115,8 +115,8 @@ try:
     # ---- tools (gathering)
     r = c.call(P.new("UpdateCharacterAppearanceReq", charId=A, appearance=P.new("CharacterAppearance", collectionGlovesInstanceId=glove)))
     rsp = r.get("UpdateCharacterAppearanceRsp")
-    check("UpdateCharacterAppearance: Ok + notice, gloves set", rsp is not None and rsp.status == 1 and rsp.appearance.collectionGlovesInstanceId == glove
-          and "CharacterAppearanceUpdateNotice" in r, rsp)
+    check("UpdateCharacterAppearance: Ok, no notice, gloves set", rsp is not None and rsp.status == 1 and rsp.appearance.collectionGlovesInstanceId == glove
+          and "CharacterAppearanceUpdateNotice" not in r, rsp)
     r = c.call(P.new("UpdateCharacterAppearanceReq", charId=A, appearance=P.new("CharacterAppearance", fishingRodInstanceId=987654)))
     check("UpdateCharacterAppearance: unowned tool = BadReq", r.get("UpdateCharacterAppearanceRsp") and r["UpdateCharacterAppearanceRsp"].status != 1)
 

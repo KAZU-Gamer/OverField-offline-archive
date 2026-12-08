@@ -91,6 +91,7 @@ try:
     b = r["FlagBattleStateUpdateRsp"]; q = quests(r)
     check("battle finish: state Finish + present box 300000", b.battle_data.state == 1 and b.dynamicTreasureBoxBaseInfo.boxId == 300000 and b.dynamicTreasureBoxBaseInfo.index >= 1, b)
     check("... FinishMission 110210 advances quest 100053", 100053 in q and cond(q[100053], 11000531) is not None and cond(q[100053], 11000531).status == 3, (r["_order"], q.get(100053)))
+    check("... the battle alone completes 100053 (its 2nd condition set; 研究員の採取 is the alternative) and 100054 starts", q.get(100053) is not None and q[100053].status in (2, 3) and 100054 in q, (q.get(100053), sorted(q)))
     rm = r.get("FlagUnLockRemoveNotice")
     check("... the battle flag is removed (FlagUnLockRemoveNotice 11021)", rm is not None and 11021 in rm.flagIds, r["_order"])
     box = b.dynamicTreasureBoxBaseInfo.index
@@ -410,6 +411,27 @@ try:
     login(c)
     r = c.call(P.new("ShopBuyReq", shopId=15000, gridId=1, buyTimes=1))
     check("captured account: the purchase persists across relogin (limit reached)", r["ShopBuyRsp"].status == 494 and save(home2)["Items"].get("101") == 3800, r["ShopBuyRsp"].status)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# ---------------------------------------------------------------- NPC 依頼（DelegateQuest）: 受取待ちは条件も Completed（不具合 2026-12-07）
+p = start()
+try:
+    c = Client()
+    login(c)
+    r = c.call(P.new("AcceptQuestReq", questId=401001))
+    check("NPC 依頼 401001 を受ける", r["AcceptQuestRsp"].status == 1, r["AcceptQuestRsp"].status)
+    last = None
+    for _ in range(10):
+        r = c.call(P.new("MonsterDeadReq", monsterId=1009))
+        last = quests(r).get(401001) or last
+    check("NPC 依頼: 条件を満たすとクエストも条件も Completed（受取待ち）", last is not None and last.status == 2 and all(x.status == 2 for x in last.conditions),
+          last and (last.status, [(x.progress, x.status) for x in last.conditions]))
+    r = c.call(P.new("ClaimQuestRewardReq", questId=401001))
+    q = r["ClaimQuestRewardRsp"]
+    check("NPC 依頼: 報酬を受け取れて、クエストと条件が Finish", q.status == 1 and q.quest.status == 3 and all(x.status == 3 for x in q.quest.conditions) and len(q.items) > 0,
+          (q.status, q.quest.status, len(q.items)))
     c.close()
 finally:
     p.kill(); p.wait()

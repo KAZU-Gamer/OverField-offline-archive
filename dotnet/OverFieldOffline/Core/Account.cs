@@ -354,6 +354,7 @@ public static class Account
         };
         wi.WeaponId = w.WeaponId; wi.InstanceId = w.Instance; wi.WearerId = w.Wearer;
         wi.Level = Math.Max(1, w.Level); wi.StrengthLevel = w.StrengthLevel; wi.IsLock = w.Lock; wi.Inscription1 = w.Inscription;
+        if (w.Durability is { } d) wi.Durability = d;
         return wi;
     }
 
@@ -558,10 +559,39 @@ public static class Account
         changed?.Add(nq);
     }
 
+    /// <summary>
+    /// The quest's conditions are met: every condition of one of its QuestConditionSets. Only 100053 (プロローグ05
+    /// 危険はつきもの) has two sets, 灰物変異体を排除 (mission 110210) and 研究員の採取を手伝う; the live server finished it
+    /// with the second at progress 0 (recording 2026-12-02), so the sets are alternatives. Requiring both left the
+    /// quest stuck after the battle (user report 2026-12-06).
+    /// </summary>
+    public static bool Done(QuestSave q)
+    {
+        if (q.Conds.Count == 0) return false;
+        bool Fin(int id) => q.Conds.FirstOrDefault(c => c.Id == (uint)id) is { Status: (int)QuestStatus.Finish };
+        if (GameData.Quests.TryGetValue((int)q.Id, out var cfg) && GameData.QuestConditionSets.TryGetValue(cfg.ConditionSetGroupID, out var sets) && sets.Count > 1)
+            return sets.Any(set => set.Count > 0 && set.All(Fin));
+        return q.Conds.All(c => c.Status == (int)QuestStatus.Finish);
+    }
+
+    /// <summary>Quests left in progress although their conditions are met (saves stuck by the rule above).</summary>
+    public static void RecheckQuests(PlayerSave s)
+    {
+        foreach (var q in s.Quests.Where(q => q.Status == (int)QuestStatus.InProgress && Done(q)).ToList())
+        {
+            Log.Info($"クエスト {q.Id} は条件を満たしているため完了にします");
+            Complete(s, q, null);
+        }
+    }
+
     public static Pb.Quest QuestPb(QuestSave q)
     {
         var p = new Pb.Quest { QuestId = q.Id, Status = (QuestStatus)q.Status, BonusTimes = 1 };
-        foreach (var c in q.Conds) p.Conditions.Add(new Condition { ConditionId = c.Id, Progress = c.Progress, Status = (QuestStatus)c.Status });
+        // 公式（記録 2026-12-03, 500111・521005）: 条件を満たし報酬が受取待ちのクエストは、条件も Completed。
+        // 条件の Finish は受け取った後だけ。Finish のまま送ると NPC 依頼の画面が「完了」になり受け取れない（不具合 2026-12-07）。
+        bool waiting = q.Status == (int)QuestStatus.Completed;
+        foreach (var c in q.Conds)
+            p.Conditions.Add(new Condition { ConditionId = c.Id, Progress = c.Progress, Status = waiting && c.Status == (int)QuestStatus.Finish ? QuestStatus.Completed : (QuestStatus)c.Status });
         return p;
     }
 
@@ -623,7 +653,7 @@ public static class Account
             if (!touched) continue;
             changed.Add(q);
             s.PendingQuests.Add(q.Id);
-            if (q.Conds.All(c => c.Status == (int)QuestStatus.Finish)) Complete(s, q, changed);
+            if (Done(q)) Complete(s, q, changed);
         }
         return changed;
     }

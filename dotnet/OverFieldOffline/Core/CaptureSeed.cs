@@ -67,6 +67,7 @@ public static class CaptureSeed
         if (!string.IsNullOrEmpty(md.Sign)) s.Sign = md.Sign;
         s.AvatarFrame = md.Appearance?.AvatarFrame ?? 0; s.Pendant = md.Appearance?.Pendant ?? 0;
         s.PhoneBackground = md.PhoneBackground; s.PhoneCase = md.PhoneCase;
+        s.Ext.DyeCount = md.TotalGuaranteeDyeNum; // 染色の保証までの回数
 
         // ---------------- bag
         s.Items.Clear(); s.Weapons.Clear(); s.Outfits.Clear(); s.Posters.Clear(); s.Armors.Clear(); s.Inscriptions.Clear(); s.Pets.Clear();

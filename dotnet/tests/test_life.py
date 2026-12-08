@@ -66,7 +66,7 @@ try:
     wait = f.fishingEventResult.costTime if f else 0
     check("FishingRsp: 成功・待ち時間 3〜20 秒・イベントあり", f and f.status == 1 and 3 <= wait <= 20 and len(f.fishingEventResult.fishingEventList) > 0,
           f and (f.status, wait, len(f.fishingEventResult.fishingEventList)))
-    check("FishingRsp: 消費エネルギー 1", f and f.fishingEventResult.costEndurance == 1, f and f.fishingEventResult.costEndurance)
+    check("FishingRsp: costEndurance は竿の耐久の消費（釣れたら 1 + 耐久-5 のイベントごとに 5。エネルギーではない）", f and f.fishingEventResult.costEndurance == (1 if len(f.fishingEventResult.fishInfos) else 0) + 5 * sum(1 for e in f.fishingEventResult.fishingEventList if e.ID in (100, 300) and e.index == 1), f and f.fishingEventResult.costEndurance)
     got = listen(c, wait + 3)
     res = got.get("FishingResultNotice")
     check("待ち時間後に FishingResultNotice が届く", res is not None and res.status == 1, got["_order"])
@@ -82,6 +82,48 @@ try:
     check("中止: FishingRsp isCancel", rc and rc.status == 1 and rc.isCancel, rr["_order"])
     got = listen(c, w2 + 2)
     check("中止後は結果もエネルギー消費もない", "FishingResultNotice" not in got["_order"] and save()["Items"].get(str(ENERGY)) == 599, (got["_order"], save()["Items"].get(str(ENERGY))))
+    ids = set()
+    for _ in range(25):
+        f = c.call(P.new("FishingReq", fishing_rod_id=rodInst, fishing_pond_id=1)).get("FishingRsp")
+        ids |= {e.ID for e in f.fishingEventResult.fishingEventList} if f else set()
+        c.call(P.new("FishingReq", is_cancel=True))
+    check("未習得の釣りスキルのイベント（210/220/230）は出ない", ids and not ids & {210, 220, 230}, sorted(ids))
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- rod durability and bait (ユーザー指定 2026-12-07)
+BAIT = 5021004
+run("grant", str(BAIT), "2")
+def rods(r):
+    return [d.mainItem.weapon.durability for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == ROD]
+def rod_save():
+    return next(w for w in save()["Weapons"] if w["WeaponId"] == ROD)
+edit_save(lambda d: [w.update(Durability=0) for w in d["Weapons"] if w["WeaponId"] == ROD])
+p = start()
+try:
+    c = Client(); login(c)
+    # the live client sends the rod's weapon ID and the bait box (recording 2026-12-03: fishingRodId 1006010, fishingBoxId 5021004)
+    r = c.call(P.new("FishingReq", fishing_box_id=BAIT, fishing_rod_id=ROD, fishing_pond_id=1001))
+    f = r.get("FishingRsp")
+    full = rods(r)
+    check("耐久 0 の竿で釣りを始めると耐久が最大に戻る（PackNotice の武器）", f and f.status == 1 and full and full[0] > 0, (r["_order"], full))
+    wear = f.fishingEventResult.costEndurance if f else 0
+    ev = [e.ID for e in f.fishingEventResult.fishingEventList] if f else []
+    expect = (1 if f and len(f.fishingEventResult.fishInfos) else 0) + 5 * sum(1 for e in f.fishingEventResult.fishingEventList if e.ID in (100, 300) and e.index == 1)
+    check("costEndurance = 釣れたら 1 + 「耐久-5」のイベントごとに 5", wear == expect, (wear, expect, ev))
+    got = listen(c, f.fishingEventResult.costTime + 2)
+    check("結果で餌が 1 つ減る（釣れても釣れなくても）", save()["Items"].get(str(BAIT)) == 1, save()["Items"].get(str(BAIT)))
+    check("結果で竿の耐久が costEndurance だけ減る", rod_save().get("Durability") == full[0] - wear, (rod_save().get("Durability"), full, wear))
+    c.close()
+finally:
+    stop(p)
+edit_save(lambda d: d["Items"].update({str(BAIT): 0}))
+p = start()
+try:
+    c = Client(); login(c)
+    f = c.call(P.new("FishingReq", fishing_box_id=BAIT, fishing_rod_id=ROD, fishing_pond_id=1001)).get("FishingRsp")
+    check("餌がなければ釣りを始められない", f and f.status != 1, f and f.status)
     c.close()
 finally:
     stop(p)

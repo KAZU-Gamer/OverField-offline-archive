@@ -21,6 +21,8 @@ public static class GameData
     public static readonly Dictionary<int, QuestConfigure> Quests;
     public static readonly Dictionary<int, int> NextQuest = new();
     public static readonly Dictionary<int, List<int>> QuestConditions; // ConditionSetGroupID -> achieve condition ids
+    /// <summary>ConditionSetGroupID -> its QuestConditionSets (alternatives: all conditions of one set complete the quest).</summary>
+    public static readonly Dictionary<int, List<List<int>>> QuestConditionSets;
     public static readonly Dictionary<int, AchieveConfigure> Achieves;
     public static readonly Dictionary<int, RewardPoolConfigure> RewardPools;
     public static readonly Dictionary<int, RewardItemPoolConfigure> RewardItemPools;
@@ -63,6 +65,7 @@ public static class GameData
         for (int i = 0; i + 1 < rows.Count; i++)
             if (rows[i].QuestGroup != 0 && rows[i + 1].QuestGroup == rows[i].QuestGroup) NextQuest[rows[i].ID] = rows[i + 1].ID;
         QuestConditions = q.ConditionSetGroup.Datas.ToDictionary(x => x.ID, x => x.QuestConditionSet.SelectMany(c => c.AchieveConditionID).ToList());
+        QuestConditionSets = q.ConditionSetGroup.Datas.ToDictionary(x => x.ID, x => x.QuestConditionSet.Select(c => c.AchieveConditionID.ToList()).ToList());
         Achieves = Load<AllAchieveDatas>("Achieve").Achieve.Datas.GroupBy(x => x.ID).ToDictionary(x => x.Key, x => x.First());
         var r = Load<AllRewardDatas>("Reward");
         RewardPools = r.RewardPool.Datas.ToDictionary(x => x.ID);

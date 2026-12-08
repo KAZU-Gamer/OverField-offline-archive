@@ -143,7 +143,8 @@ public static class Garden
 
     public static SceneGardenData GardenData(PlayerSave s, uint channel, string name)
     {
-        var g = new SceneGardenData { GardenName = IsMyChannel(s, channel) ? name : "" };
+        var g = new SceneGardenData { GardenName = IsMyChannel(s, channel) ? name : "", LeftLikeNum = LikesLeft(s) };
+        if (!IsMyChannel(s, channel)) g.LikesNum = s.Ext.ChannelLikes.GetValueOrDefault(channel);
         if (IsMyChannel(s, channel))
         {
             foreach (var f in s.MyFurniture) g.GardenFurnitureInfoMap[f.Id] = Account.FurniturePb(f);
@@ -183,8 +184,36 @@ public static class Garden
     public static GardenBaseInfo BaseInfo(AppConfig cfg, PlayerSave s) => new()
     {
         LikesNum = s.GardenLikes, AccessNum = s.GardenAccess,
-        FurnitureNum = (uint)Points(s.MyFurniture), FurnitureLimitNum = cfg.FurniturePointLimit, IsOpen = true,
+        FurnitureNum = (uint)Points(s.MyFurniture), FurnitureLimitNum = PointLimit(cfg, s), IsOpen = true,
     };
+
+    /// <summary>
+    /// Furniture point limit: GlobalConfig HomeItemPointMax (50000) + the making skill 収納の達人 (MakeItemMaxPointAdd,
+    /// +10000 per level). The recording's 60000 was 50000 + Lv1.
+    /// </summary>
+    public static uint PointLimit(AppConfig cfg, PlayerSave s) => cfg.FurniturePointOverride > 0 ? cfg.FurniturePointOverride
+        : (uint)(Life.ConfigInt("HomeItemPointMax", 50000) + (long)Achievements.SkillEffect(s, (int)LifeType.Making, ELifeSpellEffectType.MakeItemMaxPointAdd).P1);
+
+    /// <summary>
+    /// Likes a day: GlobalConfig HomeLikesNum (10) + the making skill パッション (MakeItemLikesAdd, +2..+17). The recording:
+    /// leftLikeNum 10 in another garden, DoLikesRsp leftLikeNums 9 after one like, likeNums = that garden's total.
+    /// </summary>
+    public static uint LikesLeft(PlayerSave s)
+    {
+        var today = Commerce.ClientNow(s).ToString("yyyy-MM-dd");
+        if (s.Ext.LikesDay != today) { s.Ext.LikesDay = today; s.Ext.LikesUsed = 0; }
+        var max = Life.ConfigInt("HomeLikesNum", 10) + (long)Achievements.SkillEffect(s, (int)LifeType.Making, ELifeSpellEffectType.MakeItemLikesAdd).P1;
+        return (uint)Math.Max(0, max - s.Ext.LikesUsed);
+    }
+
+    public static List<IMessage> DoLikes(PlayerSave s)
+    {
+        if (!IsHome(s.SceneId) || IsMyChannel(s, s.ChannelId)) return new() { new DoLikesRsp { Status = StatusCode.BadReq, LeftLikeNums = LikesLeft(s) } };
+        if (LikesLeft(s) == 0) return new() { new DoLikesRsp { Status = StatusCode.TipsLikesNumLimit } };
+        s.Ext.LikesUsed++;
+        var n = s.Ext.ChannelLikes[s.ChannelId] = s.Ext.ChannelLikes.GetValueOrDefault(s.ChannelId) + 1;
+        return new() { new DoLikesRsp { Status = StatusCode.Ok, LeftLikeNums = LikesLeft(s), LikeNums = n } };
+    }
 
     static long Points(IEnumerable<FurnitureSave> l) => l.Sum(f => (long)Point(f.ItemId));
     static int Point(uint itemId) => GameData.HomeItems.TryGetValue((int)itemId, out var h) ? Math.Max(0, h.HomeItemPointNum) : 0;
@@ -207,7 +236,7 @@ public static class Garden
             var existing = s.MyFurniture.FindIndex(x => x.Id == f.Id);
             if (existing < 0)
             {
-                if (Points(s.MyFurniture) + Point(f.ItemId) > cfg.FurniturePointLimit)
+                if (Points(s.MyFurniture) + Point(f.ItemId) > PointLimit(cfg, s))
                     return new() { new PlaceFurnitureRsp { Status = StatusCode.FurnitureNumLimit } };
                 var owned = s.Items.GetValueOrDefault(f.ItemId);
                 var placed = s.MyFurniture.Count(x => x.ItemId == f.ItemId);

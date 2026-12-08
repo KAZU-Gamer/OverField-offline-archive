@@ -161,5 +161,29 @@ try:
 finally:
     p.kill(); p.wait()
 
+# ---------------------------------------------------------------- 衣装ガチャ 4000 (募集説明の基礎確率: 衣装 2 %, 家具 50 %, 金 4 %, 紫 35 %, 染色剤 9 %)
+DYE_POOL = {401}
+DATED = {4200071, 4200072, 4200073}  # dated outfits of pool 40004 (2025-11): wishlist only in their period
+run("banner", "0")
+run("grant", "107", str(3600 * 60))
+p = start()
+try:
+    c = Client(); c.call(P.new("VerifyLoginTokenReq")); c.call(P.new("PlayerLoginReq")); c.call(P.new("PlayerMainDataReq"))
+    got = []
+    w = c.call(P.new("OptionalUpPoolItemReq", gacha_id=4000, item_id=4200071)).get("OptionalUpPoolItemRsp")
+    check("衣装ガチャ: 期間外の品はウィッシュリストに入れられない", w is not None and w.status != 1, w and w.status)
+    for _ in range(60):
+        g = c.call(P.new("GachaReq", gachaId=4000, isSingle=False)).get("GachaRsp")
+        if g and g.status == 1: got += [(d.mainItem.itemId, d.extraQuality) for d in g.items]
+    dye = sum(1 for i, _ in got if i in DYE_POOL)
+    tiers = {q: sum(1 for _, x in got if x == q) for q in (1, 2, 3, 4)}
+    print("outfit tiers", tiers, "dye", dye)
+    check("衣装ガチャ: 10 連 60 回で 600 品", len(got) == 600, len(got))
+    check("衣装ガチャ: 染色剤はおよそ 9 %（600 回で 25〜90 個）", 25 <= dye <= 90, (dye, tiers))
+    check("衣装ガチャ: 家具およそ 50 %・紫およそ 35 %・金と衣装で 6 %", 250 <= tiers.get(2, 0) <= 350 and 160 <= tiers.get(3, 0) <= 260 and 12 <= tiers.get(4, 0) <= 70, tiers)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
 print(f"\n{sum(results)}/{len(results)} passed -> {'ALL PASS' if all(results) else 'FAILURES'}")
 sys.exit(0 if all(results) else 1)

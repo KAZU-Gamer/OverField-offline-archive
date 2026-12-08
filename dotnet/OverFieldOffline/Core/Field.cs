@@ -340,7 +340,7 @@ public static class Field
             c.Progress = (uint)Math.Min(v, (ulong)Math.Max(1, a.CountParam));
             if (c.Progress >= Math.Max(1, a.CountParam)) c.Status = (int)QuestStatus.Finish;
         }
-        if (q.Conds.Count > 0 && q.Conds.All(c => c.Status == (int)QuestStatus.Finish)) q.Status = (int)QuestStatus.Completed;
+        if (Account.Done(q)) q.Status = (int)QuestStatus.Completed;
     }
 
     internal static uint SceneOfCollection(uint id)

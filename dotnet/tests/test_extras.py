@@ -36,7 +36,8 @@ GIFT = 6000010
 run("grant", str(MAKE_MAT), "100")
 run("grant", "170", "2"); run("grant", str(GIFT), "1"); run("grant", "124", "1000"); run("grant", "102", "50")
 run("grant", str(WEAPON))
-run("grant", "401", "4")  # a colourant (recording: 401)
+run("grant", "401", "40")  # a colourant (recording: 401)
+run("grant", "405", "1")  # a fixed-colour colourant (DyeStuff 405 = 255,0,0)
 p = start()
 try:
     c = Client(); r = login(c)
@@ -139,7 +140,7 @@ try:
         cs = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
         check("染色: 染料の選択で色の候補（64 個）", cs and cs.status == 1 and len(cs.param.params) == 64, cs and cs.status)
         dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)); dr = dy.get("OutfitDyeRsp")
-        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 3, dr and (dr.status, save()["Items"].get("401")))
+        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 39, dr and (dr.status, save()["Items"].get("401")))
         ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
         saved = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
         check("染色: 保存で衣装の配色 1 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
@@ -149,6 +150,35 @@ try:
         check("染色: 破棄では保存色が変わらず、応答は OK のみ（衣装の PackNotice なし。公式どおり）",
               ddr and ddr.status == 1 and not ddr.HasField("posColor") and len(ddr.items) == 0 and "PackNotice" not in dd and saved2 == saved,
               (ddr and ddr.status, dd["_order"], saved2, saved))
+        # palette: the client's 5 swatches for the official params at uvy 0.685 (DyeSwirl; the recording's roll was
+        # swatch 2 = 13,254,146 for addRateColorIndex 2)
+        OFFICIAL = [0.05, 0.54, 0.6, 0.71, 0.48, 0.59, 0.71, 0.76, 0.18, 0.14, -0.36, 0.84, 0.25, 0.78, -0.77, 0.76, 0.29, 0.95, 0.62, 0.64, 0.37, 0.35, 0.23, 0.74, 0.67, 0.37, -0.45, 0.1, 0.95, 0.13, -0.19, 0.07, 0.96, 0.54, 0.96, 0.44, 0.57, 0.77, 0.97, 0.94, 0.03, 0.26, -0.82, 0.15, 0.38, 0.92, -0.67, 0.8, 0.19, 0.83, -0.37, 0.72, 0.04, 0.69, 0.7, 0.16, 0.93, 0.91, 0.33, 0.01, 0.73, 0.94, -0.38, 0.29]
+        check("染色: 染料 401 の候補は公式の 64 値・picture 2", cs and list(cs.param.params) == OFFICIAL and cs.param.pictureId == 2, cs and list(cs.param.params)[:4])
+        PAL = [(255, 223, 220), (182, 255, 242), (13, 254, 146), (181, 178, 0), (94, 89, 0)]
+        rolls = []
+        for _ in range(20):
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.685, addRateColorIndex=2)).get("OutfitDyeRsp")
+            rolls.append(r and (r.posColor.red, r.posColor.green, r.posColor.blue))
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))  # 破棄
+        check("染色: 色はクライアントの 5 色パレット内（uvy 0.685 → 公式の 13,254,146 を含む）、選んだ色が最多",
+              all(x in PAL for x in rolls) and rolls.count(PAL[2]) >= 6 and rolls.count(PAL[2]) == max(rolls.count(p) for p in PAL), rolls)
+        # 保証: 5 random rolls, then the chosen colour for sure and the count starts again (Tips_Fashion_Color_Guarantee)
+        seq = []
+        for _ in range(7):
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.685, addRateColorIndex=0)).get("OutfitDyeRsp")
+            seq.append(r and (r.totalGuaranteeDyeNum, (r.posColor.red, r.posColor.green, r.posColor.blue)))
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))  # 破棄
+        cnt = [x[0] for x in seq if x]
+        z = cnt.index(0) if 0 in cnt else -1
+        check("染色: 5 回の後の 1 回は選んだ色（保証）で回数は 0 に戻る。それ以外は 1 ずつ増える",
+              len(cnt) == 7 and z >= 0 and seq[z][1] == PAL[0] and (z == 0 or cnt[z - 1] == 5)
+              and all(cnt[i] == cnt[i - 1] + 1 for i in range(1, 7) if i != z) and save()["Ext"].get("DyeCount", 0) == cnt[-1], seq)
+        c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=405))
+        fx = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.3, addRateColorIndex=1)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))
+        check("染色: 固定色の染料は保証の回数に入らない", fx and fx.totalGuaranteeDyeNum == save()["Ext"].get("DyeCount", 0) == cnt[-1], fx and (fx.totalGuaranteeDyeNum, cnt[-1]))
+        check("染色: 固定色の染料 405 は表の色 255,0,0", fx and fx.status == 1 and (fx.posColor.red, fx.posColor.green, fx.posColor.blue) == (255, 0, 0), fx and fx.posColor)
+        c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401))
         worn = save()["Characters"][0].get("Hair") or 0
         if worn:
             c.call(P.new("OutfitDyeReq", outfitId=worn, pos=1))
@@ -175,7 +205,9 @@ cid = sv["Characters"][0]["Id"]
 edit_save(lambda d: (d["Characters"][0].__setitem__("Level", 60), d.__setitem__("Level", 25)))
 p = start()
 try:
-    c = Client(); login(c)
+    c = Client(); md = login(c).get("PlayerMainDataRsp")
+    check("染色: ログイン時に保証までの回数を送る", md and md.totalGuaranteeDyeNum == sv["Ext"].get("DyeCount", 0),
+          md and (md.totalGuaranteeDyeNum, sv["Ext"].get("DyeCount")))
     al = c.call(P.new("GetCharacterAchievementListReq", characterId=cid)).get("GetCharacterAchievementListRsp")
     lv = [a for a in (al.characterAchievementLst if al else []) if a.count >= 60]
     check("キャラ実績: 一覧にキャラのレベル（60）が反映", al and al.status == 1 and len(lv) >= 1, al and [(a.achieveId, a.count) for a in al.characterAchievementLst])
@@ -413,6 +445,7 @@ def amulet_save(d):
     f["GatherTotal"].update({"1:0": 12, "1:1": 3, "1:2": 4, "1:3": 5, "1:4": 6, "2:1": 9})
     f["Challenges"].update({"200001": {"State": 0, "Win": True}, "200002": {"State": 3, "Rewarded": True}, "200003": {"State": 1}})
     f["Riddles"].update({"100001": {"State": 0, "Win": True}})
+    d.setdefault("Ext", {})["BadgeAchRewarded"] = [50101100]; d["Ext"].pop("BadgeRewardRecount", None)  # claimed on the recorded count (before 2.27)
     f["Dungeons"]["120101"] = {"Finish": 1}; d["SceneId"] = 9999  # 戦闘演習[I] (桜庭・昼, WorldID 1), swept from the garden
     d["Quests"].extend([{"Id": 301000 + i, "Status": 3, "Conds": []} for i in range(1, 7)] +
                        [{"Id": 301100, "Status": 1, "Conds": []}, {"Id": 351001, "Status": 3, "Conds": []}])
@@ -433,9 +466,117 @@ try:
     if got.get(50101120, 0) < 2: bad[50101120] = (got.get(50101120), ">=2")  # earlier blocks may have cleared one too
     check("アミュレット: 絶景・エリア・サブクエスト・採取5種・挑戦・謎解きをセーブ（マップ）から数える（上限で止まる）", not bad, bad)
     check("アミュレット: 戦闘任務は絶景に数えない・進行中のサブクエストは数えない", got.get(50301070) is None and got.get(50101152) == 6, (got.get(50301070), got.get(50101152)))
+    # 数え直し前（記録の数）で受け取った 50101100 は、ツールの数で目標（3）に達したらもう一度受け取れる（2026-12-07）
+    ar = c.call(P.new("AbilityBadgeAchieveRewardReq", achieveIds=[50101100, 50101180])).get("AbilityBadgeAchieveRewardRsp")
+    amu = sum(d.mainItem.baseItem.num for d in ar.items if d.mainItem.itemId == 301) if ar else 0
+    check("アミュレット: 数え直し前に受け取った実績も、ツールの数で達成すれば受け取れる（301 ×2）", ar and ar.status == 1 and sorted(ar.achieveIds) == [50101100, 50101180] and amu == 2, ar and (ar.status, list(ar.achieveIds), amu))
+    ar = c.call(P.new("AbilityBadgeAchieveRewardReq", achieveIds=[50101100])).get("AbilityBadgeAchieveRewardRsp")
+    check("アミュレット: 同じ実績は 2 回受け取れない", ar and ar.status != 1, ar and ar.status)
     c.close()
 finally:
     stop(p)
+
+# ---------------------------------------------------------------- life skill effects (ユーザー指定 2026-12-07: 習得したスキルの効果が出る)
+def learn(d, life, skill, lv):
+    l = d.setdefault("Life", {}).setdefault(str(life), {"Level": 1, "Proficiency": 0})
+    l.setdefault("Skills", {})[str(skill)] = {"Lv": lv, "Start": 0, "Until": 0}
+edit_save(lambda d: learn(d, 3, 34500, 10))  # 制作 ワークライフバランス Lv10: エネルギーを 10 回復
+p = start()
+try:
+    c = Client(); login(c)
+    e0 = save()["Items"].get(str(ENERGY), 0)
+    m = c.call(P.new("MakePropReq", make_id=MAKE)).get("MakePropRsp")
+    back = {b.itemId: b.num for b in m.lifeCommonResult.skillReturnItems} if m else {}
+    check("制作スキル（ワークライフバランス Lv10）: エネルギー 50 のうち 10 が戻る（skillReturnItems）",
+          m and m.status == 1 and back.get(ENERGY) == 10 and save()["Items"].get(str(ENERGY), 0) == e0 - 40, (back, e0, save()["Items"].get(str(ENERGY))))
+    c.close()
+finally:
+    stop(p)
+edit_save(lambda d: learn(d, 3, 34500, 0))
+p = start()
+try:
+    c = Client(); login(c)
+    m = c.call(P.new("MakePropReq", make_id=MAKE)).get("MakePropRsp")
+    check("制作スキル: 習得していなければ何も戻らない", m and m.status == 1 and len(m.lifeCommonResult.skillReturnItems) == 0, m and list(m.lifeCommonResult.skillReturnItems))
+    c.close()
+finally:
+    stop(p)
+
+# 料理の効果時間・家具の配置上限・いいねの回数（2026-12-07）
+FOOD = 5013023  # CookAffect: buff 5013023, 900 s
+run("grant", str(FOOD), "2")
+def food_like_save(d, skills):
+    for life, skill, lv in skills: learn(d, life, skill, lv)
+    d["SceneId"] = 9999; d["ChannelId"] = 2  # another garden (open channel)
+    d.setdefault("Ext", {})["LikesUsed"] = 0
+for skills, dur, limit, likes in (([(1, 30300, 0), (3, 34200, 0), (3, 34300, 0)], 900, 50000, 10),
+                                  ([(1, 30300, 1), (3, 34200, 3), (3, 34300, 2)], 990, 80000, 13)):
+    edit_save(lambda d: food_like_save(d, skills))
+    p = start()
+    try:
+        c = Client(); r = login(c)
+        lb = [b for x in r["PlayerMainDataRsp"].player_buffs if x.systemType == 2 for b in x.buffLst] if "PlayerMainDataRsp" in r else None
+        t0 = int(time.time())
+        u = c.call(P.new("ItemUseReq", itemId=FOOD, num=1))
+        bn = u.get("PlayerBuffNotice")
+        bl = [(b.buffId, b.endTime - t0) for x in bn.player_buffs for b in x.buffLst if x.systemType == 2] if bn else []
+        check(f"料理: 食べると LIFE バフ 5013023 が {dur} 秒（料理の効果時間 Lv{skills[0][2]}）", u.get("ItemUseRsp") and len(bl) == 1 and bl[0][0] == FOOD and abs(bl[0][1] - dur) <= 2, (bl, u["_order"]))
+        gi = c.call(P.new("GetGardenInfoReq")).get("GetGardenInfoRsp")
+        check(f"家具の配置上限は {limit}（50000 + 収納の達人 Lv{skills[1][2]}）", gi and gi.gardenInfo.furnitureLimitNum == limit, gi and gi.gardenInfo.furnitureLimitNum)
+        lk = c.call(P.new("DoLikesReq")).get("DoLikesRsp")
+        check(f"いいね: 1 日 {likes} 回（10 + パッション Lv{skills[2][2]}）、1 回で残り {likes - 1}", lk and lk.status == 1 and lk.leftLikeNums == likes - 1 and lk.likeNums >= 1, lk and (lk.status, lk.leftLikeNums, lk.likeNums))
+        c.close()
+    finally:
+        stop(p)
+check("料理: 効果中のバフはログインで LIFE に載る（2 回目のログイン）", lb is not None and any(b.buffId == FOOD for b in lb), lb)
+edit_save(lambda d: d["Ext"].__setitem__("LikesUsed", 13))
+p = start()
+try:
+    c = Client(); login(c)
+    lk = c.call(P.new("DoLikesReq")).get("DoLikesRsp")
+    check("いいね: 回数を使い切ると TIPS_LIKES_NUM_LIMIT", lk and lk.status == 903, lk and lk.status)
+    c.close()
+finally:
+    stop(p)
+
+# ラプラスツリー: 宝箱・討伐・遭遇戦・異変フィールドの数をツールのログから 1 回だけ数え直す（v0.4.9）
+h5, env5 = make_home()
+subprocess.run([EXE, "status"], env=env5, capture_output=True)
+uid = save(h5)["UserId"]
+os.makedirs(os.path.join(h5, "logs"), exist_ok=True)
+lines = ["22:00:00 INFO  OverField Offline Toolkit v0.4.8 起動",
+         "22:00:01 INFO  ログイン UID 123 シーン 1 チャンネル 1",
+         "22:00:02 INFO  宝箱 3001（シーン 1 #5、1回限り）を開封",          # another save: not counted
+         f"22:00:03 INFO  ログイン UID {uid + 476000}（内部 ID {uid}） シーン 9999 チャンネル 1",  # the shown UID + the internal ID, as Handlers logs it
+         "22:00:04 INFO  シーン 1 チャンネル 1"]
+lines += [f"22:01:0{i} INFO  宝箱 3001（シーン 1 #{i}、1回限り）を開封" for i in range(5)]
+lines += ["22:02:00 INFO  [1] <- MonsterDeadReq"] * 3
+lines += ["22:03:00 INFO  ダンジョン 120101 をクリア（1 回目）", "22:03:30 INFO  ダンジョン 120101 を掃討",
+          "22:04:00 INFO  セーブデータを「既定」から「TEST」に切り替えました（空（新規アカウント））",
+          "22:04:01 INFO  [1] <- MonsterDeadReq"]                          # after the switch: not counted
+open(os.path.join(h5, "logs", "server.log"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+pk = [{"name": "PlayerLoginRsp", "json": {"analysisAccountId": str(uid)}},
+      {"name": "SceneDataNotice", "json": {"data": {"sceneId": 1}}},
+      {"name": "BattleEncounterStateUpdateReq", "json": {"encounterId": 1073}},
+      {"name": "BattleEncounterStateUpdateReq", "json": {"encounterId": 1073, "battleState": "Finish"}},
+      {"name": "BattleEncounterStateUpdateReq", "json": {"encounterId": 1073, "battleState": "Finish"}},  # same finish again
+      {"name": "PlayerLoginRsp", "json": {"analysisAccountId": "999"}},
+      {"name": "BattleEncounterStateUpdateReq", "json": {"encounterId": 1074, "battleState": "Finish"}}]
+open(os.path.join(h5, "logs", "packets_offline.jsonl"), "w", encoding="utf-8").write("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in pk))
+edit_save(lambda d: d.setdefault("Ext", {}).setdefault("BadgeTool", {}).update({"50101010": 2, "50101170": 7}), h5)
+p = start(env5)
+try:
+    c = Client(); login(c)
+    l = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")
+    got = {x.achieveId: x.count for x in l.abilityBadgeAchieves} if l else {}
+    check("ログから数え直し: このセーブの宝箱 5・異変フィールド 2・遭遇戦 1（別のセーブ・切り替え後の行は数えない）",
+          got.get(50101010) == 5 and got.get(50101160) == 2 and got.get(50101140) == 1, (got.get(50101010), got.get(50101160), got.get(50101140)))
+    check("ログから数え直し: 今の数のほうが多ければそのまま（討伐 7 > ログの 3）", got.get(50101170) == 7, got.get(50101170))
+    c.close()
+finally:
+    stop(p)
+x = save(h5)["Ext"]
+check("ログから数え直し: 1 回だけ（BadgeLogImported）", x.get("BadgeLogImported") is True and x["BadgeTool"].get("50101010") == 5, (x.get("BadgeLogImported"), x["BadgeTool"].get("50101010")))
 
 # ---------------------------------------------------------------- a recorded account (optional)
 cap = os.environ.get("OF_TEST_CAPTURE", "")

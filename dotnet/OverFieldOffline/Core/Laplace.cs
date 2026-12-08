@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Google.Protobuf;
 using Pb;
 using M = Protocol;
@@ -68,7 +69,7 @@ public static class Laplace
                 pg.Rewarded |= p.IsReward;
             }
             foreach (var c in a.AbilityBadgeAchieves) s.Ext.BadgeCounts[c.AchieveId] = Math.Max(s.Ext.BadgeCounts.GetValueOrDefault(c.AchieveId), (long)c.Count);
-            s.Ext.BadgeAchRewarded.UnionWith(a.AbilityBadgeRewardAchieveIds);
+            s.Ext.BadgeAchRewardedOld.UnionWith(a.AbilityBadgeRewardAchieveIds); // official claims: not on the tool's counts
         }
         foreach (var (q, a) in CaptureSeed.PairsOf<AbilityBadgePageBoxActiveReq, AbilityBadgePageBoxActiveRsp>(r, "AbilityBadgePageBoxActiveReq"))
             if (a.Status == StatusCode.Ok) Page(s, q.Page).Boxes.Add(q.BoxId);
@@ -202,8 +203,118 @@ public static class Laplace
     static readonly Lazy<List<uint>> UnlockAchieveIds = new(() => Stones.Value.StoneUnlockData.Datas
         .SelectMany(u => u.StoneUnlockDataGroupInfo).SelectMany(b => b.UnlockAchieveID).Select(x => (uint)x).Distinct().OrderBy(x => x).ToList());
 
+    /// <summary>
+    /// Counts restart from 0 on the tool's own progress (2.27, §49), so a reward claimed on the earlier counts (the
+    /// recording's) must not block the claim when the tool's count reaches the goal (user report 2026-12-07: 50101010
+    /// 宝箱 20 claimed 12-05 on the recorded 20, refused with BAD_REQ after reaching 20 again). Once per save.
+    /// </summary>
+    static void Recount(PlayerSave s)
+    {
+        if (s.Ext.BadgeRewardRecount) return;
+        s.Ext.BadgeRewardRecount = true;
+        s.Ext.BadgeAchRewardedOld.UnionWith(s.Ext.BadgeAchRewarded);
+        s.Ext.BadgeAchRewarded.Clear();
+    }
+
+    /// <summary>
+    /// Once per save (v0.4.9, user request 2026-12-07): rebuild the event counts (boxes, kills, encounters, 異変フィールド)
+    /// from the tool's own logs, because before 2026-12-05 nothing counted them. Only lines of this save are used
+    /// ("ログイン UID n" .. the next login / save switch). A count only goes up (max with the current one).
+    ///   * server.log (always written by the GUI, appended): 「シーン N チャンネル」 = the field, 「宝箱 … を開封」 (logged only
+    ///     when a box is really opened) = OpenBox of the field, 「&lt;- MonsterDeadReq」 = a kill in the field,
+    ///     「ダンジョン N をクリア／を掃討」 = the dungeon's field (Dungeon.WorldID).
+    ///   * packets_offline.jsonl (only with LogPackets): encounters finished (BattleEncounterStateUpdateReq Finish, the
+    ///     first Finish after another state), the save from PlayerLoginRsp.analysisAccountId, the field from SceneDataNotice.
+    /// </summary>
+    internal static void ImportLogs(PlayerSave s, string? logDir = null)
+    {
+        if (s.Ext.BadgeLogImported) return;
+        s.Ext.BadgeLogImported = true;
+        logDir ??= AppConfig.LogDir;
+        var counts = new Dictionary<(EAchieveCondition, uint), long>();
+        void Add(EAchieveCondition t, uint scene) { if (scene != 0) counts[(t, scene)] = counts.GetValueOrDefault((t, scene)) + 1; }
+        var uid = s.UserId.ToString(); var label = s.Label.ToString();
+        try
+        {
+            var path = Path.Combine(logDir, "server.log");
+            if (File.Exists(path))
+            {
+                using var r = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                bool mine = false; uint scene = 0;
+                for (string? l; (l = r.ReadLine()) != null;)
+                {
+                    Match m;
+                    // "ログイン UID {shown UID}[（内部 ID {UserId}）] シーン n" (the shown UID differs for recorded accounts)
+                    if ((m = LoginLine.Match(l)).Success)
+                    {
+                        var id = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[1].Value;
+                        mine = id == uid || (!m.Groups[2].Success && m.Groups[1].Value == label);
+                        scene = uint.Parse(m.Groups[3].Value); continue;
+                    }
+                    if (l.Contains("セーブデータを「") || l.Contains(" 起動") || l.Contains("INFO  キャプチャ開始") || l.Contains("INFO  サーバー停止")) { mine = false; continue; }
+                    if (!mine) continue;
+                    if ((m = SceneLine.Match(l)).Success) scene = uint.Parse(m.Groups[1].Value);
+                    else if (l.Contains("を開封") && BoxLine.IsMatch(l)) Add(EAchieveCondition.OpenBox, scene);
+                    else if (l.EndsWith("<- MonsterDeadReq")) Add(EAchieveCondition.Monster12, scene);
+                    else if ((m = DungeonLine.Match(l)).Success) Add(EAchieveCondition.Dungeon12, DungeonWorld.Value.GetValueOrDefault(uint.Parse(m.Groups[1].Value)));
+                }
+            }
+            path = Path.Combine(logDir, "packets_offline.jsonl");
+            if (File.Exists(path))
+            {
+                using var r = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                bool mine = false; uint scene = 0;
+                var state = new Dictionary<uint, string>();
+                for (string? l; (l = r.ReadLine()) != null;)
+                {
+                    if (!l.Contains("\"PlayerLoginRsp\"") && !l.Contains("\"SceneDataNotice\"") && !l.Contains("\"BattleEncounterStateUpdateReq\"")) continue;
+                    try
+                    {
+                        using var d = JsonDocument.Parse(l);
+                        var root = d.RootElement;
+                        if (!root.TryGetProperty("json", out var j)) continue;
+                        switch (root.GetProperty("name").GetString())
+                        {
+                            case "PlayerLoginRsp":
+                                mine = j.TryGetProperty("analysisAccountId", out var a) && (a.GetString() == uid || a.GetString() == label); state.Clear(); break;
+                            case "SceneDataNotice":
+                                if (j.TryGetProperty("data", out var dd) && dd.TryGetProperty("sceneId", out var sc)) scene = sc.GetUInt32(); break;
+                            case "BattleEncounterStateUpdateReq" when mine:
+                                var id = j.TryGetProperty("encounterId", out var e) ? e.GetUInt32() : 0;
+                                var st = j.TryGetProperty("battleState", out var b) ? b.GetString() ?? "Start" : "Start";
+                                if (st == "Finish" && state.GetValueOrDefault(id) != "Finish") Add(EAchieveCondition.BattleEncounter12, scene);
+                                state[id] = st == "Fail" ? "Close" : st; break;
+                        }
+                    }
+                    catch (JsonException) { }
+                }
+            }
+        }
+        catch (Exception e) { Log.Warn($"ラプラスツリー: ログからの数え直しに失敗: {e.Message}"); return; }
+        int up = 0;
+        foreach (var a in AllAchieves.Value)
+        {
+            if (a.Param.Count == 0 || !counts.TryGetValue(((EAchieveCondition)a.NewAchieveCondition, (uint)a.Param[0]), out var n)) continue;
+            var id = (uint)a.ID;
+            if (n > s.Ext.BadgeTool.GetValueOrDefault(id)) { s.Ext.BadgeTool[id] = n; up++; }
+        }
+        if (counts.Count > 0)
+            Log.Info($"ラプラスツリー: ログから数え直し（{string.Join("・", counts.OrderBy(x => x.Key.Item2).Select(x => $"シーン {x.Key.Item2} {Label(x.Key.Item1)} {x.Value}"))}）、{up} 件の実績を更新");
+    }
+
+    static string Label(EAchieveCondition t) => t switch
+    {
+        EAchieveCondition.OpenBox => "宝箱", EAchieveCondition.Monster12 => "討伐", EAchieveCondition.BattleEncounter12 => "遭遇戦", _ => "異変フィールド",
+    };
+    static readonly Regex LoginLine = new(@"INFO  ログイン UID (\d+)(?:（内部 ID (\d+)）)? シーン (\d+)");
+    static readonly Regex SceneLine = new(@"INFO  シーン (\d+) チャンネル");
+    static readonly Regex BoxLine = new(@"INFO  宝箱 \d+（シーン \d+");
+    static readonly Regex DungeonLine = new(@"INFO  ダンジョン (\d+) (をクリア|を掃討)");
+
     public static List<IMessage> List(PlayerSave s, AbilityBadgeListReq q)
     {
+        Recount(s);
+        ImportLogs(s);
         var rsp = new AbilityBadgeListRsp { Status = StatusCode.Ok };
         foreach (var a in Stones.Value.StoneAreaData.Datas.OrderBy(a => a.ID))
         {
@@ -303,6 +414,8 @@ public static class Laplace
     /// <summary>Collection achievements of a field: one of the field's moon stones each.</summary>
     public static List<IMessage> AchieveReward(PlayerSave s, AbilityBadgeAchieveRewardReq q)
     {
+        Recount(s);
+        ImportLogs(s);
         var g = new Field.Grants();
         var rsp = new AbilityBadgeAchieveRewardRsp { Status = StatusCode.Ok };
         foreach (var id in q.AchieveIds.Distinct())

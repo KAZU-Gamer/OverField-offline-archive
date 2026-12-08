@@ -281,17 +281,30 @@ public static class World
         Life.DailyRefill(s); // energy (11) is tracked since 2.11: a new account starts with the daily 600
         if (needs.TryGetValue(Energy, out var en) && s.Items.GetValueOrDefault(Energy) < en) return new() { Rsp(StatusCode.EnergyNotEnough) };
         if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return new() { Rsp(StatusCode.ItemNotEnough) };
-        var changes = new List<ItemDetail>();
-        foreach (var (id, n) in needs) Account.Consume(s, id, n, changes);
+        // 料理スキル（ユーザー指定 2026-12-07）: 料理の達人＝成功率、加工の達人＝食材（ページ 1）の成功率、焚き火の達人＝バーベキュー台（道具 2）の
+        // 成功率、節約家＝材料を使わない確率、幸運児＝もう 1 つできる確率。食いしん坊（効果時間）はクライアントが付けるバフなので扱わない
+        float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, 1, e).P1;
         var rsp = Rsp(StatusCode.Ok);
+        bool saved = Extras.Roll(Fx(ELifeSpellEffectType.CookReduceMaterials));
+        var changes = new List<ItemDetail>();
+        foreach (var (id, n) in needs)
+        {
+            if (saved && id != Energy) { rsp.LifeCommonResult.SkillReturnItems.Add(new BaseItem { ItemId = id, Num = n }); continue; }
+            Account.Consume(s, id, n, changes);
+        }
+        if (saved) rsp.LifeCommonResult.IsLuckyReturn = true;
         var used = needs.GetValueOrDefault(Energy);
         var g = new Field.Grants();
-        bool ok = food.SuccessfulProbability <= 0 || Random.Shared.NextDouble() < food.SuccessfulProbability;
+        var rate = food.SuccessfulProbability + Fx(ELifeSpellEffectType.CookingSuccessRateAdd)
+            + (food.NewCookPageType == (int)ECookPageType.FoodIngredients ? Fx(ELifeSpellEffectType.FoodIngredientsRateAdd) : 0)
+            + (food.NewCookToolType == (int)ELifeCookToolType.Bbqstove ? Fx(ELifeSpellEffectType.BonfireRateAdd) : 0);
+        bool ok = food.SuccessfulProbability <= 0 || Random.Shared.NextDouble() < rate;
         rsp.LifeCommonResult.IsSuccess = ok;
         var quests = new List<QuestSave>();
         if (ok)
         {
-            Field.Give(s, (uint)food.GetItemID, 1, g);
+            var made = Extras.Roll(Fx(ELifeSpellEffectType.FoodAddGains)) ? 2 : 1;
+            Field.Give(s, (uint)food.GetItemID, made, g);
             rsp.LifeCommonResult.ResultItems.AddRange(g.Shown);
             quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum, 0));
             quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum01, (uint)food.GetItemID, requireParam: true));
@@ -300,7 +313,7 @@ public static class World
         else quests.AddRange(Account.Progress(s, EAchieveCondition.CookingFailNum0, 0));
         if (used > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)used));
         foreach (var c in changes) g.Pack.Insert(0, c);
-        Log.Info($"料理 {GameData.ItemName((int)food.GetItemID)}: {(ok ? "成功" : "失敗")}");
+        Log.Info($"料理 {GameData.ItemName((int)food.GetItemID)}: {(ok ? "成功" : "失敗")}{(saved ? "（材料を節約）" : "")}");
         return Field.WithPack(rsp, g, s, quests);
     }
 

@@ -27,6 +27,9 @@ public static class Life
         GameData.LoadTable<M.AllGlobalConfigDatas>("GlobalConfig").Config.Datas
             .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().Values.ToList()));
 
+    public static long ConfigInt(string key, long def) =>
+        Config.Value.TryGetValue(key, out var v) && v.Count > 0 && long.TryParse(v[0], out var n) ? n : def;
+
     public static long EnergyMax =>
         Config.Value.TryGetValue("Player_Energy_Max_Count", out var v) && v.Count > 0 && long.TryParse(v[0], out var n) ? n : 600;
 
@@ -81,6 +84,13 @@ public static class Life
     static readonly Lazy<M.AllFishingDatas> Fish = new(() => GameData.LoadTable<M.AllFishingDatas>("Fishing"));
     static readonly Dictionary<GateSession, CancellationTokenSource> Pending = new();
 
+    /// <summary>A life skill the player can use: learned (Lv ≥ 1) and its first study finished (a higher level in study keeps the lower one).</summary>
+    public static bool HasSkill(PlayerSave s, LifeType type, uint skillId)
+    {
+        if (s.Life.GetValueOrDefault((int)type) is not { } l || !l.Skills.TryGetValue(skillId, out var k) || k.Lv == 0) return false;
+        return k.Lv > 1 || k.Until == 0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= k.Until;
+    }
+
     public static uint FishingLevel(PlayerSave s) => Math.Max(1, s.Life.GetValueOrDefault((int)LifeType.Fishing)?.Level ?? 1);
 
     static (uint Item, long Count) CastCost(uint level)
@@ -106,32 +116,70 @@ public static class Life
         DailyRefill(s);
         var level = FishingLevel(s);
         var (costItem, cost) = CastCost(level);
+        // 釣り竿（公式は weaponId、テストは instance）: 耐久 0 で自動釣りが終わったあと、もう一度始めると最大に戻る（ユーザー指定 2026-12-07）
+        var rod = FindRod(s, req.FishingRodId);
+        var pre = new List<IMessage>();
+        if (rod != null && RodDurability(rod) == 0)
+        {
+            rod.Durability = RodMax(rod);
+            Log.Info($"釣り竿 {GameData.ItemName((int)rod.WeaponId)} の耐久を {rod.Durability} に回復");
+            var pn = new PackNotice { Status = StatusCode.Ok }; pn.Items.Add(Account.WeaponDetail(rod)); pre.Add(pn);
+        }
+        // 釣り餌（餌箱 fishing_box_id）: 1 回で 1 つ（釣れても釣れなくても）。なければ始められない
+        var bait = req.FishingBoxId;
+        if (bait != 0 && s.Items.GetValueOrDefault(bait) < 1)
+        {
+            Log.Info($"釣り: 餌 {GameData.ItemName((int)bait)} がない");
+            return new() { new FishingRsp { Status = StatusCode.ItemNotEnough } };
+        }
         if (s.Items.GetValueOrDefault(costItem) < cost)
         {
             Log.Info($"釣り: {GameData.ItemName((int)costItem)} が不足（{s.Items.GetValueOrDefault(costItem)}/{cost}）");
             return new() { new FishingRsp { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
         }
         var rnd = Random.Shared;
-        var result = new FishingEventResult { CostEndurance = (uint)cost, CostTime = (uint)(fixedWait ?? rnd.Next(3, 21)) };
-        var events = Fish.Value.FishingEvent.Datas.Where(e => e.FishingEventItems.Count > 0).ToList();
+        // 釣りスキル（ユーザー指定 2026-12-07）: 釣りの達人＝待ち時間の短縮、リコ＝掛かる確率、モリー＝もう 1 匹、小型・中型・大型魚の達人＝その大きさの魚が出やすい
+        float Sk(ELifeSpellEffectType e) => Achievements.SkillEffect(s, (int)LifeType.Fishing, e).P1;
+        var waitSec = fixedWait ?? (int)Math.Max(3, Math.Round(rnd.Next(3, 21) * (1 - Math.Min(0.9f, Sk(ELifeSpellEffectType.ReduceFishingTime)))));
+        var result = new FishingEventResult { CostTime = (uint)waitSec };
+        // events whose items can happen: a skill event (NewFishEventType 4 = ActiveSpell1, Param1 = the skill: 210/220/230 ->
+        // 30400/30500/30600) only when the player has learned that fishing skill (2026-12-06 report: skills never learned
+        // showed up in the fishing log)
+        var events = Fish.Value.FishingEvent.Datas
+            .Select(e => (e.ID, Items: e.FishingEventItems.Where(i => i.NewFishEventType != 4 || HasSkill(s, LifeType.Fishing, (uint)i.Param1)).ToList()))
+            .Where(e => e.Items.Count > 0).ToList();
         for (int t = (int)result.CostTime; t > 1 && events.Count > 0; t -= 5)
         {
             var e = events[rnd.Next(events.Count)];
-            result.FishingEventList.Add(new FishingEventMsg { ID = (uint)e.ID, Index = (uint)e.FishingEventItems[rnd.Next(e.FishingEventItems.Count)].Index });
+            result.FishingEventList.Add(new FishingEventMsg { ID = (uint)e.ID, Index = (uint)e.Items[rnd.Next(e.Items.Count)].Index });
         }
         M.FishingInfoConfigure? fish = null;
-        if (rnd.Next(2) == 1)
+        if (rnd.NextDouble() < 0.5 + Sk(ELifeSpellEffectType.FishingSuccessRateAdd))
         {
             var all = Fish.Value.FishingInfo.Datas;
             var cand = all.Where(f => f.IsShow && f.NeedLevel <= level).ToList();
             if (cand.Count == 0) cand = all.ToList();
             if (cand.Count > 0)
             {
-                fish = cand[rnd.Next(cand.Count)];
+                // 大きさの達人: その大きさ（NewSizeType 1 小 / 2 中 / 3 大）の魚の重みを 1 + 効果値に
+                var w = cand.Select(f => 1.0 + f.NewSizeType switch { 1 => Sk(ELifeSpellEffectType.FishingSmallRateAdd), 2 => Sk(ELifeSpellEffectType.FishingMediumRateAdd), 3 => Sk(ELifeSpellEffectType.FishingLargeRateAdd), _ => 0 }).ToList();
+                var pick = rnd.NextDouble() * w.Sum();
+                fish = cand[^1];
+                for (int i = 0; i < cand.Count; i++) { if (pick < w[i]) { fish = cand[i]; break; } pick -= w[i]; }
                 var min = fish.MinSize > 0 ? fish.MinSize : 1f; var max = Math.Max(min, fish.MaxSize > 0 ? fish.MaxSize : 200f);
                 result.FishInfos.Add(new FishData { ID = (uint)fish.ID, Length = (float)Math.Round(min + rnd.NextDouble() * (max - min), 1) });
             }
         }
+        // 竿の耐久: 釣れたら 1、「耐久-5」のイベント（NewFishEventType 0, Param1 -5）ごとに 5（ユーザー指定 2026-12-07）。
+        // costEndurance は公式でもエネルギーとは別の値（記録 2026-12-03: 30 / 10、エネルギーは 1 ずつ）なので、竿の消費を入れる
+        uint wear = fish != null ? 1u : 0u;
+        foreach (var ev in result.FishingEventList)
+        {
+            var item = Fish.Value.FishingEvent.Datas.FirstOrDefault(e => e.ID == ev.ID)?.FishingEventItems.FirstOrDefault(i => i.Index == ev.Index);
+            if (item is { NewFishEventType: 0, Param1: < 0 }) wear += (uint)Math.Round(-item.Param1);
+        }
+        result.CostEndurance = wear;
+        var extra = fish != null && Extras.Roll(Sk(ELifeSpellEffectType.FishingAddGains));
         var rsp = new FishingRsp { Status = StatusCode.Ok, FishingEventResult = result };
         Log.Info($"釣り開始: {result.CostTime} 秒, {(fish != null ? GameData.ItemName(fish.ItemID != 0 ? fish.ItemID : fish.ID) : "空振り")}");
 
@@ -148,30 +196,53 @@ public static class Life
                 {
                     if (cts.IsCancellationRequested) return;
                     if (sess != null) lock (Pending) if (Pending.TryGetValue(sess, out var cur) && cur == cts) Pending.Remove(sess);
-                    outList = Finish(s, costItem, cost, fish).Select(OutMsg.Of).ToList();
+                    outList = Finish(s, costItem, cost, fish, rod, bait, wear, extra ? 2 : 1).Select(OutMsg.Of).ToList();
                     Handlers.Flush(s, outList);
                     persist?.Invoke();
                 }
                 try { await push(outList); } catch (Exception e) { Log.Warn("釣りの結果を送れません: " + e.Message); }
             });
         }
-        return new() { rsp };
+        pre.Insert(0, rsp);
+        return pre;
     }
 
+    /// <summary>The rod of FishingReq.fishing_rod_id: an instance ID, or (live client) the weapon ID — then the one worn.</summary>
+    static WeaponSave? FindRod(PlayerSave s, uint id) => id == 0 ? null
+        : s.Weapons.FirstOrDefault(w => w.Instance == id)
+          ?? s.Weapons.Where(w => w.WeaponId == id).OrderByDescending(w => s.Characters.Any(c => c.Appearance.FishingRod == w.Instance)).FirstOrDefault();
+
+    static uint RodMax(WeaponSave w)
+    {
+        var cfg = GameData.Weapons.TryGetValue((int)w.WeaponId, out var c) ? (uint)Math.Max(0, c.Durability) : 0u;
+        var raw = Account.FromB64<WeaponInstance>(w.Raw)?.Durability ?? 0u;
+        return Math.Max(cfg, raw);
+    }
+
+    static uint RodDurability(WeaponSave w) => w.Durability ?? RodMax(w);
+
     /// <summary>The catch: cost taken, fish given, counts for quests / achievements / proficiency.</summary>
-    public static List<IMessage> Finish(PlayerSave s, uint costItem, long cost, M.FishingInfoConfigure? fish)
+    public static List<IMessage> Finish(PlayerSave s, uint costItem, long cost, M.FishingInfoConfigure? fish, WeaponSave? rod = null, uint bait = 0, uint wear = 0, int count = 1)
     {
         var g = new Field.Grants();
         if (s.Items.GetValueOrDefault(costItem) < cost)
             return new() { new FishingResultNotice { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
         Account.Consume(s, costItem, cost, g.Pack);
+        if (bait != 0) Account.Consume(s, bait, 1, g.Pack);
+        if (rod != null && wear > 0)
+        {
+            var d = RodDurability(rod);
+            rod.Durability = d > wear ? d - wear : 0;
+            g.Pack.Add(Account.WeaponDetail(rod));
+            Log.Info($"釣り竿の耐久 {d} → {rod.Durability}{(rod.Durability == 0 ? "（自動釣りは終了）" : "")}");
+        }
         var quests = new List<QuestSave>();
         if (costItem == Energy) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)cost));
         var notice = new FishingResultNotice { Status = StatusCode.Ok };
         var before = s.Life.GetValueOrDefault((int)LifeType.Fishing)?.Proficiency ?? 0;
         if (fish != null)
         {
-            Field.Give(s, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), 1, g);
+            Field.Give(s, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), count, g);
             notice.Items.AddRange(g.Shown);
             quests.AddRange(Account.Progress(s, EAchieveCondition.FishingSuccess1, (uint)fish.ID));
             Log.Info($"釣り結果: {GameData.ItemName(fish.ItemID != 0 ? fish.ItemID : fish.ID)}");
