@@ -10,7 +10,7 @@
 > https://discord.gg/Pfcy4uNEW
 
 ## ダウンロード
-[Releases](../../releases) から `OverFieldOffline_v0.4.8.zip` をダウンロードして展開し、`OverFieldOffline.exe` を実行します。
+[Releases](../../releases) から `OverFieldOffline_v0.4.9.zip` をダウンロードして展開し、`OverFieldOffline.exe` を実行します。
 Windows 10/11 x64 で動き、.NET や Python のインストールは不要です。
 
 ## 使い方（概要）
