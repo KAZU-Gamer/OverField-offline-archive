@@ -288,7 +288,7 @@ public static class Field
     static ItemDetail Shown(ItemCount c)
     {
         // decide by the item's own tag: a module's bytes also parse as a WeaponInstance (field 1 = the id), which sent
-        // modules as broken weapons and the client then never picked the box up (user report 2026-12-05)
+        // modules as broken weapons and the client then never picked the box up (不具合 2026-12-05)
         var tag = (EBagItemTag)GameData.Tag((int)c.Id);
         if (c.Raw != null && tag == EBagItemTag.Weapon && Account.FromB64<WeaponInstance>(c.Raw) is { WeaponId: not 0 } w && w.WeaponId == c.Id)
             return new ItemDetail { ExtraQuality = (uint)Math.Max(0, GameData.Quality((int)c.Id)), MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Weapon, Weapon = w } };
@@ -350,6 +350,26 @@ public static class Field
     }
 
     internal static uint CollectionType(uint id) => CollectionTypes.Value.GetValueOrDefault(id);
+
+    /// <summary>Collection type 8 (crystal) and the item one pick-up gives (103 クリスタル).</summary>
+    public const uint CrystalType = 8, CrystalItem = 103;
+
+    /// <summary>
+    /// Saves of ≤ 2.31 got no 103 for the crystals picked up in this tool: give one per such crystal, once. Crystals
+    /// picked up on the live server (in the recording) are left out: their 103 is already in the recorded bag.
+    /// </summary>
+    public static long MigrateCrystals(PlayerSave s, ICollection<uint> recorded, List<ItemDetail>? changes = null)
+    {
+        if (s.Ext.CrystalsMigrated) return 0;
+        s.Ext.CrystalsMigrated = true;
+        long n = s.Field.Collected.Keys.Count(id => CollectionType(id) == CrystalType && !recorded.Contains(id));
+        if (n > 0)
+        {
+            Account.Grant(s, CrystalItem, n, changes ?? new List<ItemDetail>());
+            Log.Info($"拾ったクリスタル {n} 個分のクリスタル（103）を付与しました（2.31 以前のセーブの補填）");
+        }
+        return n;
+    }
 
     // ------------------------------------------------------------ scene data
     public static void FillScene(PlayerSave s, SceneData d)
@@ -510,8 +530,20 @@ public static class Field
         if (type == 0)
             return new() { new CollectingRsp { Status = StatusCode.CfgNotFound } };
         s.Field.Collected[id] = AutoRewardTypes.Contains(type) ? (int)RewardStatus.Reward : (int)RewardStatus.NotReward;
-        if (GameData.Items.ContainsKey((int)id)) Give(s, id, 1, g);
+        if (type == CrystalType)
+        {
+            // a crystal (type 8) is one クリスタル (item 103, the ability currency): the collectible shares its name and
+            // icon (Item 10800001: TextID / IconID 103) and the 2,501 crystals match the 2,569 the abilities cost. The
+            // collectible stays in the bag (PackNotice), the pick-up shows 103 ×1. ≤ 2.31 gave only the collectible,
+            // so 103 stayed 0 and no ability could be raised (investigation 2026-12-06)
+            if (GameData.Items.ContainsKey((int)id)) Account.Grant(s, id, 1, g.Pack);
+            Give(s, CrystalItem, 1, g);
+        }
+        else if (GameData.Items.ContainsKey((int)id)) Give(s, id, 1, g);
         else g.Shown.Add(Shown(id, 1)); // moon pieces etc. are not bag items; still show the pickup
+        // types rewarded on pick-up (5, 8, 9) have no separate claim: a reward of the type sheet comes now, in
+        // CollectingRsp.items. Only the 8 photo items (type 9) have one (RewardID 101 = 102 ×10); ≤ 2.30 gave none (2.31)
+        if (AutoRewardTypes.Contains(type) && CollectionRewards.Value.TryGetValue(id, out var autoPool)) GivePool(s, autoPool, g);
         var cond = type switch
         {
             1 => EAchieveCondition.CollectFile, 2 => EAchieveCondition.CollectItem, 3 => EAchieveCondition.CollectBook,
@@ -598,7 +630,7 @@ public static class Field
     /// Index of a dungeon's hidden chest (隠し宝箱, DungeonData.isOpenSecretBox): the chest of kind 2, number 01
     /// (2 DDDDD 2 01 / 5 DDDD 2 01). Its pool holds an inscription: 221111201 -> 20002 汎用・治癒 (recording 2026-12-03,
     /// index 0 there), 211107201 -> 20301 射撃型・増傷 (index 4 in 浮き廊 11107). Before 2026-12-05 index 0 was assumed,
-    /// so in 11107 the hidden chest never counted and the HUD said 隠し宝箱が見つかりませんでした (bug report).
+    /// so in 11107 the hidden chest never counted and the HUD said 隠し宝箱が見つかりませんでした (不具合).
     /// null when the dungeon has no such chest.
     /// </summary>
     internal static uint? SecretBoxIndex(uint dungeon)
@@ -705,8 +737,24 @@ public static class Field
         return o;
     });
 
-    internal static bool Locked(PlayerSave s, int itemId) =>
-        FixedChestItems.Value.Contains(itemId) && !s.ObtainedIds.Contains((uint)itemId) && !s.Weapons.Any(w => w.WeaponId == itemId);
+    /// <summary>
+    /// A weapon that must not drop yet. In a 訓練項目・模擬フィールド dungeon (paid chest) the dungeon screen's list decides
+    /// (requested 2026-12-10): only its hidden rows (ManualRewardItems with NeedItems, shown as 「?」 until one of NeedItems,
+    /// the same weapon in any rarity, is obtained) are held back; rows shown from the start and weapons not on the list always
+    /// drop. Elsewhere: the fixed-chest weapons until obtained.
+    /// </summary>
+    internal static bool Locked(PlayerSave s, int itemId)
+    {
+        if (PaidChest(s.DungeonId) is { } pc) return ListHidden(s, pc.ShowRewardID, itemId);
+        return FixedChestItems.Value.Contains(itemId) && !Obtained(s, itemId);
+    }
+
+    static bool Obtained(PlayerSave s, int itemId) => s.ObtainedIds.Contains((uint)itemId) || s.Weapons.Any(w => w.WeaponId == itemId);
+
+    /// <summary>A row of the dungeon screen's list still shown as 「?」: it has NeedItems and none of them was obtained.</summary>
+    internal static bool ListHidden(PlayerSave s, int showReward, int itemId) =>
+        ShowRewards.Value.TryGetValue(showReward, out var rows)
+        && rows.Any(r => r.ItemID == itemId && r.NeedItems.Count > 0 && !r.NeedItems.Any(n => Obtained(s, n)));
 
     /// <summary>
     /// One draw from an item pool: the entries allowed at the player level, without fixed-chest weapons not yet
@@ -731,7 +779,7 @@ public static class Field
     /// </summary>
     internal static bool IsEventItem(int id) => id is > 6000 and < 6100;
 
-    static List<ItemCount> BoxRoll(PlayerSave s, int pool)
+    static List<ItemCount> BoxRoll(PlayerSave s, int pool, bool mission = false)
     {
         var o = new List<ItemCount>();
         if (!GameData.RewardPools.TryGetValue(pool, out var p)) return o;
@@ -741,11 +789,12 @@ public static class Field
             if (!GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) || ip.RewardItemPoolGroup.Count == 0) continue;
             var first = ip.RewardItemPoolGroup[0].ItemID;
             // event items (6001-6099: tickets, medals, 火鍋 ingredients 6027 / 6028 …) only in event fields: the pools of
-            // ordinary chests list them, but no official chest gave one (recordings 2026-12-03; bug report 2026-12-05:
+            // ordinary chests list them, but no official chest gave one (recordings 2026-12-03; 不具合 2026-12-05:
             // 野菜の盛り合わせ from the boss chest of 浮き廊)
             if (IsEventItem(first) && !(s.DungeonId != 0 && EventField.IsEvent(s.DungeonId))) continue;
             var tag = (EBagItemTag)GameData.Tag(first);
             int chance = first is 6027 or 6028 ? 30
+                : mission ? (tag == EBagItemTag.Weapon ? 30 : first is 190 or 191 ? 40 : tag == EBagItemTag.Armor || first == 101 ? 100 : 60)
                 : !field || first == 101 ? 100
                 : tag == EBagItemTag.Armor ? 65
                 : tag == EBagItemTag.Weapon ? 5
@@ -760,6 +809,34 @@ public static class Field
         return o;
     }
 
+    /// <summary>Supply-box pools (10S2NN0, world-level rows) by field S.</summary>
+    static readonly Lazy<Dictionary<int, List<int>>> SupplyPools = new(() =>
+        GameData.WorldLevelPools.Keys.Where(k => k is >= 1010000 and < 1100000 && k / 1000 % 10 == 2 && k % 10 == 0)
+            .GroupBy(k => k / 10000 % 10).ToDictionary(g => g.Key, g => g.OrderBy(x => x).ToList()));
+
+    /// <summary>
+    /// Present box of a mission (中ボスなど, EncounterTreasureBox 300000). Its contents are server-side (no column, no
+    /// recording). Requested 2026-12-09: weapons, modules and materials, better than a supply box. A supply pool of the
+    /// current field at the world level, with higher chances (modules every group, weapon 30 %, materials 60 %, drinks
+    /// 40 %), coins doubled, and at least one module or weapon. Before 2.32: コイン 100 only.
+    /// </summary>
+    internal static List<ItemCount> MissionContents(PlayerSave s)
+    {
+        var pools = SupplyPools.Value;
+        if (pools.Count == 0) return new() { new ItemCount { Id = 101, Num = 100 } };
+        var list = pools.TryGetValue((int)s.SceneId, out var l) ? l : pools[pools.Keys.Min()];
+        var pool = ByWorldLevel(s, list[Random.Shared.Next(list.Count)]);
+        var o = BoxRoll(s, pool, mission: true);
+        foreach (var c in o.Where(c => c.Id == 101)) c.Num *= 2;
+        bool Gear(ItemCount c) => GameData.Tag((int)c.Id) is (int)EBagItemTag.Weapon or (int)EBagItemTag.Armor;
+        for (int i = 0; i < 5 && !o.Any(Gear); i++)
+            if (GameData.RewardPools.TryGetValue(pool, out var p))
+                foreach (var g in p.RewardPoolGroup)
+                    if (GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) && ip.RewardItemPoolGroup.Count > 0
+                        && GameData.Tag(ip.RewardItemPoolGroup[0].ItemID) == (int)EBagItemTag.Armor && DrawOne(s, g.RewardPoolGroupID) is { } x) { o.Add(x); break; }
+        return o.Count > 0 ? o : new() { new ItemCount { Id = 101, Num = 200 } };
+    }
+
     /// <summary>
     /// Chest contents: tutorial / reference chests fixed, otherwise the chest's reward pool (BoxPool). Chests without a
     /// known pool keep the old placeholder: one-time 100 コイン + 5 無償晶石, refreshing 10 コイン.
@@ -772,6 +849,79 @@ public static class Field
         return oneTime
             ? new() { new ItemCount { Id = 101, Num = 100 }, new ItemCount { Id = 102, Num = 5 } }
             : new() { new ItemCount { Id = 101, Num = 10 } };
+    }
+
+    static readonly Lazy<Dictionary<uint, M.DungeonConfigure>> DungeonCfg = new(() =>
+        GameData.LoadTable<M.AllDungeonDatas>("Dungeon").Dungeon.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First()));
+
+    /// <summary>A dungeon whose chest is paid when opened (EConsumptionMode.OpenTreasureConsumption, the 142 training rows).</summary>
+    internal static M.DungeonConfigure? PaidChest(uint dungeon) =>
+        dungeon != 0 && DungeonCfg.Value.TryGetValue(dungeon, out var d) && d.NewConsumptionMode == (int)EConsumptionMode.OpenTreasureConsumption
+            && d.ItemID != 0 && d.ShowRewardID != 0 ? d : null;
+
+    static readonly Lazy<Dictionary<int, List<M.ManualRewardItems>>> ShowRewards = new(() =>
+        GameData.LoadTable<M.AllManualDatas>("Manual").ManualShowReward.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().ManualRewardItems.ToList()));
+
+    /// <summary>
+    /// Contents of a training chest. The pools are server-side; the client only has the list shown on the dungeon screen
+    /// (Manual.ManualShowReward[ShowRewardID]), with a count for some entries (経験値 300 / 200, コイン 1200). Estimate for
+    /// the rest: listed counts as they are; materials by quality (★1 3-5, ★2 1-3, ★3 1 in 2 runs, higher 1 in 4);
+    /// equipment lists (模擬フィールド: modules / weapons): 2 pieces drawn from the list, without the fixed-chest weapons
+    /// not found yet (36 of the lists' weapons; they join the draw once obtained).
+    /// </summary>
+    internal static List<ItemCount> TrainingContents(PlayerSave s, int showReward)
+    {
+        var o = new List<ItemCount>();
+        if (!ShowRewards.Value.TryGetValue(showReward, out var rows)) return o;
+        var gear = new List<int>();
+        foreach (var r in rows)
+        {
+            if (r.ItemID == 0) continue;
+            var tag = GameData.Tag(r.ItemID);
+            // weapons still shown as 「?」 on the dungeon screen do not drop until found (ListHidden, 2026-12-10)
+            if (tag == (int)EBagItemTag.Weapon || tag == (int)EBagItemTag.Armor) { if (!ListHidden(s, showReward, r.ItemID)) gear.Add(r.ItemID); continue; }
+            long n = r.ShowNum > 0 ? r.ShowNum : GameData.Quality(r.ItemID) switch
+            {
+                <= 1 => Random.Shared.Next(3, 6),
+                2 => Random.Shared.Next(1, 4),
+                3 => Random.Shared.Next(2) == 0 ? 1 : 0,
+                _ => Random.Shared.Next(4) == 0 ? 1 : 0,
+            };
+            if (n > 0) o.Add(new ItemCount { Id = (uint)r.ItemID, Num = n });
+        }
+        foreach (var id in gear.OrderBy(_ => Random.Shared.Next()).Take(2)) o.Add(new ItemCount { Id = (uint)id, Num = 1 });
+        return o;
+    }
+
+    static readonly Lazy<HashSet<int>> BossBoxes = new(() =>
+        BoxTables.Value.TreasureBox.Datas.Where(x => x.NewTreasureBoxRewardType == (int)ETreasureBoxRewardType.DungeonBoss).Select(x => x.ID).ToHashSet());
+
+    /// <summary>
+    /// The boss chest of a 異変フィールド: TreasureBox.NewTreasureBoxRewardType 2 (DungeonBoss), one in each of 101 fields
+    /// (21105: 22110501, world 5: 5DDDD301); the 12 event fields have none.
+    /// </summary>
+    internal static bool IsBossChest(uint boxId) => BossBoxes.Value.Contains((int)boxId);
+
+    /// <summary>
+    /// Entering a dungeon closes some chests again (what was left in them goes to the bag):
+    ///   * paid-chest dungeons (訓練項目・模擬フィールド): the chest, every entry;
+    ///   * 異変フィールド (NewMissionType 5): only the boss chest (requested 2026-12-10; the other chests, the fixed
+    ///     map / weapon chest and the hidden chest stay opened, so their one-time contents are not given twice).
+    /// The opened indexes of the dungeon (DungeonSave.Boxes: tasks, hidden chest) are kept.
+    /// </summary>
+    internal static void ResetPaidChests(PlayerSave s, uint dungeon, List<ItemDetail> changes)
+    {
+        bool paid = PaidChest(dungeon) != null;
+        bool field = !paid && DungeonCfg.Value.TryGetValue(dungeon, out var cfg) && cfg.NewMissionType == 5;
+        if (!paid && !field) return;
+        var g = new Grants();
+        foreach (var k in s.Field.Boxes.Keys.Where(k => k.StartsWith($"d:{dungeon}:")).ToList())
+        {
+            if (field && !IsBossChest(s.Field.Boxes[k].BoxId)) continue;
+            foreach (var r in s.Field.Boxes[k].Rewards) Give(s, r, g);
+            s.Field.Boxes.Remove(k);
+        }
+        changes.AddRange(g.Pack);
     }
 
     public static List<IMessage> TreasureBoxOpen(PlayerSave s, TreasureBoxOpenReq req)
@@ -789,6 +939,23 @@ public static class Field
         var now = Commerce.RealNowMs;
         if (b != null && b.NextRefreshMs > 0 && b.NextRefreshMs <= now && b.Rewards.Count == 0) b = null; // refreshed
         var quests = new List<QuestSave>();
+        var paid = new Grants();
+        if (b == null && req.LocType == TreasureBoxLocType.Dungeon && PaidChest(s.DungeonId) is { } pc)
+        {
+            // 訓練項目・模擬フィールド (Dungeon NewConsumptionMode 2 = OpenTreasureConsumption): the chest costs ItemID ×
+            // ItemNum (スタミナ 20 / 30) and holds the ShowRewardID pool; it closes again at the next entry (2.32: the
+            // tool gave the placeholder 101 / 102 for free and kept the chest open for good, 不具合 2026-12-09)
+            Activities.RegenVitality(s, paid.Pack);
+            if (!Account.Consume(s, (uint)pc.ItemID, Math.Max(1, pc.ItemNum), paid.Pack))
+            {
+                Log.Info($"ダンジョン {s.DungeonId} の報酬箱：{GameData.ItemName(pc.ItemID)}が {pc.ItemNum} 足りません");
+                return new() { new TreasureBoxOpenRsp { Status = StatusCode.ItemNotEnough } };
+            }
+            b = new BoxSave { BoxId = boxId != 0 ? boxId : 3001, Opened = true, Rewards = DropRoll.Apply(s, TrainingContents(s, pc.ShowRewardID)) };
+            s.Field.Boxes[key] = b;
+            quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, s.SceneId));
+            Log.Info($"ダンジョン {s.DungeonId} の報酬箱を開封（{GameData.ItemName(pc.ItemID)} ×{pc.ItemNum}）：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
+        }
         if (b == null)
         {
             if (boxId == 0) boxId = (uint)(req.LocType == TreasureBoxLocType.Dungeon ? 3001 : 0);
@@ -817,7 +984,8 @@ public static class Field
             else if (d.MainItem?.Armor != null) d.MainItem.Armor.InstanceId = next++;
             rsp.Items.Add(d);
         }
-        if (stale.Any) return WithPack(rsp, stale, s, quests);
+        stale.Pack.AddRange(paid.Pack);
+        if (stale.Any || stale.Pack.Count > 0) return WithPack(rsp, stale, s, quests);
         var o = new List<IMessage> { rsp };
         if (quests.Count > 0) { var n = new QuestNotice { Status = StatusCode.Ok }; foreach (var q in quests) n.Quests.Add(Account.QuestPb(q)); o.Add(n); }
         return o;
@@ -825,7 +993,7 @@ public static class Field
 
     /// <summary>
     /// Put what is left in opened field / dungeon chests (other than <paramref name="keep"/>) in the bag.
-    /// Bug report 2026-12-05 (「箱を開けたら中身がなかった」): the client may answer a TreasureBoxOpenRsp with a
+    /// 不具合 2026-12-05 (「箱を開けたら中身がなかった」): the client may answer a TreasureBoxOpenRsp with a
     /// TreasureBoxPickupReq naming an EARLIER chest that still held contents (opened #74 at 14:44 -> pickup #126 left from
     /// 13:40; opened #81 at 17:08 -> pickup #74), so the screen showed one chest and the bag got another's. Keeping only
     /// the chest just opened non-empty (and redirecting a pickup to it) makes the shown contents the ones received.
@@ -932,7 +1100,57 @@ public static class Field
     /// Exploration points of a scene: collectibles, landmarks, one-time chests and warp points the player has /
     /// that exist. The live formula is server-side; this counts the same kinds of objects.
     /// </summary>
+    /// <summary>The points of a scene's 世界達成率 (Scene.SceneProgress: progress type -> total; scene 1 = 456).</summary>
+    static readonly Lazy<Dictionary<uint, List<(int Type, int Total)>>> SceneProgress = new(() =>
+        GameData.LoadTable<M.AllSceneDatas>("Scene").SceneProgress.Datas.GroupBy(x => x.ID)
+            .ToDictionary(g => (uint)g.Key, g => g.First().SceneProgressInfo.Where(i => i.Total > 0).Select(i => (i.NewProgressType, i.Total)).ToList()));
+
+    /// <summary>EUISceneProgressType of a collectible kind -> collection type (CollectItem 1 = type 2, Crystal 3 = type 8 ...).</summary>
+    static readonly Dictionary<int, uint> ProgressCollection = new()
+    {
+        [(int)EUISceneProgressType.CollectItem] = 2, [(int)EUISceneProgressType.CollectCrystal] = 8, [(int)EUISceneProgressType.CollectPhoto] = 7,
+        [(int)EUISceneProgressType.CollectData] = 6, [(int)EUISceneProgressType.CollectFile] = 1, [(int)EUISceneProgressType.CollectBook] = 3,
+        [(int)EUISceneProgressType.CollectTape] = 4, [(int)EUISceneProgressType.CollectPortal] = 5, [(int)EUISceneProgressType.CollectionPhotoItem] = 9,
+    };
+
+    /// <summary>
+    /// 世界達成率 of a scene as the game counts it: the kinds of Scene.SceneProgress with their totals (scene 1: landmarks 8,
+    /// scenic spots 4, the eight collectible kinds 417, challenges 12, riddles 15 = 456), each capped at its total. The
+    /// recorded SceneProcessListRsp (scene 1: 273) is such a count. ≤ 2.31 also counted moon pieces, chests and warp points
+    /// (scene 1: over 1,000 points), so the quest 「桜庭の世界達成率 10%」 (100093) stayed open while the game showed 26 %
+    /// (不具合報告 2026-12-09). Scenes not in the table keep the old count.
+    /// </summary>
     public static (int Done, int Total) Exploration(PlayerSave s, uint scene)
+    {
+        if (SceneProgress.Value.TryGetValue(scene, out var kinds) && kinds.Count > 0)
+        {
+            int d = 0, t = 0;
+            foreach (var (type, max) in kinds)
+            {
+                int n = ProgressCollection.TryGetValue(type, out var ct)
+                    ? s.Field.Collected.Keys.Count(id => SceneOfCollection(id) == scene && CollectionType(id) == ct)
+                    : (EUISceneProgressType)type switch
+                    {
+                        EUISceneProgressType.AreaSetting => s.Field.Areas.Values.Count(a => a.SceneId == scene && a.Rewarded),
+                        EUISceneProgressType.ScenicSpot => MissionsDone(s, scene, EMissionType.ScenicSpot),
+                        EUISceneProgressType.NormalBattle => MissionsDone(s, scene, EMissionType.NormalBattle),
+                        EUISceneProgressType.GuideBattle => MissionsDone(s, scene, EMissionType.GuideBattle),
+                        EUISceneProgressType.WeaponBattle => MissionsDone(s, scene, EMissionType.WeaponBattle),
+                        EUISceneProgressType.Challenge => s.Field.Challenges.Count(x => Cleared(x.Value) && SceneOfChallenge(x.Key) == scene),
+                        EUISceneProgressType.Riddle => s.Field.Riddles.Count(x => Cleared(x.Value) && SceneOfRiddle(x.Key) == scene),
+                        _ => 0,
+                    };
+                d += Math.Min(n, max); t += max;
+            }
+            return (d, t);
+        }
+        return OldExploration(s, scene);
+    }
+
+    static int MissionsDone(PlayerSave s, uint scene, EMissionType type) =>
+        s.Field.Missions.Count(x => x.Value.Type == (int)type && x.Value.FinishTimes > 0 && x.Key / 1000 == scene);
+
+    static (int Done, int Total) OldExploration(PlayerSave s, uint scene)
     {
         int done = 0, total = 0;
         foreach (var id in CollectionTypes.Value.Keys.Where(id => SceneOfCollection(id) == scene)) { total++; if (s.Field.Collected.ContainsKey(id)) done++; }
@@ -966,10 +1184,27 @@ public static class Field
 
     static Pb.ManualFlag FlagPb(uint id, int status) => new() { FlagId = id, Status = (RewardStatus)status };
 
+    /// <summary>Warp points of dungeons (Flag.FlagGroupInfo NewMissionType 5 異変フィールド / 7 訓練): flag -> first dungeon.</summary>
+    static readonly Lazy<Dictionary<uint, (int Type, uint Dungeon)>> FlagDungeons = new(() =>
+        GameData.LoadTable<M.AllFlagDatas>("Flag").Flag.Datas
+            .Select(f => (f.ID, g: f.FlagGroupInfo.FirstOrDefault(g => g.NewMissionType is 5 or 7 && g.RelationID != 0)))
+            .Where(x => x.g != null).GroupBy(x => x.ID).ToDictionary(x => (uint)x.Key, x => (x.First().g!.NewMissionType, (uint)x.First().g!.RelationID)));
+
+    /// <summary>
+    /// The 訓練項目 > フィールド調査 list reads dungeonTaskFinishNum of each dungeon warp point (recordings 2026-12-02/03:
+    /// 4 for a fully done 異変フィールド, 0 for the training rows). Before 2.32 it was left out, so a cleared field showed
+    /// as not done in the list while its entry window said done (不具合 2026-12-10).
+    /// </summary>
     public static List<IMessage> ManualList(PlayerSave s)
     {
         var rsp = new ManualListRsp { Status = StatusCode.Ok };
-        foreach (var (id, st) in s.Field.Flags.OrderBy(x => x.Key)) rsp.Flags.Add(FlagPb(id, st));
+        foreach (var (id, st) in s.Field.Flags.OrderBy(x => x.Key))
+        {
+            var f = FlagPb(id, st);
+            if (FlagDungeons.Value.TryGetValue(id, out var fd))
+                f.DungeonTaskFinishNum = fd.Type == 5 && s.Field.Dungeons.TryGetValue(fd.Dungeon, out var d) ? Dungeons.TasksDone(fd.Dungeon, d) : 0;
+            rsp.Flags.Add(f);
+        }
         return new() { rsp };
     }
 
@@ -1096,7 +1331,7 @@ public static class Field
         };
         // only the gathered type, like the live server: the client (GatheringSystem.OnGatheringCallback) plays
         // GatheringVoice(gatherType, gatherNum) for every entry of this list, so listing all six types made a rock or
-        // wood gather also play the voices of the other tools (the サンプル瓶 line of type 4, user report 2026-12-05)
+        // wood gather also play the voices of the other tools (the サンプル瓶 line of type 4, 不具合 2026-12-05)
         rsp.SceneGatherLimit.GatherLimits.Add(gl.Clone());
         // the live GatherRsp shows the gathered count without tempPackIndex (the PackNotice carries the slot)
         foreach (var d in g.Shown)

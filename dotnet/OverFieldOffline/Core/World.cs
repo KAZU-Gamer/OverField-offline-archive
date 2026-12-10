@@ -111,7 +111,7 @@ public static class World
                 quests.AddRange(Account.Progress(s, EAchieveCondition.FinishMission, id));
                 if (FlagsByRelation.Value.TryGetValue(id, out var fl)) foreach (var f in fl) RemoveFlag(s, f);
                 if (req.MissionType != EMissionType.ScenicSpot)
-                    rsp.DynamicTreasureBoxBaseInfo = Field.NewDynamicBox(s, MissionBoxId, MissionBoxContents());
+                    rsp.DynamicTreasureBoxBaseInfo = Field.NewDynamicBox(s, MissionBoxId, Field.MissionContents(s));
                 Log.Info($"任務 {id}（{req.MissionType}）を初めて達成");
             }
         }
@@ -121,11 +121,6 @@ public static class World
         return Field.WithPack(rsp, g, s, quests);
     }
 
-    /// <summary>
-    /// The contents of the mission box are not in the client tables (server-side config); a small coin reward
-    /// stands in so the box is never empty (estimate, like of-ps's normal box).
-    /// </summary>
-    static List<ItemCount> MissionBoxContents() => new() { new ItemCount { Id = 101, Num = 100 } };
 
     // ------------------------------------------------------------ encounter battles
     public static List<IMessage> EncounterInfo(PlayerSave s, BattleEncounterInfoReq req)
@@ -160,6 +155,7 @@ public static class World
         var paid = new List<ItemDetail>();
         if (!EventField.PayTicket(s, req.DungeonId, paid)) return new() { new DungeonEnterRsp { Status = StatusCode.ItemNotEnough } };
         if (!s.Field.Dungeons.TryGetValue(req.DungeonId, out var d)) s.Field.Dungeons[req.DungeonId] = d = new DungeonSave();
+        Field.ResetPaidChests(s, req.DungeonId, paid); // 訓練項目: the chest / 異変フィールド: the boss chest closes again at every entry (2.32)
         d.Enter++;
         d.LastEnterMs = Commerce.RealNowMs;
         d.OperateStartMs = 0; d.LastConsumeMs = 0; d.AccumMs = 0;
@@ -280,7 +276,7 @@ public static class World
         foreach (var i in food.CookFoodItems) Need(i.FoodItemID, i.FoodItemCount);
         Life.DailyRefill(s); // energy (11) is tracked since 2.11: a new account starts with the daily 600
         if (needs.TryGetValue(Energy, out var en) && s.Items.GetValueOrDefault(Energy) < en) return new() { Rsp(StatusCode.EnergyNotEnough) };
-        if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return new() { Rsp(StatusCode.ItemNotEnough) };
+        if (needs.Any(n => Account.Payable(s, n.Key) < n.Value)) return new() { Rsp(StatusCode.ItemNotEnough) };
         // 料理スキル（ユーザー指定 2026-12-07）: 料理の達人＝成功率、加工の達人＝食材（ページ 1）の成功率、焚き火の達人＝バーベキュー台（道具 2）の
         // 成功率、節約家＝材料を使わない確率、幸運児＝もう 1 つできる確率。食いしん坊（効果時間）はクライアントが付けるバフなので扱わない
         float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, 1, e).P1;
@@ -381,8 +377,16 @@ public static class World
         return new() { new SetArchiveInfoRsp { Status = StatusCode.Ok, Key = req.Key, Value = req.Value } };
     }
 
+    /// <summary>
+    /// Guide pictures reported as already shown (the client skips a guide whose key has a value). 不完全空间引导一 is shown
+    /// when quest 102141 unlocks 深淵フィールド: a picture with a fixed ring where 訓練項目 should be. Here the ring falls on
+    /// another HUD button (the pet button) and the guide cannot be passed (不具合 2026-12-10). The pages 二–五 still
+    /// appear when 訓練項目 is opened (UIManualSystem).
+    /// </summary>
+    static readonly HashSet<string> SkippedGuides = new() { "引导图片_引导界面-不完全空间引导一" };
+
     public static List<IMessage> GetArchive(PlayerSave s, GetArchiveInfoReq req) =>
-        new() { new GetArchiveInfoRsp { Status = StatusCode.Ok, Value = s.Archive.GetValueOrDefault(req.Key) ?? "" } }; // the live server sends the value only
+        new() { new GetArchiveInfoRsp { Status = StatusCode.Ok, Value = s.Archive.GetValueOrDefault(req.Key) ?? (SkippedGuides.Contains(req.Key) ? "已显示" : "") } }; // the live server sends the value only
 
     // ------------------------------------------------------------ supply box
     /// <summary>

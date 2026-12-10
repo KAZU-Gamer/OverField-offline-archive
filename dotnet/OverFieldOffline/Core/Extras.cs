@@ -238,7 +238,7 @@ public static class Extras
         foreach (var (i, n) in r.Needs) Need(i, n);
         Life.DailyRefill(s);
         if (needs.TryGetValue(11, out var en) && s.Items.GetValueOrDefault(11u) < en) return (StatusCode.EnergyNotEnough, res, g, quests);
-        if (needs.Any(n => s.Items.GetValueOrDefault(n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
+        if (needs.Any(n => Account.Payable(s, n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
         // 生産スキル（ユーザー指定 2026-12-07: 習得したスキルの効果が実際に出る）: 成功率・加工の成功率・材料の節約・材料の返却・エネルギーの回復
         var fx = SkillKinds[life];
         float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, life, e).P1;
@@ -369,6 +369,18 @@ public static class Extras
                 Account.Consume(s, q.ItemId, num, used);
                 Field.Give(s, 10, (long)item.RelateID * num, g);
                 break;
+            case EBagItemTag.MoonCard:     // マンスリーパス(1日): RelateID days each
+            case EBagItemTag.MonthlyCard:  // アクティベートカード: 30 days each
+            {
+                var days = (tag == EBagItemTag.MonthlyCard ? Core.Activities.MoonCardDays : Math.Max(1, item.RelateID)) * (long)num;
+                var st = Core.Activities.UseMoonCard(s, days); // at most 180 days left
+                if (st != StatusCode.Ok) return new() { new ItemUseRsp { Status = st } };
+                Account.Consume(s, q.ItemId, num, used);
+                var o = new List<IMessage> { new ItemUseRsp { Status = StatusCode.Ok } };
+                var pn = new PackNotice { Status = StatusCode.Ok }; pn.Items.AddRange(used); o.Add(pn);
+                o.AddRange(Core.Activities.LoginNotices(s));
+                return o;
+            }
             case EBagItemTag.Energy:
                 Account.Consume(s, q.ItemId, num, used);
                 Field.Give(s, 11, (long)item.RelateID * num, g);
@@ -505,6 +517,37 @@ public static class Extras
         rsp.Items.AddRange(g.Shown);
         rsp.RewardedIndexLst.AddRange(c.RewardedIndex.OrderBy(x => x));
         return Field.WithPack(rsp, g, s);
+    }
+
+    /// <summary>
+    /// The paid rewards of a character's achievements (CharacterAchieveReward rows with NewRewardPriceType 1, 8 per
+    /// character). Unlocked once per character for the price of its shop (EShopType_CharacterBP 7, shop 1000000 + the
+    /// character: grid 1, 有償晶石 108 ×500, BuyMaxCount 1, all 36 characters). Before 2.32 the request was not handled
+    /// (generic OK) and the paid rewards could never be taken.
+    /// </summary>
+    public const uint CharBpShopBase = 1000000;
+
+    public static List<IMessage> CharPaymentUnlock(PlayerSave s, GetCharacterAchievementUnlockPaymentReq q)
+    {
+        GetCharacterAchievementUnlockPaymentRsp R(StatusCode st) => new() { Status = st, CharacterId = q.CharacterId, IsUnlock = CharAch(s.Ext, q.CharacterId).Payment };
+        if (!s.Characters.Any(c => c.Id == q.CharacterId)) return new() { R(StatusCode.BadReq) };
+        if (CharAch(s.Ext, q.CharacterId).Payment) return new() { R(StatusCode.Ok) };
+        var o = Commerce.ShopBuy(s, new ShopBuyReq { ShopId = CharBpShopBase + q.CharacterId, GridId = 1, BuyTimes = 1 });
+        if (o[0] is not ShopBuyRsp { Status: StatusCode.Ok } b) return new() { R(o[0] is ShopBuyRsp f ? f.Status : StatusCode.Fail) };
+        var rsp = R(StatusCode.Ok); // ShopBuy marked the character (OnCharBpBought)
+        var pack = o.OfType<PackNotice>().FirstOrDefault();
+        if (pack != null) rsp.UpdateItem.AddRange(pack.Items);
+        var res = new List<IMessage> { rsp };
+        if (pack != null) res.Add(pack);
+        return res;
+    }
+
+    /// <summary>A character's paid-reward shop was bought (through the unlock request or ShopBuyReq).</summary>
+    internal static void OnCharBpBought(PlayerSave s, uint shopId)
+    {
+        var ch = shopId - CharBpShopBase;
+        CharAch(s.Ext, ch).Payment = true;
+        Log.Info($"{GameData.ItemName((int)ch)} のキャラ実績の有償報酬を解放");
     }
 
     // ------------------------------------------------------------ 図鑑 posters
@@ -681,6 +724,9 @@ public static class Extras
         var x = Ensure(store);
         switch (name)
         {
+            case nameof(ActivityTurntableDataNotice):
+                try { return Core.Activities.TurnNotice(store.Save); } // ガチャマシン (2.31)
+                catch (Exception e) { Log.Warn($"ガチャマシンの通知を省略: {e.Message}"); return null; }
             case nameof(BlessTreeNotice):
                 return Bless.Notice(store.Save);
             case nameof(ActivitySignInDataNotice):
@@ -1025,8 +1071,15 @@ public static class Extras
     {
         var x = s.Ext;
         if (!s.Outfits.Contains(q.OutfitId) || !x.Colorant.TryGetValue(q.OutfitId, out var colorant)) return new() { new OutfitDyeRsp { Status = StatusCode.BadReq, OutfitId = q.OutfitId } };
+        // a scheme slot listed but not bought (OutfitDyeUnlockIndexReq) cannot be dyed (2.31)
+        if (!DyeSlotOpen(s, q.OutfitId, q.SchemeIndex)) return new() { new OutfitDyeRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock, OutfitId = q.OutfitId } };
+        bool specify = q.SpecifyColor is { } sc0 && (sc0.Red | sc0.Green | sc0.Blue) != 0;
+        var (cItem, cNum) = GameData.ConfigItem("Fashion_Customize_Color_Price", Account.FreeCrystal, 100);
+        if (specify && Account.Payable(s, cItem) < cNum) return new() { new OutfitDyeRsp { Status = StatusCode.ItemNotEnough, OutfitId = q.OutfitId } };
         var used = new List<ItemDetail>();
         if (!Account.Consume(s, colorant, 1, used)) return new() { new OutfitDyeRsp { Status = StatusCode.ItemNotEnough, OutfitId = q.OutfitId } };
+        // 色の指定: Fashion_Customize_Color_Price (102 ×100; 有償晶石で不足分を払える) besides the colourant (2.31)
+        if (specify) Account.Pay(s, cItem, cNum, used);
         // pos 0 is a part like the others (the live outfits carry colours of pos 0..6, 0 the most). ≤ 2.27 took 0 for
         // "not given" and used addRateColorIndex (another field) instead: dyeing part A (pos 0) coloured another part
         // (pos 3) and A went back (investigation 2026-12-06).
@@ -1078,6 +1131,7 @@ public static class Extras
             Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色結果を破棄");
             return new() { new OutFitDyeSaveRsp { Status = StatusCode.Ok } };
         }
+        if (!DyeSlotOpen(s, q.OutfitId, q.SchemeIndex)) return new() { new OutFitDyeSaveRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock, SchemeIndex = q.SchemeIndex } };
         if (!x.Dyes.TryGetValue(key, out var l)) x.Dyes[key] = l = new();
         l.RemoveAll(y => y.Pos == c.Pos);
         l.Add(c);
@@ -1087,7 +1141,7 @@ public static class Extras
         Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色を保存");
         var o = new List<IMessage> { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
         // the character in the scene shows the new colour only through UPDATE_FASHION (the live server pushes it on
-        // every change of the look; without it the saved colour did not appear, user report 2026-12-05)
+        // every change of the look; without it the saved colour did not appear, 不具合 2026-12-05)
         if (name != null && Account.Wears(s, q.OutfitId)) o.Add(Account.FashionNoticeOf(s, name));
         return o;
     }
@@ -1098,6 +1152,44 @@ public static class Extras
 
     public static IEnumerable<uint> DyeSchemes(PlayerSave s, uint outfit) =>
         s.Ext.Dyes.Keys.Where(k => k.StartsWith(outfit + ":")).Select(k => uint.Parse(k[(k.IndexOf(':') + 1)..]));
+
+    // ------------------------------------------------------------ dye slots (染色スロット, 2.31)
+    public static uint DyeSlotMax => (uint)Math.Max(1, GameData.ConfigInt("Fashion_ColoringPlan_Count", 5));
+
+    /// <summary>Slots listed for an outfit: 1 + duplicates (max 5); slots dyed or bought earlier are kept.</summary>
+    public static uint DyeSlotCount(PlayerSave s, uint outfit)
+    {
+        uint n = Math.Max(1u, s.Ext.DyeSlots.GetValueOrDefault(outfit, 1u));
+        foreach (var i in DyeSchemes(s, outfit)) n = Math.Max(n, i + 1);
+        if (s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open) && open.Count > 0) n = Math.Max(n, open.Max() + 1);
+        return n;
+    }
+
+    public static bool DyeSlotOpen(PlayerSave s, uint outfit, uint idx) =>
+        idx == 0 || (s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open) && open.Contains(idx)) || DyeSchemes(s, outfit).Contains(idx);
+
+    /// <summary>A duplicate outfit: one more slot (locked) up to the maximum.</summary>
+    public static void AddDyeSlot(PlayerSave s, uint outfit)
+    {
+        var n = DyeSlotCount(s, outfit);
+        if (n < DyeSlotMax) s.Ext.DyeSlots[outfit] = n + 1;
+    }
+
+    /// <summary>OutfitDyeUnlockIndexReq: buy a listed, locked slot (Fashion_ColoringPlan_Price, 102 ×100).</summary>
+    public static List<IMessage> DyeUnlockIndex(PlayerSave s, OutfitDyeUnlockIndexReq q)
+    {
+        if (!s.Outfits.Contains(q.OutfitId) || q.Index >= DyeSlotCount(s, q.OutfitId))
+            return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock } };
+        if (DyeSlotOpen(s, q.OutfitId, q.Index)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexHasUnlocked } };
+        var (item, num) = GameData.ConfigItem("Fashion_ColoringPlan_Price", 102, 100);
+        var g = new Field.Grants();
+        if (!Account.Pay(s, item, num, g.Pack)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.ItemNotEnough } };
+        if (!s.Ext.DyeSlotOpen.TryGetValue(q.OutfitId, out var open)) s.Ext.DyeSlotOpen[q.OutfitId] = open = new();
+        open.Add(q.Index);
+        g.Pack.Add(Account.OutfitDetail(q.OutfitId, s));
+        Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色スロット {q.Index} を解放（{GameData.ItemName((int)item)}×{num}）");
+        return Field.WithPack(new OutfitDyeUnlockIndexRsp { Status = StatusCode.Ok }, g, s);
+    }
 }
 
 // ------------------------------------------------------------ save types
@@ -1122,6 +1214,9 @@ public sealed class ExtraSave
     public Dictionary<uint, ExploreSave> Explores { get; set; } = new();
     public Dictionary<uint, SchemeSave> Schemes { get; set; } = new();
     public Dictionary<uint, PlacedSave> Placed { get; set; } = new();
+    /// <summary>Dye slots listed per outfit (1 + duplicates, 2.31) and the slots bought (besides 0).</summary>
+    public Dictionary<uint, uint> DyeSlots { get; set; } = new();
+    public Dictionary<uint, HashSet<uint>> DyeSlotOpen { get; set; } = new();
     public List<CampFireSave> CampFires { get; set; } = new();
     public uint NextCampFire { get; set; }
     /// <summary>Saved dye colours: "outfit:scheme" -> colours by part.</summary>
@@ -1154,6 +1249,22 @@ public sealed class ExtraSave
     public bool BadgeLogImported { get; set; }
     /// <summary>探索バッグ: what was picked up in the field and not brought back yet.</summary>
     public List<TempSlot> Temp { get; set; } = new();
+    /// <summary>2.31 (Activities.cs): stamina recovery / purchases, month card, packs, ガチャマシン, level rewards, renames.</summary>
+    public long VitalityTime { get; set; }
+    public string VitalityBuyDay { get; set; } = "";
+    public uint VitalityBuyNum { get; set; }
+    public long MonthCardOverdue { get; set; }
+    public string MonthCardRewardDay { get; set; } = "";
+    public uint MonthCardRewardDays { get; set; }
+    public Dictionary<uint, GiftSave> Gifts { get; set; } = new();
+    public Dictionary<uint, TurntableSave> Turntables { get; set; } = new();
+    public HashSet<uint> RewardLevels { get; set; } = new();
+    public bool LevelRewardsMigrated { get; set; }
+    /// <summary>The 103 of the crystals picked up before 2.32 was given (Field.MigrateCrystals).</summary>
+    public bool CrystalsMigrated { get; set; }
+    /// <summary>The recruitment pulls of v0.4.9 and before were made up for (Commerce.MigrateGachaDuplicates).</summary>
+    public bool GachaDupMigrated { get; set; }
+    public bool NamedOnce { get; set; }
     [JsonIgnore] public Dictionary<uint, uint> Colorant { get; set; } = new();
     [JsonIgnore] public Dictionary<string, ColorSave> PendingDye { get; set; } = new();
 }

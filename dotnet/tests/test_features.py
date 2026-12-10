@@ -180,7 +180,10 @@ try:
     print("outfit tiers", tiers, "dye", dye)
     check("衣装ガチャ: 10 連 60 回で 600 品", len(got) == 600, len(got))
     check("衣装ガチャ: 染色剤はおよそ 9 %（600 回で 25〜90 個）", 25 <= dye <= 90, (dye, tiers))
-    check("衣装ガチャ: 家具およそ 50 %・紫およそ 35 %・金と衣装で 6 %", 250 <= tiers.get(2, 0) <= 350 and 160 <= tiers.get(3, 0) <= 260 and 12 <= tiers.get(4, 0) <= 70, tiers)
+    # 金と衣装：基礎 6 % ＋ 10 連ごとに衣装 1 着の保証（2.31、募集説明）→ 60 回で衣装は 60 以上
+    check("衣装ガチャ: 家具およそ 50 %・紫およそ 35 %・金と衣装は 6 % ＋ 10 連ごとの衣装保証", 240 <= tiers.get(2, 0) <= 350 and 150 <= tiers.get(3, 0) <= 260 and 60 <= tiers.get(4, 0) <= 115, tiers)
+    outfits = [i for i, _ in got if 4000000 <= i < 5000000]
+    check("衣装ガチャ: 10 連ごとに衣装が 1 着以上（60 回で 60 以上）", len(outfits) >= 60, len(outfits))
     c.close()
 finally:
     p.kill(); p.wait()

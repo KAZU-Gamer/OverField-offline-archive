@@ -44,6 +44,16 @@ public static class Handlers
         ["FriendReq"] = FriendList,
         ["GetCharacterAchievementListReq"] = CharacterAchievementList,
         ["OptionalUpPoolItemReq"] = Gen((s, p, r) => Commerce.OptionalUpPoolItem(s.Save, (OptionalUpPoolItemReq)r).Select(OutMsg.Of).ToList()),
+        ["GachaFullPickReq"] = Gen((s, p, r) => Out(Activities.GachaFullPick(s.Save, (GachaFullPickReq)r))),
+        // 2.31 (Activities.cs): スタミナ、マンスリーパス、パック、ガチャマシン、プレイヤーレベル報酬、染色枠の解放
+        ["PlayerVitalityReq"] = Gen((s, p, r) => Out(Activities.VitalityInfo(s.Save))),
+        ["PlayerVitalityBuyReq"] = Gen((s, p, r) => Out(Activities.VitalityBuy(s.Save))),
+        ["MonthCardRewardReq"] = Gen((s, p, r) => Out(Activities.MonthCardReward(s.Save))),
+        ["ActivityGiftRewardReq"] = Gen((s, p, r) => Out(Activities.GiftReward(s.Save, (ActivityGiftRewardReq)r))),
+        ["ActivityTurntableDrawReq"] = Gen((s, p, r) => Out(Activities.TurnDraw(s.Save, (ActivityTurntableDrawReq)r))),
+        ["ActivityTurntableRecordReq"] = Gen((s, p, r) => Out(Activities.TurnRecord(s.Save, (ActivityTurntableRecordReq)r))),
+        ["PlayerLevelRewardReq"] = Gen((s, p, r) => Out(Activities.LevelReward(s.Save, (PlayerLevelRewardReq)r))),
+        ["OutfitDyeUnlockIndexReq"] = Gen((s, p, r) => Out(Extras.DyeUnlockIndex(s.Save, (OutfitDyeUnlockIndexReq)r))),
         ["GachaRecordReq"] = Gen((s, p, r) => Out(Commerce.GachaRecord(s.Save, (GachaRecordReq)r))),
         ["ShopInfoReq"] = Gen((s, p, r) => Out(Commerce.ShopInfo(s.Save, ((ShopInfoReq)r).ShopId))),
         ["ShopBuyReq"] = Gen((s, p, r) => Out(Commerce.ShopBuy(s.Save, (ShopBuyReq)r))),
@@ -51,7 +61,20 @@ public static class Handlers
         {
             var o = Commerce.CreatePayOrder(s.Save, (CreatePayOrderReq)r);
             var ok = o.OfType<CreatePayOrderRsp>().FirstOrDefault()?.Status == StatusCode.Ok;
-            return Out(ok ? o.Concat(BattlePass.OnPurchased(s.Cfg, s.Save, ((CreatePayOrderReq)r).ShopId)) : o);
+            if (!ok) return Out(o);
+            var shop = ((CreatePayOrderReq)r).ShopId;
+            var extra = new List<IMessage>();
+            // マンスリーパス (item 118) bought: activated at once, 30 days a card (UIStaticText「マンスリーパス」についての説明)
+            var cards = s.Save.Items.GetValueOrDefault(Activities.MoonCardItem);
+            if (cards > 0 && Activities.UseMoonCard(s.Save, Activities.MoonCardDays * cards) == StatusCode.Ok)
+            {
+                var used = new List<ItemDetail>();
+                Account.Consume(s.Save, Activities.MoonCardItem, cards, used);
+                var pn = new PackNotice { Status = StatusCode.Ok }; pn.Items.AddRange(used); extra.Add(pn);
+                extra.AddRange(Activities.LoginNotices(s.Save));
+            }
+            extra.AddRange(Activities.OnPurchased(s.Save, shop));
+            return Out(o.Concat(BattlePass.OnPurchased(s.Cfg, s.Save, shop)).Concat(extra));
         }),
         ["GetActivityBattlePassLevelRewardReq"] = Gen((s, p, r) => Out(BattlePass.LevelReward(s.Cfg, s.Save, (GetActivityBattlePassLevelRewardReq)r))),
         ["ActivityBattlePassBuyExpReq"] = Gen((s, p, r) => Out(BattlePass.BuyExp(s.Cfg, s.Save, (ActivityBattlePassBuyExpReq)r))),
@@ -196,6 +219,7 @@ public static class Handlers
         ["DoLikesReq"] = Gen((s, p, r) => Out(Garden.DoLikes(s.Save))),
         ["GetCharacterAchievementBadgeAwardReq"] = Gen((s, p, r) => Out(Extras.CharBadgeAward(s.Save, (GetCharacterAchievementBadgeAwardReq)r))),
         ["GetCharacterAchievementAwardReq"] = Gen((s, p, r) => Out(Extras.CharAward(s.Save, (GetCharacterAchievementAwardReq)r))),
+        ["GetCharacterAchievementUnlockPaymentReq"] = Gen((s, p, r) => Out(Extras.CharPaymentUnlock(s.Save, (GetCharacterAchievementUnlockPaymentReq)r))),
         ["PosterIllustrationRewardReq"] = Gen((s, p, r) => Out(Extras.PosterReward(s.Save, (PosterIllustrationRewardReq)r))),
         ["WorldLevelAchieveListReq"] = Gen((s, p, r) => Out(Extras.WorldLevelList(s.Save))),
         ["UnlockWorldLevelReq"] = Gen((s, p, r) => Out(Extras.UnlockWorldLevel(s.Save, (UnlockWorldLevelReq)r))),
@@ -245,7 +269,12 @@ public static class Handlers
         lock (s.Save) // delayed pushes (fishing results) and the GUI change the save from other threads
         {
             Extras.Ensure(s.Store); // the recorded starting state of the 2.19 features, once
+            // スタミナ: 1 per 600 s also while playing (2.31 regenerated only at log-in and on the stamina screen,
+            // 不具合 2026-12-09). Sent before the response, which may itself change item 10 afterwards.
+            var regen = new List<ItemDetail>();
+            if (s.InGame) Activities.RegenVitality(s.Save, regen);
             var o = h(s, p, r);
+            if (o != null && regen.Count > 0) { var n = new PackNotice { Status = StatusCode.Ok }; n.Items.AddRange(regen); o.Insert(0, OutMsg.Of(n)); }
             if (o != null) Flush(s.Save, o);
             s.Store.Persist();
             return o;
@@ -458,6 +487,7 @@ public static class Handlers
     {
         var rsp = FromReplay<PlayerMainDataRsp>(s);
         var sv = s.Save;
+        s.InGame = true;
         bool generated = !s.Store.ReplayOnly;
         if (generated)
         {
@@ -465,12 +495,17 @@ public static class Handlers
             Life.DailyRefill(sv); // a new character starts with 0 energy otherwise
             Account.FillToolSlots(sv); // tools bought earlier but never put on the characters
             sv.PendingPack.Clear(); // the main data below carries the items
+            sv.PendingNotices.RemoveAll(n => n is CharacterAppearanceUpdateNotice); // and the tools put on (FillToolSlots)
             Field.RecoverDynamicBoxes(sv); // battle rewards left in boxes of an earlier session
             Achievements.Refresh(sv); // level / star / owned-item achievements reached elsewhere
             Account.RecheckQuests(sv); // quests stuck with their conditions met (プロローグ05, 2.28)
             Growth.MigratePosters(sv);
             Account.MigrateUnlockItems(sv);
             Extras.OnLogin(s.Store); // log-in days of the log-in bonuses, daily rewards reset
+            Safe(() => Activities.OnLogin(sv));
+        Safe(() => Account.GrantDefaultOrnaments(sv)); // スタミナの回復、パックのログイン日数 (2.31)
+            Safe(() => Field.MigrateCrystals(sv, s.Store.HasCapture ? CaptureSeed.RecordedCollected(s.Store.Replay) : new HashSet<uint>())); // 拾ったクリスタルの 103 (2.32)
+            Safe(() => Commerce.MigrateGachaDuplicates(sv, s.Store.HasCapture ? CaptureSeed.RecordedOwned(s.Store.Replay) : new HashSet<uint>())); // v0.4.9 以前の募集の補填 (2.32)
             BattlePass.OnLogin(sv); // 通行証: the client takes the pass of the clock given at login; missions count there only
             if (WishQuests.Refresh(sv)) sv.PendingQuests.RemoveWhere(WishQuests.IsWish); // 祈願クエスト（日課）: the main data below carries them
             s.Store.Persist();
@@ -507,6 +542,7 @@ public static class Handlers
             rsp.SpOpenStatus = true;
             rsp.PlacedCharacters.Clear();
             rsp.PlacedCharacters.AddRange(sv.Ext.Placed.Keys);
+            Safe(() => Activities.FillMainData(sv, rsp)); // マンスリーパスの期限、受け取ったレベル報酬
         }
         rsp.PlayerName = NameOf(s, rsp.PlayerName);
         if (sv.Sign != null) rsp.Sign = sv.Sign;
@@ -523,11 +559,20 @@ public static class Handlers
             pack.Items.AddRange(sv.Ext.Temp.OrderBy(t => t.Index).Select(Laplace.TempDetail)); // still in the field
             outList.Add(OutMsg.Of(pack));
             outList.AddRange(Profile.LoginNotices(s.Store)); // ShopInitNotice, expressions, actions, bless trees, events
+            Safe(() => outList.AddRange(Activities.LoginNotices(sv).Select(OutMsg.Of).ToList())); // マンスリーパスの毎日の報酬
+            Safe(() => outList.Add(OutMsg.Of(Activities.GiftNotice(sv)))); // パック (ActivityGift)
+            s.Store.Persist();
             outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, rsp.PlayerName)));
             outList.Add(OutMsg.Of(BattlePass.InfoNotice(s.Cfg, sv)));
         }
         else outList.AddRange(Followups(s, "PlayerMainDataReq", "PlayerMainDataRsp"));
         return outList;
+    }
+
+    /// <summary>A part of the log-in that must not take the whole main data down (2.31 features).</summary>
+    static void Safe(Action a)
+    {
+        try { a(); } catch (Exception e) { Log.Warn($"ログイン時の処理を省略: {e.Message}"); }
     }
 
     static List<OutMsg>? Ping(GateSession s, Packet p, IMessage r)
@@ -549,10 +594,15 @@ public static class Handlers
     static List<OutMsg>? ChangeName(GateSession s, Packet p, IMessage r)
     {
         var req = (ChangeNickNameReq)r;
+        var paid = new List<ItemDetail>();
+        var st = Activities.PayRename(s.Save, paid); // Player_NameChange_CostCurrency (102:10) from the second name on
+        if (st != StatusCode.Ok) return Out(new ChangeNickNameRsp { Status = st, NickName = s.Save.Name ?? "" });
         s.Save.Name = req.NickName;
         if (!string.IsNullOrEmpty(req.Birthday)) s.Save.Birthday = req.Birthday;
         s.Store.Persist();
-        return Out(new ChangeNickNameRsp { Status = StatusCode.Ok, NickName = req.NickName });
+        var o = Out(new ChangeNickNameRsp { Status = StatusCode.Ok, NickName = req.NickName });
+        if (paid.Count > 0) { var pn = new PackNotice { Status = StatusCode.Ok }; pn.Items.AddRange(paid); o.Add(OutMsg.Of(pn)); }
+        return o;
     }
 
     static List<OutMsg>? ChangeSign(GateSession s, Packet p, IMessage r)
@@ -752,7 +802,21 @@ public static class Handlers
     {
         var got = new List<ItemDetail>();
         Account.EnsureInitialized(sv);
+        bool chara = GameData.Characters.ContainsKey((int)itemId);
+        if (chara && !GameData.ReleasedCharacter((int)itemId))
+        {
+            // 7 characters of the table never came out (no banner, several without a model): the game cannot show them
+            Log.Warn($"{GameData.ItemName((int)itemId)} ({itemId}) はゲームで未実装のキャラのため付与しません");
+            return new();
+        }
+        bool owned = chara && sv.Characters.Any(c => c.Id == itemId);
+        Account.Conversions.Clear();
         Account.Grant(sv, itemId, count, got);
+        if (chara && (owned || count > 1) && Account.Conversions.Count > 0)
+            // a character already owned: the same as a duplicate from the gacha (昇進証明書 ×3 + 星屑, at ★5 星屑 only)
+            Log.Info($"{GameData.ItemName((int)itemId)} は所持済みのため変換: " +
+                string.Join("、", Account.Conversions.GroupBy(x => x.ItemId).Select(g => $"{GameData.ItemName((int)g.Key)}×{g.Sum(x => x.BaseItem?.Num ?? 0)}")));
+        Account.Conversions.Clear();
         var pack = new PackNotice { Status = StatusCode.Ok };
         pack.Items.AddRange(got);
         var o = Out(pack);

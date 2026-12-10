@@ -117,8 +117,9 @@ public sealed class ItemGrantForm : Form
 
     static List<Entry> BuildEntries()
     {
-        var ids = GameData.Items.Keys.Select(i => (uint)i).ToHashSet();
-        foreach (var c in GameData.Characters.Values.Where(c => c.IsShow)) ids.Add((uint)c.ID);
+        // characters: only the ones the game hands out (the item table lists all 36, 7 of them not in the game; 2.32)
+        var ids = GameData.Items.Keys.Where(i => !GameData.Characters.ContainsKey(i) || GameData.ReleasedCharacter(i)).Select(i => (uint)i).ToHashSet();
+        foreach (var c in GameData.ReleasedCharacters.Value) ids.Add((uint)c);
         return ids.Select(id =>
         {
             var tag = GameData.Characters.ContainsKey((int)id) && !GameData.Items.ContainsKey((int)id) ? EBagItemTag.Card : (EBagItemTag)GameData.Tag((int)id);
@@ -171,7 +172,7 @@ public sealed class ItemGrantForm : Form
         {
             // the ListView also raises ItemChecked for every row when its window is created (3000 rows, all
             // unchecked): only a real change of the selection counts. Each of those used to reload the save and re-check
-            // every list, which froze the window on opening (user report 2026-12-08)
+            // every list, which froze the window on opening (不具合 2026-12-08)
             if (_sync || e.Item.Tag is not uint id || e.Item.Checked == _picked.ContainsKey(id)) return;
             if (e.Item.Checked) Pick(id, (long)_num.Value); else Unpick(id);
         };
@@ -206,7 +207,7 @@ public sealed class ItemGrantForm : Form
         _picked.Remove(id);
         RefreshSelection();
         // the lists are re-checked after the current ListView notification: changing the items inside ItemChecked
-        // (unchecking a row) gave null items in the enumeration and a NullReferenceException (user report 2026-12-07)
+        // (unchecking a row) gave null items in the enumeration and a NullReferenceException (不具合 2026-12-07)
         if (!IsHandleCreated) { foreach (var l in _lists) RecheckList(l); return; }
         if (_recheckQueued) return; // one re-check for several unpicks (すべて外す)
         _recheckQueued = true;

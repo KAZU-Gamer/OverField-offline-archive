@@ -53,6 +53,8 @@ public sealed class GateSession
     public uint UserId { get; set; }
     /// <summary>The ガーデン・ロータ weather last told to this client (GardenEnv.Changed).</summary>
     public Pb.WeatherType? LastWeather;
+    /// <summary>PlayerMainDataRsp was sent on this connection (stamina regen pushes only after it).</summary>
+    public bool InGame;
     /// <summary>Client device time estimated from its last ping (for unsolicited clock updates).</summary>
     bool _dirty;
 

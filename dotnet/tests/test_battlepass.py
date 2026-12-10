@@ -48,6 +48,7 @@ NOV25 = 10000
 home = tempfile.mkdtemp(prefix="ofbp_")
 env = dict(os.environ, OF_HOME=home, OF_CONFIG=os.path.join(home, "config.json"))
 json.dump({"GameDir": home}, open(os.path.join(home, "config.json"), "w"))
+save = lambda: json.load(open(os.path.join(home, "data", "save.json"), encoding="utf-8"))
 run = lambda *a: subprocess.run([EXE, *a], env=env, capture_output=True)
 run("status")
 
@@ -98,8 +99,13 @@ try:
     rw = r["GetActivityBattlePassLevelRewardRsp"]
     check("paid Lv1 outfit 4200992 (accepts BattlePass.ID too)", rw.status == 1 and any(d.mainItem.itemId == 4200992 for d in rw.rewards), [d.mainItem.itemId for d in rw.rewards])
 
+    # 2.31: a 無償晶石 shortfall is paid with 有償晶石 (108) 1:1; with neither it fails
+    sv0 = save(); free, paid = sv0["Items"].get("102", 0), sv0["Items"].get("108", 0)
     r = c.call(P.new("ActivityBattlePassBuyExpReq", activityBattlePassId=DEC))
-    check("exp purchase without 無償晶石 fails", r["ActivityBattlePassBuyExpRsp"].status != 1)
+    st = r["ActivityBattlePassBuyExpRsp"].status
+    sv1 = save(); spent = (free - sv1["Items"].get("102", 0)) + (paid - sv1["Items"].get("108", 0))
+    check("exp purchase: without 無償晶石 → 有償晶石 pays, or it fails when both are short",
+          (st == 1 and free == 0 and spent > 0) or (st != 1 and spent == 0), (st, free, paid, spent))
     c.close()
 finally:
     p.kill(); p.wait()

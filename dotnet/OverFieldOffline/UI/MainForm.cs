@@ -27,7 +27,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = $"OverField Offline Toolkit v{UpdateCheck.Current}";
+        Text = $"OverField Offline Toolkit v{UpdateCheck.Label}";
         Font = new Font("Yu Gothic UI", 9.5f);
         // default fits every row and a usable log (user's adjusted size 2026-12-05: about 1032 x 1206), never larger
         // than the screen's work area
@@ -84,7 +84,7 @@ public sealed class MainForm : Form
         btnGame.Click += (_, _) => LaunchGame();
         FormClosing += (_, _) => { StopServer(); SaveSettings(); };
 
-        Log.Info($"OverField Offline Toolkit v{UpdateCheck.Current} 起動");
+        Log.Info($"OverField Offline Toolkit v{UpdateCheck.Label} 起動");
         RefreshStatus();
         _update.LinkClicked += (_, _) => { if (_update.Tag is string u) Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); };
         top.Controls.Add(_update);
@@ -98,13 +98,14 @@ public sealed class MainForm : Form
     void ShowUpdate(UpdateCheck.Release? r)
     {
         if (r == null || IsDisposed) return;
-        _update.Text = $"新しいバージョン {r.Tag} が公開されています（現在 v{UpdateCheck.Current}）。ここを押すとダウンロードページを開きます";
+        _update.Text = $"新しいバージョン {r.Tag} が公開されています（現在 v{UpdateCheck.Label}）。ここを押すとダウンロードページを開きます";
         _update.Tag = r.Url;
         _update.Visible = true;
         Log.Info($"新しいバージョン {r.Tag} が公開されています: {r.Url}");
     }
 
     readonly Label _uid = new() { AutoSize = true, Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold), Margin = new Padding(3, 8, 12, 3) };
+    readonly Label _periodInfo = new() { AutoSize = true, MaximumSize = new Size(1150, 0), ForeColor = Color.DarkSlateBlue, Margin = new Padding(3, 4, 3, 6) };
     readonly ComboBox _banner = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 430 };
     readonly ComboBox _chara = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     readonly ComboBox _pass = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
@@ -137,7 +138,8 @@ public sealed class MainForm : Form
             var names = string.Join("・", items.Take(3).Select(GameData.ItemName)) + (items.Count > 3 ? " ほか" : "");
             _banner.Items.Add(new Choice(OutfitPeriodBase + i, $"[4000] 衣装ガチャ ウィッシュリスト期間 {open:yyyy-MM-dd} ～ {close:yyyy-MM-dd}  {names}"));
         }
-        foreach (var c in GameData.Characters.Values.Where(c => c.IsShow).OrderBy(c => c.ID))
+        // the characters the game hands out (Character.IsShow left out レモン・リコ・ミリア and is not the release, 2.32)
+        foreach (var c in GameData.Characters.Values.Where(c => GameData.ReleasedCharacter(c.ID)).OrderBy(c => c.ID))
             _chara.Items.Add(new Choice(c.ID, $"{GameData.ItemName(c.ID)} ({c.ID})"));
         if (_chara.Items.Count > 0) _chara.SelectedIndex = 0;
         var btnBanner = new Button { Text = "この期間にする", AutoSize = true };
@@ -284,6 +286,7 @@ public sealed class MainForm : Form
             Row(new Label { Text = "通行証", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _pass, btnPass, _passLv, btnPassLv),
             Row(new Label { Text = "祈願の木", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _bless, btnBless),
             Row(new Label { Text = "イベント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _event, btnEvent, btnTicket),
+            Row(_periodInfo),
             Row(new Label { Text = "付与", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _chara, btnChara, _itemId, _itemNum, btnItem, btnFind),
             Row(quick.ToArray()),
             Row(new Label { Text = "ROTAポイント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _rotaNum, btnRota,
@@ -305,6 +308,7 @@ public sealed class MainForm : Form
     void Grant(uint id, long n) => WithSave(sv =>
     {
         var msgs = Handlers.GrantFromTool(sv, id, n);
+        if (msgs.Count == 0) return msgs; // refused (a character not in the game)
         Log.Info($"付与: {GameData.ItemName((int)id)} x{n}{(_host.Running ? "（ゲームに即時反映）" : "（次回ログイン時に反映）")}");
         return msgs;
     });
@@ -433,7 +437,7 @@ public sealed class MainForm : Form
 
     void RefreshStatus()
     {
-        try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.Label}"; } catch { }
+        try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.Label}"; _periodInfo.Text = string.Join(Environment.NewLine, Commerce.PeriodSummary(st0.Save)); } catch { }
         _stHosts.Text = $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧バージョンの設定が残っています →「元に戻す」" : "")}";
         _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}（変更しません）";
         _stPatch.Text = $"コードパッチ: {PayPatch.State(_gameDir.Text)}（遊ぶ間だけ解除・停止で公式に戻す）";

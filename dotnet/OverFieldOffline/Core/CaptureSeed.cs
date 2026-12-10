@@ -36,6 +36,27 @@ public static class CaptureSeed
             if ((string.IsNullOrEmpty(p.Req) ? new TReq() : Parse<TReq>(p.Req)) is { } q && Parse<TRsp>(p.Rsp) is { } r) yield return (q, r);
     }
 
+    /// <summary>The collectibles picked up on the live server (every recorded SceneDataNotice).</summary>
+    public static HashSet<uint> RecordedCollected(ReplayData replay)
+    {
+        var o = new HashSet<uint>();
+        var bodies = (replay.All.TryGetValue("SceneDataNotice", out var sl) ? sl : new()).ToList();
+        foreach (var req in new[] { "PlayerMainDataReq", "ChangeSceneChannelReq" })
+            if (replay.Sequences.TryGetValue(req, out var seq)) bodies.AddRange(seq.Where(e => e.Name == nameof(SceneDataNotice)).Select(e => e.Body));
+        foreach (var b in bodies)
+            if (Parse<SceneDataNotice>(b)?.Data is { } d)
+                foreach (var c in d.Collections) foreach (var id in c.ItemMap.Keys) o.Add(id);
+        return o;
+    }
+
+    /// <summary>Characters, fragments (posters) and outfits the recorded account owned (for the one-time gacha fix).</summary>
+    public static HashSet<uint> RecordedOwned(ReplayData replay)
+    {
+        var s = new PlayerSave();
+        Apply(s, replay);
+        return s.Characters.Select(c => c.Id).Concat(s.Posters.Select(p => p.PosterId)).Concat(s.Outfits).ToHashSet();
+    }
+
     public static void Apply(PlayerSave s, ReplayData replay)
     {
         T? Rsp<T>(string name) where T : class, Google.Protobuf.IMessage<T>, new()

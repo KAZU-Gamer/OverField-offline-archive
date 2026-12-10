@@ -146,6 +146,12 @@ try:
         cards_pack = [d.mainItem.itemId for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.itemTag == 7]
         check("ShopBuy: characters given the rod in an empty slot are not shown as obtained cards (2026-12-05)",
               sb and all(d.mainItem.itemTag != 7 for d in sb.items), (sb and [(d.mainItem.itemId, d.mainItem.itemTag) for d in sb.items], cards_pack))
+        an = r["_all"].get("CharacterAppearanceUpdateNotice", [])
+        newrod = next((d.mainItem.weapon.instanceId for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == 1006001), 0)
+        filled = any(d.mainItem.character.characterAppearance.fishingRodInstanceId == newrod for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("character"))
+        # the client takes the tool slot from the appearance notice, not from the characters in PackNotice (2026-12-08)
+        check("ShopBuy: a rod put in an empty slot also comes as CharacterAppearanceUpdateNotice (one, with the whole appearance)",
+              (len(an) == 1 and an[0].appearance.fishingRodInstanceId == newrod) if filled else not an, (filled, newrod, [a.appearance for a in an]))
 
     # ---- armour strengthen
     r = c.call(P.new("ArmorStrengthReq", armorInstanceId=armors[1]))

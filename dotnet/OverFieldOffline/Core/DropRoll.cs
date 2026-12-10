@@ -35,7 +35,7 @@ public static class DropRoll
     /// Monster level the drops follow. Fixed-level dungeons use their MonsterLv. Elsewhere the monsters follow the
     /// player level, at least the scene's SceneMonsterMinLevel (桜庭 1, 2: 10, 3: 15, 4-6: 20) and at most the world
     /// level's MonsterLevel (WL1 49 …). Before 2026-12-05 the world-level cap itself was used, so a new account
-    /// (Lv5, WL1) found Lv43-53 equipment (bug report).
+    /// (Lv5, WL1) found Lv43-53 equipment (不具合).
     /// </summary>
     public static int PlaceLevel(PlayerSave s)
     {

@@ -65,6 +65,11 @@ public static class Dungeons
             if (GameData.Achieves.TryGetValue(g.AchieveConditionID, out var a)) yield return (g, a);
     }
 
+    /// <summary>Tasks of a dungeon reached, all 4 rows (ManualListRsp.dungeonTaskFinishNum: 4 for a fully done 異変フィールド in
+    /// the recordings, also where one row is not Active).</summary>
+    public static uint TasksDone(uint dungeon, DungeonSave d) =>
+        (uint)TaskDefs(dungeon).Count(x => d.Tasks.GetValueOrDefault((uint)x.A.ID) >= Math.Max(1, x.A.CountParam));
+
     public static bool AllTasksDone(uint dungeon, DungeonSave d)
     {
         var defs = TaskDefs(dungeon).Where(x => x.G.Active).ToList();

@@ -216,7 +216,7 @@ try:
     check("task reward = Dungeon.RewardID 3021141 (exp 325, 102 x60, 101 x1000)", tr.status == 1 and {(x.mainItem.itemId, x.mainItem.baseItem.num) for x in tr.rewards} >= {(1, 325), (102, 60), (101, 1000)}, tr)
     r = c.call(P.new("DungeonTaskFinishRewardReq", dungeon_id=21111))
     check("... only once (AlreadyGotReward 661)", r["DungeonTaskFinishRewardRsp"].status == 661)
-    check("big chest of a non-event field: no event food 6027 / 6028 (bug report 2026-12-05)", not ({6027, 6028} & set(big)), big)
+    check("big chest of a non-event field: no event food 6027 / 6028 (不具合 2026-12-05)", not ({6027, 6028} & set(big)), big)
     r = c.call(P.new("DungeonExitReq"))
     sd = [d for n in r["_all"].get("SceneDataNotice", []) for d in n.data.dungeons if d.dungeonId == 21111]
     check("SceneData.dungeons after the task reward: allTaskFinished, taskFinishReward Reward, secret chest (field survey shows n/n)",
@@ -237,7 +237,7 @@ try:
     c.call(P.new("ChangeSceneChannelReq", scene_id=1, channel_label=1))
     r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=0, loc_type=0))
     lv = [d.mainItem.weapon.level for d in r["TreasureBoxOpenRsp"].items if d.mainItem.HasField("weapon")] + [d.mainItem.armor.level for d in r["TreasureBoxOpenRsp"].items if d.mainItem.HasField("armor")]
-    check("field equipment follows the player level (桜庭 min 1, low-level account): no Lv40+ pieces (bug report 2026-12-05)", lv and max(lv) <= 15, (lv, r["TreasureBoxOpenRsp"]))
+    check("field equipment follows the player level (桜庭 min 1, low-level account): no Lv40+ pieces (不具合 2026-12-05)", lv and max(lv) <= 15, (lv, r["TreasureBoxOpenRsp"]))
     r = c.call(P.new("AbyssInfoReq")); ai = r["AbyssInfoRsp"]
     s9 = ai.abyssInfo.seasonInfo[9000001].dungeonInfo
     check("AbyssInfo: the 99030009 run is recorded (finishTime = consumeTime ms) and the dated season is in progress",
@@ -369,6 +369,10 @@ try:
     check("... and the finished battle's flag stays removed", 11021 not in sd.flagIds)
     r = c.call(P.new("GetArchiveInfoReq", key="GuideStep"))
     check("client archive survives relogin", r["GetArchiveInfoRsp"].value == "7", r["GetArchiveInfoRsp"])
+    r = c.call(P.new("GetArchiveInfoReq", key="引导图片_引导界面-不完全空间引导一"))
+    check("深淵フィールド解放の案内画像（一）は表示済みとして返す（HUD のずれで進めなくなるため）", r["GetArchiveInfoRsp"].value == "已显示", r["GetArchiveInfoRsp"])
+    r = c.call(P.new("GetArchiveInfoReq", key="引导图片_引导界面-不完全空间引导二"))
+    check("... 二 以降はそのまま（訓練項目を開くと表示）", r["GetArchiveInfoRsp"].value == "", r["GetArchiveInfoRsp"])
     r = c.call(P.new("CollectMoonReq", moonId=11001001))
     check("the moon stays collected after relogin", r["CollectMoonRsp"].status == 3)
     c.close()

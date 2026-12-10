@@ -495,9 +495,19 @@ public sealed class Store
     {
         lock (_lock)
         {
+            // another process (GUI, anti-virus, sync software) may hold save.json for a moment: retry, and when it still
+            // fails warn and go on (the next save writes it) instead of losing the answer (2.31, report C1)
             var tmp = SavePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Save, Opt));
-            File.Move(tmp, SavePath, true);
+            var json = JsonSerializer.Serialize(Save, Opt);
+            for (int i = 0; ; i++)
+            {
+                try { File.WriteAllText(tmp, json); File.Move(tmp, SavePath, true); return; }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    if (i >= 4) { Log.Warn($"セーブの書き込みに失敗（次の保存で再試行）: {e.Message}"); return; }
+                    Thread.Sleep(50 * (i + 1));
+                }
+            }
         }
     }
 

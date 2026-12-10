@@ -109,7 +109,7 @@ public static class Laplace
 
     /// <summary>
     /// An event of the player (Account.Progress): the tree's achievements of that kind for the current field go up.
-    /// Before 2026-12-05 nothing counted them, so the progress stayed 0 (bug report: supply boxes and tapes).
+    /// Before 2026-12-05 nothing counted them, so the progress stayed 0 (不具合: supply boxes and tapes).
     /// </summary>
     public static void OnEvent(PlayerSave s, EAchieveCondition type, uint amount, uint param = 0)
     {
@@ -184,19 +184,25 @@ public static class Laplace
     /// Tree progress of the current field that changed since the client last saw it, as AchieveNotice (after every request).
     /// The client keeps the counts in its condition data and the tree reads them from there
     /// (MoonStoneSystem.UpdateAchievementAchieved -> IConditionSystem.TryGetConditionData, also showing 「達成」);
-    /// before 2026-12-05 nothing was sent, so boxes / crystals counted only after a reconnect (bug report 12-05 23:00).
+    /// before 2026-12-05 nothing was sent, so boxes / crystals counted only after a reconnect (不具合 12-05 23:00).
     /// </summary>
     public static AchieveNotice? Changes(PlayerSave s)
     {
-        if (s.Ext.BadgeSent.Count == 0 || !AchievesByScene.Value.TryGetValue(s.SceneId, out var ids)) return null;
+        if (s.Ext.BadgeSent.Count == 0) return null;
         AchieveNotice? n = null;
-        foreach (var id in ids)
+        void Send(uint id, long v)
         {
-            var v = Count(s, id);
-            if (v == s.Ext.BadgeSent.GetValueOrDefault(id)) continue;
+            if (v == s.Ext.BadgeSent.GetValueOrDefault(id)) return;
             s.Ext.BadgeSent[id] = v;
             (n ??= new AchieveNotice { Status = StatusCode.Ok }).Achieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Math.Max(0, v) });
         }
+        if (AchievesByScene.Value.TryGetValue(s.SceneId, out var ids))
+            foreach (var id in ids) Send(id, Count(s, id));
+        // the boxes' unlock conditions too (50001000 Lv5, 50001001 二段ジャンプ = item 101000000 held): before 2.32 only the
+        // tree list carried them, so after opening 二段ジャンプ the boxes behind it stayed locked until a reconnect
+        // (不具合 2026-12-10)
+        foreach (var id in UnlockAchieveIds.Value)
+            if (GameData.Achieves.TryGetValue((int)id, out var ac)) Send(id, Math.Max(0, AchieveCount(s, ac)));
         return n;
     }
 
@@ -205,7 +211,7 @@ public static class Laplace
 
     /// <summary>
     /// Counts restart from 0 on the tool's own progress (2.27, §49), so a reward claimed on the earlier counts (the
-    /// recording's) must not block the claim when the tool's count reaches the goal (user report 2026-12-07: 50101010
+    /// recording's) must not block the claim when the tool's count reaches the goal (不具合 2026-12-07: 50101010
     /// 宝箱 20 claimed 12-05 on the recorded 20, refused with BAD_REQ after reaching 20 again). Once per save.
     /// </summary>
     static void Recount(PlayerSave s)
@@ -339,7 +345,11 @@ public static class Laplace
         // client cannot evaluate the tree and does not let a new character open a box (2026-12-04, new account)
         foreach (var id in UnlockAchieveIds.Value)
             if (GameData.Achieves.TryGetValue((int)id, out var ac))
-                rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)Math.Max(0, AchieveCount(s, ac)) });
+            {
+                var v = Math.Max(0, AchieveCount(s, ac));
+                s.Ext.BadgeSent[id] = v;
+                rsp.AbilityBadgeAchieves.Add(new Pb.Achieve { AchieveId = id, Count = (ulong)v });
+            }
         rsp.AbilityBadgeRewardAchieveIds.AddRange(s.Ext.BadgeAchRewarded.OrderBy(x => x));
         return new() { rsp };
     }

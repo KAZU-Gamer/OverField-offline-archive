@@ -54,10 +54,18 @@ public static class Life
 
     static uint BuyNum(PlayerSave s) => s.EnergyBuyDay == Today ? s.EnergyBuyNum : 0;
 
+    /// <summary>PlayerEnergyInfoRsp.energyItem: the official answer tags item 11 EBagItemTag_Energy (report C3).</summary>
+    static ItemDetail EnergyDetail(PlayerSave s)
+    {
+        var d = Account.BaseDetail(Energy, s.Items.GetValueOrDefault(Energy));
+        d.MainItem.ItemTag = EBagItemTag.Energy;
+        return d;
+    }
+
     public static List<IMessage> EnergyInfo(PlayerSave s)
     {
         DailyRefill(s);
-        return new() { new PlayerEnergyInfoRsp { Status = StatusCode.Ok, EnergyBuyNum = BuyNum(s), EnergyItem = Account.BaseDetail(Energy, s.Items.GetValueOrDefault(Energy)) } };
+        return new() { new PlayerEnergyInfoRsp { Status = StatusCode.Ok, EnergyBuyNum = BuyNum(s), EnergyItem = EnergyDetail(s) } };
     }
 
     public static List<IMessage> EnergyBuy(PlayerSave s)
@@ -67,7 +75,7 @@ public static class Life
         var tiers = BuyTiers;
         if (n >= tiers.Count) return new() { new PlayerEnergyBuyRsp { Status = StatusCode.EnergyBuyTimesLimit, EnergyBuyNum = n } };
         var (item, cost, gain) = tiers[(int)n];
-        if (s.Items.GetValueOrDefault(item) < cost) return new() { new PlayerEnergyBuyRsp { Status = StatusCode.ItemNotEnough, EnergyBuyNum = n } };
+        if (Account.Payable(s, item) < cost) return new() { new PlayerEnergyBuyRsp { Status = StatusCode.ItemNotEnough, EnergyBuyNum = n } };
         var changes = new List<ItemDetail>();
         Account.Consume(s, item, cost, changes);
         Account.Grant(s, Energy, gain, changes);
@@ -132,7 +140,7 @@ public static class Life
             Log.Info($"釣り: 餌 {GameData.ItemName((int)bait)} がない");
             return new() { new FishingRsp { Status = StatusCode.ItemNotEnough } };
         }
-        if (s.Items.GetValueOrDefault(costItem) < cost)
+        if (Account.Payable(s, costItem) < cost)
         {
             Log.Info($"釣り: {GameData.ItemName((int)costItem)} が不足（{s.Items.GetValueOrDefault(costItem)}/{cost}）");
             return new() { new FishingRsp { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
@@ -225,10 +233,14 @@ public static class Life
     public static List<IMessage> Finish(PlayerSave s, uint costItem, long cost, M.FishingInfoConfigure? fish, WeaponSave? rod = null, uint bait = 0, uint wear = 0, int count = 1)
     {
         var g = new Field.Grants();
-        if (s.Items.GetValueOrDefault(costItem) < cost)
+        if (Account.Payable(s, costItem) < cost)
             return new() { new FishingResultNotice { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
-        Account.Consume(s, costItem, cost, g.Pack);
         if (bait != 0) Account.Consume(s, bait, 1, g.Pack);
+        Account.Consume(s, costItem, cost, g.Pack);
+        // the live notice lists the bait and the energy left, then the catch (recording 2026-12-03: 5021004 6774, 11 799,
+        // fish 1). The client takes the bait count shown while fishing from it: ≤ 2.29 listed only the catch, so after a
+        // miss the bait shown did not go down (不具合 2026-12-08)
+        var spent = g.Pack.ToList();
         if (rod != null && wear > 0)
         {
             var d = RodDurability(rod);
@@ -239,6 +251,7 @@ public static class Life
         var quests = new List<QuestSave>();
         if (costItem == Energy) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)cost));
         var notice = new FishingResultNotice { Status = StatusCode.Ok };
+        notice.Items.AddRange(spent);
         var before = s.Life.GetValueOrDefault((int)LifeType.Fishing)?.Proficiency ?? 0;
         if (fish != null)
         {

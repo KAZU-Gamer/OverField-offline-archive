@@ -1,4 +1,4 @@
-# OverField Offline Toolkit v0.4.9（exe 版）
+# OverField Offline Toolkit v0.5（exe 版）
 
 `OverFieldOffline.exe` 1 つで動きます。.NET や Python のインストールは不要です（Windows 10/11 x64）。
 

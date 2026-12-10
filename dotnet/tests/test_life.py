@@ -72,7 +72,7 @@ try:
     check("待ち時間後に FishingResultNotice が届く", res is not None and res.status == 1, got["_order"])
     check("釣りの結果でエネルギーが 599 になる", items_of(got).get(ENERGY) == 599, items_of(got))
     fished = bool(f and len(f.fishingEventResult.fishInfos))
-    fishItems = [d.mainItem.itemId for d in res.items] if res else []
+    fishItems = [d.mainItem.itemId for d in res.items if d.mainItem.itemTag != 3 and d.mainItem.itemId != ENERGY and not str(d.mainItem.itemId).startswith("50210")] if res else []  # the notice also lists the bait and energy left (公式どおり)
     check("魚が掛かった場合は魚を入手（空振りなら入手なし）", (len(fishItems) > 0) == fished, (fished, fishItems))
 
     # cancel
@@ -114,6 +114,9 @@ try:
     check("costEndurance = 釣れたら 1 + 「耐久-5」のイベントごとに 5", wear == expect, (wear, expect, ev))
     got = listen(c, f.fishingEventResult.costTime + 2)
     check("結果で餌が 1 つ減る（釣れても釣れなくても）", save()["Items"].get(str(BAIT)) == 1, save()["Items"].get(str(BAIT)))
+    rn = [n for n in got if type(n).__name__ == "FishingResultNotice"] if isinstance(got, list) else got.get("_all", {}).get("FishingResultNotice", [])
+    ids = [(d.mainItem.itemId, d.mainItem.baseItem.num) for n in rn for d in n.items]
+    check("結果の通知に餌と活力の残りが入る（公式どおり。釣れなくても）", ids[:1] == [(BAIT, 1)] and len(ids) >= 2, ids)
     check("結果で竿の耐久が costEndurance だけ減る", rod_save().get("Durability") == full[0] - wear, (rod_save().get("Durability"), full, wear))
     c.close()
 finally:

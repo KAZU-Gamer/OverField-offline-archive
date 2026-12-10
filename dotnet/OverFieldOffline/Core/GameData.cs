@@ -39,6 +39,42 @@ public static class GameData
 
     public static T LoadTable<T>(string name) where T : IMessage<T>, new() => Load<T>(name);
 
+    /// <summary>
+    /// Characters the game hands out: in a gacha pool, a reward pool, a shop pool or a ガチャマシン pool (29 of 36).
+    /// Character.IsShow is not it: レモン (403004, limited banner 3014 and a ガチャマシン), リコ (201002) and ミリア (302003)
+    /// have IsShow false, while the 7 with no source (ウィル, パン, パルジファル, セージ, カトリーナ, リョウハク, キキ) are
+    /// not in the game (no banner, several without a model). 不具合報告 2026-12-09.
+    /// </summary>
+    public static readonly Lazy<SortedSet<int>> ReleasedCharacters = new(() =>
+    {
+        var ids = GachaRewardPools.Values.SelectMany(p => p.Items.Select(i => i.ItemID))
+            .Concat(RewardItemPools.Values.SelectMany(p => p.RewardItemPoolGroup.Select(i => i.ItemID)))
+            .Concat(ShopPools.Values.SelectMany(p => p.Items.Select(i => i.ItemID)))
+            .Concat(LoadTable<AllActivityTurntableDatas>("ActivityTurntable").TurntablePool.Datas.SelectMany(p => p.TurntablePoolItem.Select(i => i.ItemID)));
+        return new SortedSet<int>(ids.Where(Characters.ContainsKey));
+    });
+
+    public static bool ReleasedCharacter(int id) => ReleasedCharacters.Value.Contains(id);
+
+    // ------------------------------------------------------------ GlobalConfig (key -> values)
+    static readonly Lazy<Dictionary<string, List<string>>> GlobalCfg = new(() =>
+        Load<AllGlobalConfigDatas>("GlobalConfig").Config.Datas
+            .GroupBy(x => x.Key.Trim()).ToDictionary(g => g.Key, g => g.First().Values.ToList()));
+
+    /// <summary>GlobalConfig values of a key (empty when absent).</summary>
+    public static List<string> Config(string key) => GlobalCfg.Value.GetValueOrDefault(key) ?? new();
+
+    public static long ConfigInt(string key, long def, int index = 0) =>
+        Config(key) is { } v && v.Count > index && long.TryParse(v[index], NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : def;
+
+    /// <summary>"item:count" (or "item,count") GlobalConfig value, e.g. Fashion_ColoringPlan_Price 102:100.</summary>
+    public static (uint Item, long Num) ConfigItem(string key, uint defItem, long defNum)
+    {
+        var v = Config(key);
+        var parts = v.Count == 1 ? v[0].Split(':', ',') : v.ToArray();
+        return parts.Length >= 2 && uint.TryParse(parts[0], out var i) && long.TryParse(parts[1], out var n) ? (i, n) : (defItem, defNum);
+    }
+
     static T Load<T>(string name) where T : IMessage<T>, new()
     {
         using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"tables.{name}.bytes")

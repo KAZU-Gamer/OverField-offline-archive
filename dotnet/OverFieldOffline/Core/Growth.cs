@@ -38,7 +38,7 @@ public static class Growth
     static bool Pay(PlayerSave s, IEnumerable<(uint Id, long Num)> costs, List<ItemDetail> changes)
     {
         var need = costs.Where(c => c.Id != 0 && c.Num > 0).GroupBy(c => c.Id).Select(g => (Id: g.Key, Num: g.Sum(x => x.Num))).ToList();
-        if (need.Any(c => s.Items.GetValueOrDefault(c.Id) < c.Num)) return false;
+        if (need.Any(c => Account.Payable(s, c.Id) < c.Num)) return false;
         foreach (var c in need) Account.Consume(s, c.Id, c.Num, changes);
         return true;
     }

@@ -73,7 +73,8 @@ for ch in sv["Characters"]:
     if ch["Id"] == 101002: ch["Level"] = 20; ch["MaxLevel"] = 20
 write(sv)
 weapon = next(w["Instance"] for w in sv["Weapons"] if w["WeaponId"] == 1000001)
-shards = sv["Items"].get("31101", 0)  # a duplicate character also turns into 31101
+shards = sv["Items"].get("31101", 0)  # a duplicate character also turns into 31101 (×3 from 2.31)
+STAR = 1 if shards - 1 < 3 else 2  # with ×3 the second star-up (31101 ×3) is affordable
 
 p = start()
 try:
@@ -158,7 +159,7 @@ finally:
 
 sv = save()
 ch = {x["Id"]: x for x in sv["Characters"]}
-check("save: level / exp / star / skills kept", ch[101001]["Level"] == 20 and ch[101001]["Star"] == 1 and ch[101001]["SkillLevels"].get("1010700") == 2 and ch[101002]["MaxLevel"] == 40, ch[101001])
+check("save: level / exp / star / skills kept", ch[101001]["Level"] == 20 and ch[101001]["Star"] == STAR and ch[101001]["SkillLevels"].get("1010700") == 2 and ch[101002]["MaxLevel"] == 40, ch[101001])
 check("save: weapon +3, poster instance, story 1000001", next(w for w in sv["Weapons"] if w["Instance"] == weapon)["StrengthLevel"] == 3
       and any(x["PosterId"] == 10010 for x in sv["Posters"]) and "10010" not in sv["Items"] and 1000001 in sv["RewardedStories"], (sv["Posters"], sv["RewardedStories"]))
 
@@ -170,7 +171,7 @@ try:
     check("relogin: chapter 10000 lists story 1000001 as received", len(chs) == 1 and chs[0].chapterId == 10000, list(md.quest_detail.chapters))
     me = next(x for x in md.characters if x.characterId == 101001)
     sk = {s.skillId: s.skillLevel for s in me.characterSkillList}
-    check("relogin: character Lv20 / star 1 / skill Lv2", me.level == 20 and me.star == 1 and sk.get(1010700) == 2, (me.level, me.star, sk))
+    check("relogin: character Lv20 / star (1, or 2 with the ×3 duplicate) / skill Lv2", me.level == 20 and me.star == STAR and sk.get(1010700) == 2, (me.level, me.star, sk))
     r = c.call(P.new("GachaReq", gachaId=2000, isSingle=True), wait=1.5)
     check("banner 2000 second pull is a normal roll (not forced again)", r["GachaRsp"].status == 1, r["GachaRsp"].status)
     c.close()

@@ -105,7 +105,7 @@ public static class Account
             c.WeaponId = w.WeaponId; c.WeaponInstance = w.Instance;
             changes.Add(WeaponDetail(w));
         }
-        foreach (var f in new[] { c.Hat, c.Hair, c.Cloth }.Where(x => x != 0))
+        foreach (var f in new[] { c.Hat, c.Hair, c.Cloth }.Concat(DefaultOrnaments(id)).Where(x => x != 0))
             if (!s.Outfits.Contains(f)) { s.Outfits.Add(f); changes.Add(OutfitDetail(f)); }
         // gathering tools are shared by the whole team (official saves: the same tool IDs on every character)
         var donor = s.Characters.FirstOrDefault(x => x.Appearance.FishingRod != 0 || x.Appearance.CollectionGloves != 0);
@@ -150,13 +150,22 @@ public static class Account
     public static void AutoEquipTool(PlayerSave s, WeaponSave w, List<ItemDetail> changes)
     {
         if (!GameData.Weapons.TryGetValue((int)w.WeaponId, out var cfg) || ToolSlot(cfg.NewWeaponType) is not { } slot) return;
-        foreach (var c in s.Characters.Where(c => slot.Get(c.Appearance) == 0))
+        var filled = s.Characters.Where(c => slot.Get(c.Appearance) == 0).ToList();
+        foreach (var c in filled)
         {
             slot.Set(c.Appearance, w.Instance);
             var d = CharacterDetail(c);
             EquipUpdates.AddOrUpdate(d, true);
             changes.Add(d);
         }
+        // The client does not take the tool slots from the characters in PackNotice: after buying a rod in the shop the
+        // emote still said to buy one, until the rod was put on by hand (不具合・ログ 2026-12-08). The appearance
+        // notice updates the playing character's appearance (PlayerModel -> CharacterModel, see 53.4); it carries the
+        // whole appearance, so it is the leader's (or the first filled character's) with the new tool.
+        if (filled.Count == 0) return;
+        var lead = filled.FirstOrDefault(c => c.Id == s.Team.ElementAtOrDefault(0)) ?? filled[0];
+        s.PendingNotices.RemoveAll(n => n is CharacterAppearanceUpdateNotice);
+        s.PendingNotices.Add(new CharacterAppearanceUpdateNotice { Status = StatusCode.Ok, Appearance = AppearancePb(lead.Appearance) });
     }
 
     /// <summary>
@@ -225,9 +234,10 @@ public static class Account
                 for (long i = 0; i < count; i++)
                 {
                     if (AddCharacter(s, itemId, changes) != null) continue;
-                    // duplicate: convert like the live game (RepeatItemID)
-                    if (GameData.Characters.TryGetValue((int)itemId, out var cfg) && cfg.RepeatItemID != 0)
-                        Grant(s, (uint)cfg.RepeatItemID, 1, changes);
+                    var own = s.Characters.FirstOrDefault(c => c.Id == itemId);
+                    if (own == null) continue;
+                    changes.Add(CharacterDetail(own)); // the drawn character (the gacha result shows it, then the conversion)
+                    DuplicateCharacter(s, own, changes);
                 }
                 return;
             case EBagItemTag.Weapon when GameData.Weapons.ContainsKey((int)itemId):
@@ -262,14 +272,23 @@ public static class Account
                 // the client reads mainItem.poster (PosterInstance); a plain item breaks the poster screens
                 for (long i = 0; i < count; i++)
                 {
+                    bool dup = s.Posters.Any(x => x.PosterId == itemId);
                     var p = new PosterSave { Instance = s.NextInstanceId++, PosterId = itemId, Star = 1 };
                     s.Posters.Add(p);
                     changes.Add(Obtained(PosterDetail(p)));
+                    // 「重複フラグメント獲得時、SSRフラグメントは【星屑】x20、SRフラグメントは【星砂】x15」 (Gacha_Poster_Quality*_Reward)
+                    if (dup) ConvertDup(s, GameData.ConfigItem($"Gacha_Poster_Quality{Math.Clamp(GameData.Quality((int)itemId), 0, 4)}_Reward", 112, 1), changes);
                 }
                 return;
             case EBagItemTag.Fashion:
-                if (!s.Outfits.Contains(itemId)) s.Outfits.Add(itemId);
-                changes.Add(OutfitDetail(itemId));
+                for (long i = 0; i < count; i++)
+                {
+                    if (!s.Outfits.Contains(itemId)) { s.Outfits.Add(itemId); changes.Add(OutfitDetail(itemId, s)); continue; }
+                    // duplicate: one more dye slot (locked until bought), and 衣装チケット ×10 (recording 2026-12-03)
+                    Extras.AddDyeSlot(s, itemId);
+                    changes.Add(OutfitDetail(itemId, s));
+                    ConvertDup(s, (107, OutfitDuplicateTickets), changes);
+                }
                 return;
             default:
                 s.Items[itemId] = s.Items.GetValueOrDefault(itemId) + count;
@@ -277,6 +296,45 @@ public static class Account
                 Laplace.OnItem(s, itemId); // ability unlock items open their ability
                 return;
         }
+    }
+
+    // ------------------------------------------------------------ duplicates (重複サルベージャー・フラグメント・衣装)
+    public const long OutfitDuplicateTickets = 10;
+
+    /// <summary>
+    /// What the last grants converted (duplicate compensation), as amounts given; the gacha shows them as
+    /// transformedItem. Reset by the caller.
+    /// </summary>
+    [ThreadStatic] static List<ItemInfo>? conversions;
+    public static List<ItemInfo> Conversions => conversions ??= new();
+
+    static void ConvertDup(PlayerSave s, (uint Item, long Num) c, List<ItemDetail> changes)
+    {
+        if (c.Item == 0 || c.Num <= 0) return;
+        Grant(s, c.Item, c.Num, changes);
+        Conversions.Add(BaseDetail(c.Item, c.Num).MainItem);
+    }
+
+    /// <summary>Highest star of a character (Character.CharacterStar, ★5).</summary>
+    public static uint MaxStar(uint charId) =>
+        (uint)(CharStars.Value.TryGetValue((int)charId, out var m) ? m : 5);
+    static readonly Lazy<Dictionary<int, int>> CharStars = new(() =>
+        GameData.LoadTable<global::Protocol.AllCharacterDatas>("Character").CharacterStar.Datas
+            .ToDictionary(x => x.ID, x => x.StarInfo.Count == 0 ? 5 : x.StarInfo.Max(i => i.Star)));
+
+    /// <summary>
+    /// A character already owned (recruitment, shop, presents): the recruitment rules「〓重複サルベージャー獲得時〓」—
+    /// below ★5 the character's 昇進証明書 ×3 and 星屑 (SSR ×16, SR ×3: Gacha_Character_Quality*_Reward); at ★5 星屑 only
+    /// (SSR ×40, SR ×12: Gacha_Character_FullStarQuality*_Reward). ≤ 2.30 gave one certificate.
+    /// </summary>
+    static void DuplicateCharacter(PlayerSave s, CharSave c, List<ItemDetail> changes)
+    {
+        var q = Math.Clamp(GameData.Quality((int)c.Id), 0, 4);
+        bool full = c.Star >= MaxStar(c.Id);
+        if (!full && GameData.Characters.TryGetValue((int)c.Id, out var cfg) && cfg.RepeatItemID != 0)
+            ConvertDup(s, ((uint)cfg.RepeatItemID, 3), changes);
+        ConvertDup(s, GameData.ConfigItem(full ? $"Gacha_Character_FullStarQuality{q}_Reward" : $"Gacha_Character_Quality{q}_Reward",
+            q >= 3 ? 111u : 112u, full ? (q >= 4 ? 40 : q == 3 ? 12 : 1) : (q >= 4 ? 16 : q == 3 ? 3 : 1)), changes);
     }
 
     // ------------------------------------------------------------ player level
@@ -292,7 +350,7 @@ public static class Account
         while (PlayerLevels.Value.TryGetValue(lv, out var row) && row.Need > 0 && exp >= row.Need && PlayerLevels.Value.ContainsKey(lv + 1))
         {
             exp -= row.Need; lv++;
-            if (PlayerLevels.Value.TryGetValue(lv, out var next) && next.Reward != 0 && next.Reward != 999999999) GrantRewardPool(s, next.Reward, changes);
+            if (PlayerLevels.Value.TryGetValue(lv, out var next) && next.Reward != 0 && next.Reward != 999999999 && s.Ext.RewardLevels.Add((uint)lv)) GrantRewardPool(s, next.Reward, changes);
             Log.Info($"プレイヤーレベル {lv} に上昇");
         }
         if (!PlayerLevels.Value.ContainsKey(lv + 1) && PlayerLevels.Value.TryGetValue(lv, out var top) && top.Need > 0) exp = Math.Min(exp, top.Need);
@@ -300,10 +358,34 @@ public static class Account
         s.LevelDirty = true;
     }
 
+    public const uint FreeCrystal = 102, PaidCrystal = 108;
+
+    /// <summary>
+    /// What a cost can be paid with: 無償晶石 (102) may be made up with 有償晶石 (108) 1:1. The client asks first
+    /// (ItemUtils.OnCheckStarItem, Tips_NotDiamond_UseItem「{0}が不足しています。{1}{2}を消費して交換しますか？」) and then
+    /// sends the ordinary request (ShopBuyReq, GachaReq ...) — there is no exchange request, the server pays the shortfall
+    /// (2.31; ≤ 2.30 answered「アイテムが足りません」, 不具合 2026-12-08).
+    /// </summary>
+    public static long Payable(PlayerSave s, uint itemId) =>
+        s.Items.GetValueOrDefault(itemId) + (itemId == FreeCrystal ? s.Items.GetValueOrDefault(PaidCrystal) : 0);
+
+    public static bool Pay(PlayerSave s, uint itemId, long count, List<ItemDetail> changes) => Consume(s, itemId, count, changes);
+
     public static bool Consume(PlayerSave s, uint itemId, long count, List<ItemDetail> changes)
     {
         if (count <= 0) return true;
-        if (s.Items.GetValueOrDefault(itemId) < count) return false;
+        if (s.Items.GetValueOrDefault(itemId) < count)
+        {
+            if (itemId != FreeCrystal || Payable(s, itemId) < count) return false;
+            var free = s.Items.GetValueOrDefault(FreeCrystal);
+            var paid = count - free;
+            s.Items[FreeCrystal] = 0;
+            s.Items[PaidCrystal] -= paid;
+            changes.Add(BaseDetail(FreeCrystal, 0));
+            changes.Add(BaseDetail(PaidCrystal, s.Items[PaidCrystal]));
+            Log.Info($"無償晶石の不足 {paid} を有償晶石で支払い（残り {s.Items[PaidCrystal]}）");
+            return true;
+        }
         s.Items[itemId] -= count;
         changes.Add(BaseDetail(itemId, s.Items[itemId]));
         // コインの消費・スタミナの消費（通行証・日課のミッション）
@@ -416,18 +498,24 @@ public static class Account
         MainItem = new ItemInfo { ItemId = p.ItemId, ItemTag = EBagItemTag.Pet, Pet = PetPb(p) },
     };
 
+    /// <summary>
+    /// An outfit with its dye schemes (染色スロット). 2.31: slot 0 is always open; every duplicate adds a slot (up to
+    /// Fashion_ColoringPlan_Count 5) that is listed locked until bought (OutfitDyeUnlockIndexReq,
+    /// Fashion_ColoringPlan_Price 102:100). Recording 2026-12-03 (banner 4000): a new outfit listed [0]; duplicates listed
+    /// 2..4 schemes with only 0 open. Slots dyed before 2.31 count as open.
+    /// </summary>
     public static ItemDetail OutfitDetail(uint id, PlayerSave? s = null)
     {
         var o = new Outfit { OutfitId = id };
-        o.DyeSchemes.Add(DyeScheme(s, id, 0));
-        if (s != null) foreach (var i in Extras.DyeSchemes(s, id).Where(i => i != 0).Distinct().OrderBy(i => i)) o.DyeSchemes.Add(DyeScheme(s, id, i));
+        var n = s == null ? 1u : Extras.DyeSlotCount(s, id);
+        for (uint i = 0; i < n; i++) o.DyeSchemes.Add(DyeScheme(s, id, i));
         return new ItemDetail { ExtraQuality = Q(id), MainItem = new ItemInfo { ItemId = id, ItemTag = EBagItemTag.Fashion, Outfit = o } };
     }
 
     /// <summary>A dye scheme with the colours saved for it (OutFitDyeSaveReq).</summary>
     static OutfitDyeScheme DyeScheme(PlayerSave? s, uint outfit, uint idx)
     {
-        var d = new OutfitDyeScheme { SchemeIndex = idx, IsUnLock = true };
+        var d = new OutfitDyeScheme { SchemeIndex = idx, IsUnLock = s == null || Extras.DyeSlotOpen(s, outfit, idx) };
         if (s != null) d.Colors.AddRange(Extras.DyeColors(s, outfit, idx));
         return d;
     }
@@ -492,7 +580,7 @@ public static class Account
         for (uint i = 0; i < 3; i++) ch.EquipmentPresets.Add(PresetPb(c, i));
         if (ch.OutfitPresets.Count == 0)
             for (uint i = 0; i < 3; i++)
-                ch.OutfitPresets.Add(new OutfitPreset { PresetIndex = i, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() });
+                ch.OutfitPresets.Add(DefaultPreset(c, i));
         // presets edited offline (OutfitPresetUpdateReq / SwitchReq) replace the recorded ones
         foreach (var (i, b) in c.OutfitPresets)
             if (FromB64<OutfitPreset>(b) is { } op)
@@ -563,7 +651,7 @@ public static class Account
     /// The quest's conditions are met: every condition of one of its QuestConditionSets. Only 100053 (プロローグ05
     /// 危険はつきもの) has two sets, 灰物変異体を排除 (mission 110210) and 研究員の採取を手伝う; the live server finished it
     /// with the second at progress 0 (recording 2026-12-02), so the sets are alternatives. Requiring both left the
-    /// quest stuck after the battle (user report 2026-12-06).
+    /// quest stuck after the battle (不具合 2026-12-06).
     /// </summary>
     public static bool Done(QuestSave q)
     {
@@ -599,9 +687,21 @@ public static class Account
     /// Advance quest conditions of the given achieve type whose Param contains <paramref name="param"/>.
     /// Returns the quests that changed (for QuestNotice).
     /// </summary>
-    /// <summary>A battle won (encounter, mission, 異変フィールド, challenge): 「〇〇をチーフとしてバトルする」 for the team leader.</summary>
-    public static List<QuestSave> Victory(PlayerSave s) =>
-        s.Team.ElementAtOrDefault(0) is var chief and not 0 ? Progress(s, EAchieveCondition.CharacterVictory, chief) : new();
+    /// <summary>
+    /// A battle won (encounter, mission, 異変フィールド, challenge). Character.CharacterAchieve: 「一緒に100回バトルしよう」
+    /// (CharacterVictory 88) counts for every member of the team, 「チーフとして10回バトルしよう」 (CaptainVictory 89) for
+    /// the leader. Inside a dungeon the team is the one it was entered with. Before 2.32 only 88 was counted, for the leader
+    /// alone (不具合 2026-12-09: バトル数が数えられない).
+    /// </summary>
+    public static List<QuestSave> Victory(PlayerSave s)
+    {
+        var team = s.DungeonId != 0 && s.Field.Dungeons.TryGetValue(s.DungeonId, out var d) && d.Chars is { Length: > 0 } dc && dc.Any(c => c != 0)
+            ? dc : s.Team;
+        var o = new List<QuestSave>();
+        foreach (var c in team.Where(c => c != 0).Distinct()) o.AddRange(Progress(s, EAchieveCondition.CharacterVictory, c));
+        if (team.FirstOrDefault(c => c != 0) is var chief and not 0) o.AddRange(Progress(s, EAchieveCondition.CaptainVictory, chief));
+        return o;
+    }
 
     public static List<QuestSave> Progress(PlayerSave s, EAchieveCondition type, uint param, uint amount = 1, bool requireParam = false)
     {
@@ -715,7 +815,47 @@ public static class Account
     {
         if (c.OutfitPresets.TryGetValue(index, out var b) && FromB64<OutfitPreset>(b) is { } op) { op.PresetIndex = index; return op; }
         var rec = FromB64<Character>(c.Raw)?.OutfitPresets.FirstOrDefault(o => o.PresetIndex == index);
-        return rec?.Clone() ?? new OutfitPreset { PresetIndex = index, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() };
+        return rec?.Clone() ?? DefaultPreset(c, index);
+    }
+
+    static readonly Lazy<Dictionary<int, int>> FashionTypes = new(() =>
+        GameData.LoadTable<global::Protocol.AllFashionDatas>("Fashion").FashionInfo.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().NewFashionType));
+
+    /// <summary>
+    /// Default accessories of a character (Character.OrnID): 四喜 4041054 神算サングラス, 101004 4011044, 102001 4012014,
+    /// 103002 4013024. The live server gives them with the character and wears them in every preset, in the slot of their
+    /// Fashion.NewFashionType (recording 2026-12-02: 102001 pendChest 4012014, 103002 pendUpFace 4013024). Before 2.32 the
+    /// tool gave only hat / hair / clothes (不具合 2026-12-10).
+    /// </summary>
+    public static IEnumerable<uint> DefaultOrnaments(uint charId) =>
+        GameData.Characters.TryGetValue((int)charId, out var cfg) ? cfg.OrnID.Where(x => x != 0).Select(x => (uint)x) : Enumerable.Empty<uint>();
+
+    static OutfitPreset DefaultPreset(CharSave c, uint index)
+    {
+        var p = new OutfitPreset { PresetIndex = index, Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, OutfitHideInfo = new OutfitHideInfo() };
+        foreach (var o in DefaultOrnaments(c.Id))
+            switch ((EFashionType)FashionTypes.Value.GetValueOrDefault((int)o, (int)EFashionType.Orn))
+            {
+                case EFashionType.PendTop: p.PendTop = o; break;
+                case EFashionType.PendChest: p.PendChest = o; break;
+                case EFashionType.PendPelvis: p.PendPelvis = o; break;
+                case EFashionType.PendUpFace: p.PendUpFace = o; break;
+                case EFashionType.PendDownFace: p.PendDownFace = o; break;
+                case EFashionType.PendLeftHand: p.PendLeftHand = o; break;
+                case EFashionType.PendRightHand: p.PendRightHand = o; break;
+                case EFashionType.PendLeftFoot: p.PendLeftFoot = o; break;
+                case EFashionType.PendRightFoot: p.PendRightFoot = o; break;
+                default: p.Ornament = o; break;
+            }
+        return p;
+    }
+
+    /// <summary>Once per login: default accessories of the characters owned (saves from before 2.32 lack them).</summary>
+    public static void GrantDefaultOrnaments(PlayerSave s, List<ItemDetail>? changes = null)
+    {
+        foreach (var c in s.Characters)
+            foreach (var o in DefaultOrnaments(c.Id))
+                if (!s.Outfits.Contains(o)) { s.Outfits.Add(o); changes?.Add(OutfitDetail(o)); Log.Info($"{GameData.ItemName((int)c.Id)} の初期の装飾 {GameData.ItemName((int)o)} を付与"); }
     }
 
     static uint InUseOutfitIndex(CharSave c) => c.InUseOutfit ?? FromB64<Character>(c.Raw)?.InUseOutfitPresetIndex ?? 0;

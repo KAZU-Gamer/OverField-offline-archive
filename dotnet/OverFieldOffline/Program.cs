@@ -46,7 +46,7 @@ static class Program
                 case "update": // 新しい版の確認（GitHub のリリース）
                 {
                     var r = UpdateCheck.NewerAsync().GetAwaiter().GetResult();
-                    Console.WriteLine(r == null ? $"v{UpdateCheck.Current} は最新です（または確認できませんでした）" : $"新しいバージョン {r.Tag} があります: {r.Url}");
+                    Console.WriteLine(r == null ? $"v{UpdateCheck.Label} は最新です（または確認できませんでした）" : $"新しいバージョン {r.Tag} があります: {r.Url}");
                     return 0;
                 }
                 case "launch": GameLauncher.Launch(cfg, viaProxy: true); return 0;
@@ -105,6 +105,7 @@ static class Program
                     Commerce.SetBannerPeriod(st.Save, args.Length > 1 ? int.Parse(args[1]) : 0);
                     st.Persist();
                     Log.Info($"ガチャ期間: {(args.Length > 1 ? args[1] : "現在")} (offset {st.Save.ClockOffsetMs} ms)");
+                    foreach (var line in Commerce.PeriodSummary(st.Save)) Log.Info(line);
                     return 0;
                 }
                 case "bless":
@@ -120,6 +121,7 @@ static class Program
                     Bless.SetPeriod(st.Save, uint.Parse(args[1]));
                     st.Persist();
                     Log.Info($"祈願の木: {Bless.Find(uint.Parse(args[1]))?.Label ?? "現在"} の期間にしました (offset {st.Save.ClockOffsetMs} ms)");
+                    foreach (var line in Commerce.PeriodSummary(st.Save)) Log.Info(line);
                     return 0;
                 }
                 case "event":
@@ -135,6 +137,7 @@ static class Program
                     EventField.SetPeriod(st.Save, uint.Parse(args[1]));
                     st.Persist();
                     Log.Info($"イベント: {EventField.Find(uint.Parse(args[1]))?.Label ?? "現在"} の期間にしました (offset {st.Save.ClockOffsetMs} ms)");
+                    foreach (var line in Commerce.PeriodSummary(st.Save)) Log.Info(line);
                     return 0;
                 }
                 case "pass":
@@ -153,6 +156,7 @@ static class Program
                     if (args.Length > 2) BattlePass.SetLevel(cfg, st.Save, season, int.Parse(args[2]));
                     st.Persist();
                     Log.Info($"通行証: {season.Label}（Activity {season.ActivityId}）の期間にしました{(args.Length > 2 ? $"／Lv{args[2]}" : "")}");
+                    foreach (var line in Commerce.PeriodSummary(st.Save)) Log.Info(line);
                     return 0;
                 }
                 case "import":

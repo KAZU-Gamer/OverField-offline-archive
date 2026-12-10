@@ -17,6 +17,8 @@ public static class UpdateCheck
 
     /// <summary>The running build (csproj Version, e.g. 0.4.5).</summary>
     public static Version Current { get; } = Norm(Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0));
+    /// <summary>The version as shown: 0.5 for 0.5.0, 0.4.9 for 0.4.9.</summary>
+    public static string Label => Current.Build == 0 ? Current.ToString(2) : Current.ToString(3);
 
     static Version Norm(Version v) => new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build));
 

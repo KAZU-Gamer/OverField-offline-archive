@@ -139,14 +139,19 @@ try:
     if outfit:
         cs = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
         check("染色: 染料の選択で色の候補（64 個）", cs and cs.status == 1 and len(cs.param.params) == 64, cs and cs.status)
-        dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)); dr = dy.get("OutfitDyeRsp")
+        # 2.31: a new outfit has scheme slot 0 only (official recording); slot 1 comes with a duplicate and is bought
+        lk = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
+        check("染色: 解放していない配色 1 は染められない（OutfitSchemeIndexNotUnlock 1401）", lk and lk.status == 1401 and save()["Items"].get("401") == 40, lk and lk.status)
+        ul = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=1)).get("OutfitDyeUnlockIndexRsp")
+        check("染色: 重複で増えていない枠は解放できない", ul and ul.status == 1401, ul and ul.status)
+        dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=0)); dr = dy.get("OutfitDyeRsp")
         check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 39, dr and (dr.status, save()["Items"].get("401")))
-        ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
-        saved = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
-        check("染色: 保存で衣装の配色 1 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
-        dy2 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
-        dd = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1))  # 破棄 (isSaveDyeResult false)
-        ddr = dd.get("OutFitDyeSaveRsp"); saved2 = save()["Ext"]["Dyes"].get(f"{outfit}:1", [])
+        ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
+        saved = save()["Ext"]["Dyes"].get(f"{outfit}:0", [])
+        check("染色: 保存で衣装の配色 0 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
+        dy2 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=0)).get("OutfitDyeRsp")
+        dd = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=1))  # 破棄 (isSaveDyeResult false)
+        ddr = dd.get("OutFitDyeSaveRsp"); saved2 = save()["Ext"]["Dyes"].get(f"{outfit}:0", [])
         check("染色: 破棄では保存色が変わらず、応答は OK のみ（衣装の PackNotice なし。公式どおり）",
               ddr and ddr.status == 1 and not ddr.HasField("posColor") and len(ddr.items) == 0 and "PackNotice" not in dd and saved2 == saved,
               (ddr and ddr.status, dd["_order"], saved2, saved))
@@ -157,25 +162,25 @@ try:
         PAL = [(255, 223, 220), (182, 255, 242), (13, 254, 146), (181, 178, 0), (94, 89, 0)]
         rolls = []
         for _ in range(20):
-            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.685, addRateColorIndex=2)).get("OutfitDyeRsp")
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.685, addRateColorIndex=2)).get("OutfitDyeRsp")
             rolls.append(r and (r.posColor.red, r.posColor.green, r.posColor.blue))
-        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))  # 破棄
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))  # 破棄
         check("染色: 色はクライアントの 5 色パレット内（uvy 0.685 → 公式の 13,254,146 を含む）、選んだ色が最多",
               all(x in PAL for x in rolls) and rolls.count(PAL[2]) >= 6 and rolls.count(PAL[2]) == max(rolls.count(p) for p in PAL), rolls)
         # 保証: 5 random rolls, then the chosen colour for sure and the count starts again (Tips_Fashion_Color_Guarantee)
         seq = []
         for _ in range(7):
-            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.685, addRateColorIndex=0)).get("OutfitDyeRsp")
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.685, addRateColorIndex=0)).get("OutfitDyeRsp")
             seq.append(r and (r.totalGuaranteeDyeNum, (r.posColor.red, r.posColor.green, r.posColor.blue)))
-        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))  # 破棄
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))  # 破棄
         cnt = [x[0] for x in seq if x]
         z = cnt.index(0) if 0 in cnt else -1
         check("染色: 5 回の後の 1 回は選んだ色（保証）で回数は 0 に戻る。それ以外は 1 ずつ増える",
               len(cnt) == 7 and z >= 0 and seq[z][1] == PAL[0] and (z == 0 or cnt[z - 1] == 5)
               and all(cnt[i] == cnt[i - 1] + 1 for i in range(1, 7) if i != z) and save()["Ext"].get("DyeCount", 0) == cnt[-1], seq)
         c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=405))
-        fx = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=1, uvy=0.3, addRateColorIndex=1)).get("OutfitDyeRsp")
-        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=2))
+        fx = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.3, addRateColorIndex=1)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))
         check("染色: 固定色の染料は保証の回数に入らない", fx and fx.totalGuaranteeDyeNum == save()["Ext"].get("DyeCount", 0) == cnt[-1], fx and (fx.totalGuaranteeDyeNum, cnt[-1]))
         check("染色: 固定色の染料 405 は表の色 255,0,0", fx and fx.status == 1 and (fx.posColor.red, fx.posColor.green, fx.posColor.blue) == (255, 0, 0), fx and fx.posColor)
         c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401))
@@ -187,9 +192,9 @@ try:
             check("染色: 着ている衣装の保存では UPDATE_FASHION で見た目を更新",
                   fa and any(sd.action_type == 4 for d in fa for sd in d.data[0].serverData) and "ServerSceneSyncDataNotice" in dw["_order"], dw["_order"])
         # 部位 0 (pos omitted) with addRateColorIndex 3, as the client sent it (2026-12-05 13:45): part 0 is dyed, not part 3
-        d0 = c.call(P.new("OutfitDyeReq", outfitId=outfit, schemeIndex=1, addRateColorIndex=3, uvy=0.806)).get("OutfitDyeRsp")
-        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, isSaveDyeResult=True))
-        saved3 = {x.get("Pos", 0): x for x in save()["Ext"]["Dyes"].get(f"{outfit}:1", [])}
+        d0 = c.call(P.new("OutfitDyeReq", outfitId=outfit, schemeIndex=0, addRateColorIndex=3, uvy=0.806)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, isSaveDyeResult=True))
+        saved3 = {x.get("Pos", 0): x for x in save()["Ext"]["Dyes"].get(f"{outfit}:0", [])}
         check("染色: 部位 0（pos なし・addRateColorIndex 3）は部位 0 に付き、部位 1 の色は残る（以前は部位 3 に付いた）",
               d0 and d0.posColor.pos == 0 and 0 in saved3 and 3 not in saved3 and saved3[0]["R"] == d0.posColor.red and 1 in saved3,
               (d0 and d0.posColor.pos, sorted(saved3)))
@@ -202,7 +207,7 @@ finally:
 # ---------------------------------------------------------------- character achievements, world level
 sv = save()
 cid = sv["Characters"][0]["Id"]
-edit_save(lambda d: (d["Characters"][0].__setitem__("Level", 60), d.__setitem__("Level", 25)))
+edit_save(lambda d: (d["Characters"][0].__setitem__("Level", 60), d.__setitem__("Level", 25), d["Items"].__setitem__("108", 600)))
 p = start()
 try:
     c = Client(); md = login(c).get("PlayerMainDataRsp")
@@ -220,6 +225,18 @@ try:
         check("キャラ実績: バッジ 1 個で報酬 1 を受取", a1 and a1.status == 1 and 1 in a1.rewardedIndexLst and len(a1.items) > 0, a1 and a1.status)
         a4 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=4)).get("GetCharacterAchievementAwardRsp")
         check("キャラ実績: バッジが足りない報酬は受け取れない", a4 and a4.status != 1, a4 and a4.status)
+        # paid rewards (NewRewardPriceType 1, Num 9-16): unlocked with 有償晶石 ×500 (shop 1000000 + character, 2026-12-10)
+        a9 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=9)).get("GetCharacterAchievementAwardRsp")
+        check("キャラ実績: 有償の報酬は解放前は受け取れない", a9 and a9.status != 1, a9 and a9.status)
+        u = c.call(P.new("GetCharacterAchievementUnlockPaymentReq", characterId=cid)).get("GetCharacterAchievementUnlockPaymentRsp")
+        check("キャラ実績: 有償晶石 500 で有償の報酬を解放（600 → 100）", u and u.status == 1 and u.isUnlock and save()["Items"].get("108") == 100
+              and any(d.mainItem.itemId == 108 for d in u.updateItem), (u and u.status, u and u.isUnlock, save()["Items"].get("108")))
+        u2 = c.call(P.new("GetCharacterAchievementUnlockPaymentReq", characterId=cid)).get("GetCharacterAchievementUnlockPaymentRsp")
+        check("キャラ実績: 解放済みなら 2 回目は払わない", u2 and u2.isUnlock and save()["Items"].get("108") == 100, (u2 and u2.status, save()["Items"].get("108")))
+        al2 = c.call(P.new("GetCharacterAchievementListReq", characterId=cid)).get("GetCharacterAchievementListRsp")
+        check("キャラ実績: 一覧で解放済み（isUnlockedPayment）", al2 and al2.isUnlockedPayment, al2 and al2.isUnlockedPayment)
+        a9 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=9)).get("GetCharacterAchievementAwardRsp")
+        check("キャラ実績: 解放後はバッジ 1 個で有償の報酬 1 を受取", a9 and a9.status == 1 and 9 in a9.rewardedIndexLst and len(a9.items) > 0, a9 and a9.status)
     wl = c.call(P.new("WorldLevelAchieveListReq")).get("WorldLevelAchieveListRsp")
     check("世界レベル: 一覧（解放済み 1）", wl and wl.status == 1 and list(wl.unlockWorldLevels) == [1] and len(wl.achieves) > 0, wl and list(wl.unlockWorldLevels))
     u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
@@ -270,6 +287,9 @@ try:
     sv = save()
     check("ツリー: 二段ジャンプ（マス 31）で月の石 1 消費・機能解放", br and br.status == 1 and sv["Items"].get("301") == 19 and 101000000 in sv["UnlockFunctions"]
           and "PlayerUnlockFunctionNotice" in b["_order"], (br and br.status, sv["Items"].get("301"), b["_order"]))
+    an = b.get("AchieveNotice")
+    check("ツリー: 二段ジャンプの解放の応答で 50001001 = 1 を通知（再接続なしで後ろのマスが開く、不具合 2026-12-10）",
+          an is not None and any(x.achieveId == 50001001 and x.count == 1 for x in an.achieves), an and [(x.achieveId, x.count) for x in an.achieves])
     check("ツリー: 二段ジャンプの解放を結果に 1 件だけ表示し、バッグにも入る（公式: EBagItemTag_UnlockItem ×1）",
           br and [d.mainItem.itemId for d in br.items].count(101000000) == 1 and sv["Items"].get("101000000") == 1, br and ([d.mainItem.itemId for d in br.items], sv["Items"].get("101000000")))
     lst = c.call(P.new("AbilityBadgeListReq")).get("AbilityBadgeListRsp")

@@ -120,6 +120,10 @@ public static class Achievements
                 }
             foreach (var id in d.Rewards.Keys) { ix.LifeReward.TryAdd(id, d.Type); set.Add(id); tracked.Add(id); }
         }
+        // character achievements (Character.CharacterAchieve: level, star, ascension, battles with / as chief); before 2.32
+        // they were not tracked, so 「一緒に100回バトルしよう」 stayed at 0 (不具合 2026-12-09)
+        foreach (var row in GameData.LoadTable<M.AllCharacterDatas>("Character").CharacterAchieve.Datas)
+            foreach (var i in row.AchieveInfo) tracked.Add((uint)i.AchieveID);
         foreach (var id in tracked)
             if (GameData.Achieves.TryGetValue((int)id, out var a))
             {
@@ -387,7 +391,7 @@ public static class Achievements
         var costs = new List<(uint Id, long Num)> { ((uint)Int(row, "NeedCurrencyID"), Int(row, "NeedCurrencyCount")) };
         costs.AddRange(Rep(row, n => n.EndsWith("NeedItem")).Select(n => ((uint)Int(n, "NeedItemID"), Int(n, "NeedItemCount"))));
         var need = costs.Where(c => c.Id != 0 && c.Num > 0).GroupBy(c => c.Id).Select(g => (Id: g.Key, Num: g.Sum(x => x.Num))).ToList();
-        if (need.Any(c => s.Items.GetValueOrDefault(c.Id) < c.Num)) return new() { Rsp(StatusCode.ItemNotEnough) };
+        if (need.Any(c => Account.Payable(s, c.Id) < c.Num)) return new() { Rsp(StatusCode.ItemNotEnough) };
         var changes = new List<ItemDetail>();
         foreach (var c in need) Account.Consume(s, c.Id, c.Num, changes);
         k.Lv++;
