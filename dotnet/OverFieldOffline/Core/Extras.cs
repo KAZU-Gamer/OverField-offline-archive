@@ -1085,18 +1085,22 @@ public static class Extras
         // (pos 3) and A went back (investigation 2026-12-06).
         var pos = q.Pos;
         // colour: the one asked for, else the colourant's fixed colour (DyeStuff NewDyeType 1), else one of the 5
-        // swatches the client shows for this uvy (DyeSwirl). The recording's one roll gave exactly the swatch of
-        // addRateColorIndex; its odds are not known, so the chosen swatch comes 60 %, the others 10 % each.
+        // swatches the client shows for this uvy (DyeSwirl). addRateColorIndex is the row of the client's colour list
+        // (UIFashionSystem.SetFinalColors): row 0 is the part's current colour (「当前」), rows 1..5 the swatches (「概率提升」),
+        // so the chosen swatch is palette[addRateColorIndex − 1]. 2.29 to 2.32 (before this fix) took
+        // palette[addRateColorIndex]: the swatch right of the chosen one came instead, also for the guarantee
+        // (不具合 2026-12-11). The odds are not known, so the chosen swatch comes 60 %, the others 10 % each.
         // 保証 (Tips_Fashion_Color_Guarantee「カラーリングを5回行うと、次は選択した色が100%確実に染まります」):
         // totalGuaranteeDyeNum counts the random rolls; at 5 the next roll is the chosen swatch and the count starts
-        // again. The chosen swatch coming by luck does not reset it (recording 2026-12-03: 3 -> 4 with the chosen colour).
+        // again. The chosen swatch coming by luck does not reset it (recording 2026-12-03: the count went 3 -> 4 on a roll).
         ColorSave c;
         if (q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0) c = new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue };
         else if (DyeSwirl.FixedColor(colorant) is { } f) c = new ColorSave { Pos = pos, R = f.R, G = f.G, B = f.B };
         else
         {
-            bool sure = x.DyeCount >= DyeGuarantee && q.AddRateColorIndex < DyeSwirl.PaletteSize;
-            c = RollDye(q.Uvy, q.AddRateColorIndex, pos, sure);
+            int target = q.AddRateColorIndex is >= 1 and <= DyeSwirl.PaletteSize ? (int)q.AddRateColorIndex - 1 : -1;
+            bool sure = x.DyeCount >= DyeGuarantee && target >= 0;
+            c = RollDye(q.Uvy, target, pos, sure);
             x.DyeCount = sure ? 0 : x.DyeCount + 1;
             if (sure) Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色：{DyeGuarantee} 回の保証で選んだ色");
         }
@@ -1109,10 +1113,11 @@ public static class Extras
     /// <summary>Random dye rolls before the chosen colour is sure (Tips_Fashion_Color_Guarantee).</summary>
     public const uint DyeGuarantee = 5;
 
-    static ColorSave RollDye(float uvy, uint addRate, uint pos, bool sure)
+    /// <summary>A swatch of the palette: the target (palette index, −1 for none) when sure, else 50 % the target and 50 % any.</summary>
+    static ColorSave RollDye(float uvy, int target, uint pos, bool sure)
     {
         var pal = DyeSwirl.Palette(DyeSwirl.OfficialParams, uvy);
-        int i = addRate < pal.Count && (sure || Random.Shared.Next(100) < 50) ? (int)addRate : Random.Shared.Next(pal.Count);
+        int i = target >= 0 && target < pal.Count && (sure || Random.Shared.Next(100) < 50) ? target : Random.Shared.Next(pal.Count);
         return new ColorSave { Pos = pos, R = pal[i].R, G = pal[i].G, B = pal[i].B };
     }
 

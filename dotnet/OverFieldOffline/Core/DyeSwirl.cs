@@ -12,7 +12,8 @@ namespace OverFieldOffline.Core;
 ///     becomes c^(1.5 − 1.3·clamp01(uvy)).
 ///   * The math is FixedMath.NET's Fix64 (Inutan.Fix64): saturating + − ×, rounded ÷, LUT sine (205887 entries).
 /// Checked against the recording (2026-12-03): the official params, uvy 0.685 → palette[2] = (13, 254, 146), the
-/// colour the live server gave for addRateColorIndex 2.
+/// colour the live server gave for a roll with addRateColorIndex 2 (row 2 of the client's list is palette[1]: the roll
+/// was not the chosen swatch; see Extras.Dye).
 /// </summary>
 public static class DyeSwirl
 {

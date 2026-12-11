@@ -155,8 +155,9 @@ try:
         check("染色: 破棄では保存色が変わらず、応答は OK のみ（衣装の PackNotice なし。公式どおり）",
               ddr and ddr.status == 1 and not ddr.HasField("posColor") and len(ddr.items) == 0 and "PackNotice" not in dd and saved2 == saved,
               (ddr and ddr.status, dd["_order"], saved2, saved))
-        # palette: the client's 5 swatches for the official params at uvy 0.685 (DyeSwirl; the recording's roll was
-        # swatch 2 = 13,254,146 for addRateColorIndex 2)
+        # palette: the client's 5 swatches for the official params at uvy 0.685 (DyeSwirl; the recording's roll gave
+        # 13,254,146 = palette[2]). addRateColorIndex is the row of the client's list: row 0 is the current colour,
+        # rows 1..5 the swatches, so row 2 chooses palette[1] (不具合 2026-12-11: palette[row] came instead)
         OFFICIAL = [0.05, 0.54, 0.6, 0.71, 0.48, 0.59, 0.71, 0.76, 0.18, 0.14, -0.36, 0.84, 0.25, 0.78, -0.77, 0.76, 0.29, 0.95, 0.62, 0.64, 0.37, 0.35, 0.23, 0.74, 0.67, 0.37, -0.45, 0.1, 0.95, 0.13, -0.19, 0.07, 0.96, 0.54, 0.96, 0.44, 0.57, 0.77, 0.97, 0.94, 0.03, 0.26, -0.82, 0.15, 0.38, 0.92, -0.67, 0.8, 0.19, 0.83, -0.37, 0.72, 0.04, 0.69, 0.7, 0.16, 0.93, 0.91, 0.33, 0.01, 0.73, 0.94, -0.38, 0.29]
         check("染色: 染料 401 の候補は公式の 64 値・picture 2", cs and list(cs.param.params) == OFFICIAL and cs.param.pictureId == 2, cs and list(cs.param.params)[:4])
         PAL = [(255, 223, 220), (182, 255, 242), (13, 254, 146), (181, 178, 0), (94, 89, 0)]
@@ -165,18 +166,20 @@ try:
             r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.685, addRateColorIndex=2)).get("OutfitDyeRsp")
             rolls.append(r and (r.posColor.red, r.posColor.green, r.posColor.blue))
         c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))  # 破棄
-        check("染色: 色はクライアントの 5 色パレット内（uvy 0.685 → 公式の 13,254,146 を含む）、選んだ色が最多",
-              all(x in PAL for x in rolls) and rolls.count(PAL[2]) >= 6 and rolls.count(PAL[2]) == max(rolls.count(p) for p in PAL), rolls)
-        # 保証: 5 random rolls, then the chosen colour for sure and the count starts again (Tips_Fashion_Color_Guarantee)
+        check("染色: 色はクライアントの 5 色パレット内（uvy 0.685 → 公式の 13,254,146 を含む）、選んだ色（リストの 2 行目 = パレット 1）が最多",
+              all(x in PAL for x in rolls) and rolls.count(PAL[1]) >= 6 and rolls.count(PAL[1]) == max(rolls.count(p) for p in PAL), rolls)
+        # 保証: 5 random rolls, then the chosen colour for sure and the count starts again (Tips_Fashion_Color_Guarantee).
+        # uvy 0.45, row 1 = palette[0] 121,254,239 (不具合 2026-12-11: the guarantee gave palette[1] 38,141,0)
+        PAL45 = [(121, 254, 239), (38, 141, 0), (185, 197, 0), (169, 151, 0), (2, 0, 238)]
         seq = []
         for _ in range(7):
-            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.685, addRateColorIndex=0)).get("OutfitDyeRsp")
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.45, addRateColorIndex=1)).get("OutfitDyeRsp")
             seq.append(r and (r.totalGuaranteeDyeNum, (r.posColor.red, r.posColor.green, r.posColor.blue)))
         c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))  # 破棄
         cnt = [x[0] for x in seq if x]
         z = cnt.index(0) if 0 in cnt else -1
         check("染色: 5 回の後の 1 回は選んだ色（保証）で回数は 0 に戻る。それ以外は 1 ずつ増える",
-              len(cnt) == 7 and z >= 0 and seq[z][1] == PAL[0] and (z == 0 or cnt[z - 1] == 5)
+              len(cnt) == 7 and z >= 0 and seq[z][1] == PAL45[0] and all(x[1] in PAL45 for x in seq) and (z == 0 or cnt[z - 1] == 5)
               and all(cnt[i] == cnt[i - 1] + 1 for i in range(1, 7) if i != z) and save()["Ext"].get("DyeCount", 0) == cnt[-1], seq)
         c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=405))
         fx = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.3, addRateColorIndex=1)).get("OutfitDyeRsp")
