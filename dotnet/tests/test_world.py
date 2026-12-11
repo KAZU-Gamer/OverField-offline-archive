@@ -177,15 +177,20 @@ try:
     check("kill of 1104 counts task 20102113 (DungeonKillMonest)", ach(r).get(20102113) == 1, r["_order"])
     r = c.call(P.new("MonsterDeadReq", monsterId=1107))
     check("kill of the boss 1107 (NewTag 3) counts task 20102111 (DungeonKillMonestType)", ach(r).get(20102111) == 1, r["_order"])
+    # 「ボス以外の箱を開ける」(OpenDungeonSpecialTypeTreasureBox, Param [21111, 1] = ETreasureBoxRewardType DungeonNormal):
+    # the boss chest 22111101 (type 2) and the red chest 22111102 (type 4 DungeonSpecial) do not count (不具合 2026-12-11)
+    r4 = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=4, loc_type=1)); r5 = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=5, loc_type=1))
+    rpick = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=5, pickIndex=-1, loc_type=1))  # picked up right away, as before
+    check("boss and red chests do not count task 20102112", 20102112 not in ach(r4) and 20102112 not in ach(r5), (ach(r4), ach(r5)))
     box = {}
     for i in (3, 2, 0, 1):
         r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=i, loc_type=1)); box[i] = r["TreasureBoxOpenRsp"]
     check("four dungeon chests -> task 20102112 = 4", ach(r).get(20102112) == 4, r["_order"])
     def bi(o): return {d.mainItem.itemId: d.mainItem.baseItem.num for d in o.items if d.mainItem.HasField("baseItem")} | {d.mainItem.itemId: 1 for d in o.items if not d.mainItem.HasField("baseItem")}
     check("small chests (pool 3021151.. by box ID) hold game-data items, not the old placeholder", all(box[i].status == 1 and box[i].items for i in (0, 1, 2, 3)), {i: bi(box[i]) for i in box})
-    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=4, loc_type=1)); big = bi(r["TreasureBoxOpenRsp"])
+    big = bi(r4["TreasureBoxOpenRsp"])
     check("big chest 22111101 (pool 3021121): coins 101 like the recording", big.get(101, 0) > 0, big)
-    r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=5, loc_type=1)); red = bi(r["TreasureBoxOpenRsp"])
+    r = r5; red = bi(r["TreasureBoxOpenRsp"])
     check("red chest 22111102 (fixed pool 3000111) = weapon 1402303 like the recording", list(red) == [1402303], red)
     wi = r["TreasureBoxOpenRsp"].items[0].mainItem.weapon
     check("... rolled like the live server: Lv = Dungeon.MonsterLv 46 -6..+4, propertyIndex = level row, star 1, stats 0-100, sub-properties <= 2 slots",
@@ -197,7 +202,7 @@ try:
           and all(d.mainItem.weapon.instanceId for d in allitems if d.mainItem.itemTag == 2)
           and all(d.mainItem.HasField("armor") and d.mainItem.armor.instanceId and not d.mainItem.HasField("weapon") for d in allitems if d.mainItem.itemTag == 3),
           [(d.mainItem.itemId, d.mainItem.itemTag, d.packType) for d in allitems])
-    r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=5, pickIndex=-1, loc_type=1))
+    r = rpick
     got = [d.mainItem.weapon for n in r["_all"].get("PackNotice", []) for d in n.items if d.mainItem.HasField("weapon") and d.mainItem.weapon.weaponId == 1402303]
     check("... pickup keeps the stats shown when opened", got and got[0].level == wi.level and got[0].attack == wi.attack and list(got[0].randomProperty) == list(wi.randomProperty) and got[0].instanceId == wi.instanceId != 0,
           got and (got[0].level, got[0].attack, wi.level, wi.attack))

@@ -37,6 +37,14 @@ public static class Handlers
         ["ClaimQuestRewardReq"] = Gen(ClaimQuest),
         // スタンプ（絵文字）と動作（写真 1041 など）: 通行証のミッション「スタンプを送信する」「写真を撮る」
         ["PopEmojiReq"] = Gen((s, p, r) => { Account.Progress(s.Save, EAchieveCondition.Emotion, ((PopEmojiReq)r).EmojiId); return Out(new PopEmojiRsp { Status = StatusCode.Ok }); }),
+        // チャットのスタンプ (ChatSystem.SendEmtion -> SendChatMsgReq.expression): アルバイト「スタンプ使用」など
+        // (Achieve condition Emotion). Before the fix it answered with the generic OK only and counted nothing (不具合 2026-12-11).
+        ["SendChatMsgReq"] = Gen((s, p, r) =>
+        {
+            var q = (SendChatMsgReq)r;
+            if (q.Expression != 0) Account.Progress(s.Save, EAchieveCondition.Emotion, q.Expression);
+            return Out(new SendChatMsgRsp { Status = StatusCode.Ok, Text = q.Text });
+        }),
         ["SendActionReq"] = Gen((s, p, r) => SendAction(s.Save, ((SendActionReq)r).ActionId)),
         ["GachaListReq"] = Gen((s, p, r) => Out(Commerce.GachaList(s.Save))),
         ["GachaReq"] = Gen((s, p, r) => Out(Commerce.Gacha(s.Save, (GachaReq)r))),
@@ -248,6 +256,9 @@ public static class Handlers
         ["RemoveCampFireReq"] = Gen((s, p, r) => Out(Extras.RemoveCampFire(s.Save, (RemoveCampFireReq)r))),
         ["OutfitColorantSelectReq"] = Gen((s, p, r) => Out(Extras.ColorantSelect(s.Save, (OutfitColorantSelectReq)r))),
         ["OutfitDyeReq"] = Gen((s, p, r) => Out(Extras.Dye(s.Save, (OutfitDyeReq)r))),
+        // GenericGameAReq 7 [outfit id]: ランダム染色剤のリセット (UIFashionSystem.OnRefresh); the client then sends
+        // OutfitColorantSelectReq again and draws the new swatches. Other ids: the generic answer.
+        ["GenericGameAReq"] = Gen((s, p, r) => r is GenericGameAReq { GenericMsgId: Extras.DyeRefreshMsgId } q ? Out(Extras.DyeRefresh(s.Save, q)) : null),
         ["OutFitDyeSaveReq"] = Gen((s, p, r) => Out(Extras.DyeSave(s.Save, (OutFitDyeSaveReq)r, NameOf(s, null)))),
         // ラプラスツリー, abilities, 探索バッグ (Laplace.cs)
         ["BlessTreeReq"] = Gen((s, p, r) => Out(Bless.Info(s.Save, (BlessTreeReq)r))),
@@ -339,6 +350,7 @@ public static class Handlers
         World.SyncExploration(sv);
         if (Laplace.Changes(sv) is { } badge) o.Add(OutMsg.Of(badge));
         foreach (var m in WishQuests.Changes(sv)) o.Add(OutMsg.Of(m)); // 祈願クエスト: 05:00 を越えたら新しい 4 つ
+        PartTime.Refresh(sv); // アルバイト: 05:00 を越えたら・解放されたら新しい 5 つ（QuestNotice は下の PendingQuests で送る）
         if (Config != null) foreach (var m in BattlePass.Changes(Config, sv)) o.Add(OutMsg.Of(m)); // 通行証のミッション
         if (sv.PendingQuests.Count > 0)
         {
@@ -349,6 +361,17 @@ public static class Handlers
             var rest = sv.Quests.Where(q => sv.PendingQuests.Contains(q.Id) && !sent.Contains(q.Id)).ToList();
             if (rest.Count > 0) o.Add(QuestNotice(rest));
             sv.PendingQuests.Clear();
+        }
+        // 公式（記録 2026-12-03）: every QuestNotice carries the アルバイト bonuses left (dailyQuestDayBonusInfo, 2/5/9 → 1/5/9
+        // after a ×20 claim); the client shows 今週の残り from them
+        for (int i = 0; i < o.Count; i++)
+        {
+            if (o[i].Name != nameof(QuestNotice)) continue;
+            var qn = Pb.QuestNotice.Parser.ParseFrom(o[i].Body);
+            if (qn.DailyQuestDayBonusInfo != null) continue;
+            qn.DailyQuestDayBonusInfo = PartTime.BonusLeft(sv);
+            qn.RandomQuestBonusInfo ??= new RandomQuestBonus();
+            o[i] = OutMsg.Of(qn);
         }
     }
 
@@ -508,6 +531,7 @@ public static class Handlers
             Safe(() => Commerce.MigrateGachaDuplicates(sv, s.Store.HasCapture ? CaptureSeed.RecordedOwned(s.Store.Replay) : new HashSet<uint>())); // v0.4.9 以前の募集の補填 (2.32)
             BattlePass.OnLogin(sv); // 通行証: the client takes the pass of the clock given at login; missions count there only
             if (WishQuests.Refresh(sv)) sv.PendingQuests.RemoveWhere(WishQuests.IsWish); // 祈願クエスト（日課）: the main data below carries them
+            if (PartTime.Refresh(sv)) sv.PendingQuests.RemoveWhere(PartTime.IsPartTime); // アルバイト: the main data below carries them
             s.Store.Persist();
             sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
             rsp.PlayerId = sv.UserId;
@@ -523,9 +547,14 @@ public static class Handlers
             foreach (var c in sv.Characters) rsp.Characters.Add(Account.CharacterPb(c));
             rsp.Team = new Team { Char1 = sv.Team.ElementAtOrDefault(0), Char2 = sv.Team.ElementAtOrDefault(1), Char3 = sv.Team.ElementAtOrDefault(2) };
             BattlePass.EnsureUnlocked(sv); // older saves past the tutorial
+            // functions the finished quests should have opened (外伝クエスト, rewards missed by older saves); they go out in
+            // this answer's unlockFunctions, so no separate notice
+            foreach (var id in Unlocks.CatchUp(sv)) sv.PendingUnlocks.Remove(id);
+            World.CatchUpScenicPhotos(sv); // 写真 of scenic spots finished before the fix (they open the 文献 collectibles)
             rsp.UnlockFunctions.Clear();
             rsp.UnlockFunctions.AddRange(sv.UnlockFunctions);
-            rsp.QuestDetail = new QuestDetail { RandomQuestBonusLeft = new RandomQuestBonus() };
+            // 今週の残り (アルバイトの ×20 / ×10 / ×5): the live server sent the same counts as week and day left
+            rsp.QuestDetail = new QuestDetail { RandomQuestBonusLeft = new RandomQuestBonus(), DailyQuestBonusWeekLeft = PartTime.BonusLeft(sv), DailyQuestBonusDayLeft = PartTime.BonusLeft(sv) };
             foreach (var q in sv.Quests) rsp.QuestDetail.Quests.Add(Account.QuestPb(q));
             rsp.QuestDetail.Quests.AddRange(BattlePass.Quests(sv)); // 通行証のミッション（quest ID なし・activityId 付き）
             rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
@@ -729,7 +758,7 @@ public static class Handlers
         {
             var got = new List<ItemDetail>();
             Account.GrantRewardPool(sv, Account.TutorialRewardPool, got);
-            var unlock = Account.TutorialUnlockFunctions.Where(x => !sv.UnlockFunctions.Contains(x)).ToList();
+            var unlock = Account.TutorialUnlockFunctions.Append(Unlocks.BlessingTree).Where(x => !sv.UnlockFunctions.Contains(x)).ToList();
             sv.UnlockFunctions.AddRange(unlock);
             foreach (var x in unlock) { sv.Items[x] = 1; got.Add(Account.BaseDetail(x, 1)); } // function items are bag items too
             if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }
@@ -775,24 +804,34 @@ public static class Handlers
         var q = sv.Quests.FirstOrDefault(x => x.Id == req.QuestId) ?? Account.AddQuest(sv, req.QuestId);
         if (q == null) return Out(new ClaimQuestRewardRsp { Status = StatusCode.Fail });
         var got = new List<ItemDetail>();
+        var had = new Dictionary<uint, long>(sv.Items);
         if (q.Status != (int)QuestStatus.Finish)
         {
             // アルバイト (依頼, EQuestType Delegate) / 祈願クエスト (RandomEvent): 通行証のミッションなどの回数
-            if (GameData.Quests.TryGetValue((int)q.Id, out var qc) && qc.NewType == (int)EQuestType.DelegateQuest) Account.Progress(sv, EAchieveCondition.DailyQuestNum, q.Id);
+            if (GameData.Quests.TryGetValue((int)q.Id, out var qc) && qc.NewType is (int)EQuestType.DelegateQuest or (int)EQuestType.DailyQuest) Account.Progress(sv, EAchieveCondition.DailyQuestNum, q.Id);
             if (GameData.Quests.TryGetValue((int)q.Id, out var qw) && qw.NewType == (int)EQuestType.RandomEventQuest) Account.Progress(sv, EAchieveCondition.FinishWishQuest, q.Id);
             foreach (var c in q.Conds) { c.Status = (int)QuestStatus.Finish; c.Progress = Math.Max(1, c.Progress); }
             q.Status = (int)QuestStatus.Finish;
             if (GameData.Quests.TryGetValue((int)q.Id, out var cfg))
             {
-                if (cfg.Reward != 0) Account.GrantRewardPool(sv, cfg.Reward, got);
+                // アルバイト: the reward × the quest's multiplier (×20 / ×10 / ×5 while the week has some left)
+                int times = PartTime.IsPartTime(q.Id) ? PartTime.Claim(sv, q) : 1;
+                for (int i = 0; i < times; i++) if (cfg.Reward != 0) Account.GrantRewardPool(sv, cfg.Reward, got);
                 if (cfg.FirstReward != 0) Account.GrantRewardPool(sv, cfg.FirstReward, got);
             }
             Account.AddNext(sv, q, null);
         }
         var rsp = new ClaimQuestRewardRsp { Status = StatusCode.Ok, Quest = Account.QuestPb(q), RandomQuestBonus = new RandomQuestBonus() };
-        rsp.Items.AddRange(Account.Shown(got));
+        rsp.Items.AddRange(Account.Shown(got, had));
         var outList = Out(rsp);
         if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }
+        if (PartTime.IsPartTime(q.Id))
+        {
+            // the week's bonuses left after the claim (QuestNotice.dailyQuestDayBonusInfo)
+            var qn = new QuestNotice { Status = StatusCode.Ok, DailyQuestDayBonusInfo = PartTime.BonusLeft(sv) };
+            qn.Quests.Add(Account.QuestPb(q));
+            outList.Add(OutMsg.Of(qn));
+        }
         return outList;
     }
 

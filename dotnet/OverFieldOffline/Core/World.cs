@@ -97,7 +97,15 @@ public static class World
             if (!Scenics.Value.TryGetValue(id, out var sc)) return new() { new FlagBattleStateUpdateRsp { Status = StatusCode.CfgNotFound } };
             data.State = BattleState.Finish;
             data.VoiceId = (uint)sc.GuideVoice;
-            if (first && sc.FirstRewardID != 0) foreach (var (i, n) in Field.Roll(s, sc.FirstRewardID)) Field.Give(s, i, n, g);
+            // FirstRewardID is a Reward.WorldLevelPool (1001 -> 201010 -> pool 201011 = 写真 10701001..4). The photos open
+            // the 文献 collectibles (CollectionItem 103xxxxx: ItemID = its 写真, CollectionModel.CheckIsUnlocked needs it in
+            // the bag). Before the fix it rolled 201010 as a plain pool, which does not exist, so no photo came and no 文献 was placed
+            // (不具合 2026-12-11)
+            if (first && sc.FirstRewardID != 0)
+            {
+                foreach (var (i, n) in Field.Roll(s, Field.ByWorldLevel(s, sc.FirstRewardID))) Field.Give(s, i, n, g);
+                Log.Info($"景勝地 {id} の報酬: {string.Join("、", g.Shown.Select(d => GameData.ItemName((int)d.MainItem.ItemId)))}");
+            }
         }
         else if (req.BattleState == BattleState.Fail) data.State = BattleState.Fail;
         bool finished = data.State == BattleState.Finish;
@@ -121,6 +129,24 @@ public static class World
         return Field.WithPack(rsp, g, s, quests);
     }
 
+
+    /// <summary>
+    /// Login: the 写真 (107xxxxx) of scenic spots finished before this fix, when their reward did not come (see FlagBattle).
+    /// Only the photos are given again; the rest of the first reward is not repeated. Returns the photos given.
+    /// </summary>
+    public static List<uint> CatchUpScenicPhotos(PlayerSave s)
+    {
+        var given = new List<uint>();
+        foreach (var (id, m) in s.Field.Missions)
+        {
+            if (m.Type != (int)EMissionType.ScenicSpot || m.FinishTimes == 0) continue;
+            if (!Scenics.Value.TryGetValue(id, out var sc) || sc.FirstRewardID == 0) continue;
+            foreach (var (i, _) in Field.Roll(s, Field.ByWorldLevel(s, sc.FirstRewardID)))
+                if (i / 100000 == 107 && s.Items.GetValueOrDefault(i) < 1) { Account.Grant(s, i, 1, new()); given.Add(i); }
+        }
+        if (given.Count > 0) Log.Info($"終わった景勝地の写真を渡す: {string.Join(", ", given)}");
+        return given;
+    }
 
     // ------------------------------------------------------------ encounter battles
     public static List<IMessage> EncounterInfo(PlayerSave s, BattleEncounterInfoReq req)

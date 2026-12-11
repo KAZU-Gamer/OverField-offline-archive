@@ -477,8 +477,9 @@ public static class Equipment
                 if (row == null || row.ReleaseRewardItem.Count == 0) continue;
                 var it = row.ReleaseRewardItem[Math.Min(star, row.ReleaseRewardItem.Count) - 1];
                 var got = new List<ItemDetail>();
+                var had = new Dictionary<uint, long>(s.Items);
                 Account.Grant(s, (uint)it.ReleaseRewardID, Math.Max(1, it.ReleaseRewardCount), got);
-                rsp.Items.AddRange(Account.Shown(got)); changes.AddRange(got);
+                rsp.Items.AddRange(Account.Shown(got, had)); changes.AddRange(got);
             }
             s.Pets.Remove(p);
             if (s.CurrentPet == id) s.CurrentPet = 0;

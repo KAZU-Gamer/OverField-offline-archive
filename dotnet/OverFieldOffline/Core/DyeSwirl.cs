@@ -29,6 +29,25 @@ public static class DyeSwirl
         0.19, 0.83, -0.37, 0.72, 0.04, 0.69, 0.7, 0.16, 0.93, 0.91, 0.33, 0.01, 0.73, 0.94, -0.38, 0.29,
     };
 
+    public const int ParamCount = 64;
+
+    /// <summary>
+    /// New swirl values (ランダム染色剤のリセット), in the ranges of the live server's values: centre x / y 0..1,
+    /// strength −1..1 (the sign turns the swirl), radius 0.01..1 (never 0: the client divides by it). Two decimals as the live ones.
+    /// </summary>
+    public static double[] RandomParams(Random r)
+    {
+        var v = new double[ParamCount];
+        for (int i = 0; i < 16; i++)
+        {
+            v[4 * i] = r.Next(0, 101) / 100.0;
+            v[4 * i + 1] = r.Next(0, 101) / 100.0;
+            v[4 * i + 2] = r.Next(-100, 101) / 100.0;
+            v[4 * i + 3] = r.Next(1, 101) / 100.0;
+        }
+        return v;
+    }
+
     const int W = 94, H = 428;
     static readonly Lazy<byte[]> Tex = new(() =>
     {

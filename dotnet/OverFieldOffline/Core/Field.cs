@@ -156,6 +156,14 @@ public static class Field
     static readonly Lazy<M.AllTreasureBoxDatas> BoxTables = new(() => GameData.LoadTable<M.AllTreasureBoxDatas>("TreasureBox"));
     static readonly Lazy<Dictionary<int, List<int>>> BoxRefresh = new(() =>
         BoxTables.Value.CollectionTreasureBox.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().RefreshTime.ToList()));
+    /// <summary>TreasureBox.NewTreasureBoxRewardType: 1 = a chest of the dungeon (normal and red hidden ones), 2 = the boss chest, 4 = ...</summary>
+    static readonly Lazy<Dictionary<int, int>> BoxRewardTypes = new(() =>
+        BoxTables.Value.TreasureBox.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().NewTreasureBoxRewardType));
+
+    /// <summary>The reward type of a dungeon's chest by its index (0 when unknown).</summary>
+    internal static int DungeonBoxRewardType(uint dungeon, uint index) =>
+        DungeonBoxes.Value.TryGetValue(dungeon, out var boxes) && boxes.TryGetValue(index, out var id) && BoxRewardTypes.Value.TryGetValue((int)id, out var t) ? t : 0;
+
     static readonly Lazy<Dictionary<int, int>> BoxTypes = new(() =>
         BoxTables.Value.TreasureBox.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().NewTreasureBoxType));
 
@@ -630,7 +638,7 @@ public static class Field
     /// Index of a dungeon's hidden chest (隠し宝箱, DungeonData.isOpenSecretBox): the chest of kind 2, number 01
     /// (2 DDDDD 2 01 / 5 DDDD 2 01). Its pool holds an inscription: 221111201 -> 20002 汎用・治癒 (recording 2026-12-03,
     /// index 0 there), 211107201 -> 20301 射撃型・増傷 (index 4 in 浮き廊 11107). Before 2026-12-05 index 0 was assumed,
-    /// so in 11107 the hidden chest never counted and the HUD said 隠し宝箱が見つかりませんでした (不具合).
+    /// so in 11107 the hidden chest never counted and the HUD said 隠し宝箱が見つかりませんでした (不具合 2026-12-05).
     /// null when the dungeon has no such chest.
     /// </summary>
     internal static uint? SecretBoxIndex(uint dungeon)
@@ -1286,6 +1294,25 @@ public static class Field
         for (uint t = 0; t <= 5; t++) yield return GatherLimitPb(s, scene, t);
     }
 
+    /// <summary>ItemLevel table: gathered item -> its number of levels (voice ItemLevelItem.VoiceID = item × 100 + level).</summary>
+    static readonly Lazy<Dictionary<uint, int>> ItemLevels = new(() =>
+        GameData.LoadTable<M.AllItemLevelDatas>("ItemLevel").ItemLevel.Datas.ToDictionary(x => (uint)x.ID, x => x.ItemLevelItem.Count));
+
+    /// <summary>
+    /// GatherRsp.itemLevel: the n-th gather of the item while n is within its ItemLevel rows (1..3), else 0.
+    /// The client (ItemLevelSystem.OnUpdateItemLevel -> PlayDubbing) plays Fei's line item × 100 + level
+    /// (「主城采集-向日葵-浅-第1次/第2次/第3次」); the live server sent 0 for an item gathered long before (recording
+    /// 2026-12-03, 20600019). Before the fix the level was always 1, so the 1st line played on every gather
+    /// (不具合 2026-12-11).
+    /// </summary>
+    static uint NextItemLevel(PlayerSave s, uint item)
+    {
+        if (!ItemLevels.Value.TryGetValue(item, out var levels)) return 0;
+        var n = s.Ext.ItemGathers.GetValueOrDefault(item) + 1;
+        s.Ext.ItemGathers[item] = n;
+        return n <= levels ? n : 0;
+    }
+
     public static List<IMessage> Gather(PlayerSave s, GatherReq req)
     {
         var it = req.GatherItem ?? new GatherItem();
@@ -1304,7 +1331,7 @@ public static class Field
         var g = new Grants();
         // over the daily limit the node still breaks, but gives nothing (GATHER_LIMIT)
         if (limit > 0 && count >= limit)
-            return new() { new GatherRsp { Status = StatusCode.GatherLimit, Index = it.Index, ItemLevel = 1 } };
+            return new() { new GatherRsp { Status = StatusCode.GatherLimit, Index = it.Index } };
         s.Field.GatherDaily[key] = ++count;
         if (it.IsLucky) s.Field.GatherDaily[$"{Today}:L{type}"] = s.Field.GatherDaily.GetValueOrDefault($"{Today}:L{type}") + 1;
         var tk = $"{s.SceneId}:{type}";
@@ -1325,7 +1352,7 @@ public static class Field
         var gl = GatherLimitPb(s, s.SceneId, type);
         var rsp = new GatherRsp
         {
-            Status = StatusCode.Ok, Index = it.Index, ItemLevel = 1,
+            Status = StatusCode.Ok, Index = it.Index, ItemLevel = entries.Count > 0 ? NextItemLevel(s, (uint)entries[0].ItemID) : 0,
             GroupGatherLimit = new GroupGatherLimit { GatherGroupId = node.Group, GatherLimit = gl },
             SceneGatherLimit = new SceneGatherLimit { SceneId = s.SceneId },
         };

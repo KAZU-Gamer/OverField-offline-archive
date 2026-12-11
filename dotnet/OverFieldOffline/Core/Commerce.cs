@@ -636,11 +636,12 @@ public static class Commerce
         if (costs.Any(c => Account.Payable(s, c.Id) < c.Num)) return new() { Fail(StatusCode.ItemNotEnough) };
         foreach (var c in costs) Account.Consume(s, c.Id, c.Num, changes);
         var got = new List<ItemDetail>();
+        var had = new Dictionary<uint, long>(s.Items);
         Account.Grant(s, (uint)it.ItemID, (long)Math.Max(1, it.ItemNum) * times, got);
         counter.Times += times;
         if (shop?.NewShopType == (int)EShopType.CharacterBp) Extras.OnCharBpBought(s, req.ShopId); // キャラ実績の有償報酬
         var rsp = new ShopBuyRsp { Status = StatusCode.Ok, ShopId = req.ShopId, Grids = GridPb(s, req.ShopId, gi, counter.Times) };
-        rsp.Items.AddRange(Account.Shown(got));
+        rsp.Items.AddRange(Account.Shown(got, had));
         var pack = new PackNotice { Status = StatusCode.Ok };
         pack.Items.AddRange(changes.Concat(got));
         return new() { rsp, pack };

@@ -137,7 +137,13 @@ public static class Dungeons
     {
         if (s.DungeonId == 0 || !s.Field.Dungeons.TryGetValue(s.DungeonId, out var d) || !d.Boxes.Add(index)) return Enumerable.Empty<IMessage>();
         d.SecretBox = SecretOpened(s.DungeonId, d) || (Field.SecretBoxIndex(s.DungeonId) == null && index == 0);
-        return Track(s, a => a.NewAchieveCondition == (int)EAchieveCondition.OpenDungeonSpecialTypeTreasureBox ? (uint)d.Boxes.Count : null).ToList();
+        // 「ボス以外の箱を開ける」: Achieve.Param = [dungeon, chest reward type 1]. Type 1 = the normal and the red hidden
+        // chests (11101 needs 5 = 4 normal + the hidden one; 110 of the 112 tasks equal their type-1 chests), not the boss
+        // chest (type 2) or type 4. Before the fix every chest counted, the boss chest too (不具合 2026-12-11)
+        uint dungeon = s.DungeonId;
+        return Track(s, a => a.NewAchieveCondition == (int)EAchieveCondition.OpenDungeonSpecialTypeTreasureBox
+            ? (uint)Math.Min(Math.Max(1, a.CountParam), d.Boxes.Count(i => a.Param.Count < 2 || Field.DungeonBoxRewardType(dungeon, i) == a.Param[1]))
+            : null).ToList();
     }
 
     public static List<IMessage> View(PlayerSave s, DungeonViewReq req)

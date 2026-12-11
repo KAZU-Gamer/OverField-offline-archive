@@ -178,6 +178,29 @@ public static class Account
     /// <summary>The entries of a grant to show as obtained (without the characters only updated).</summary>
     public static IEnumerable<ItemDetail> Shown(IEnumerable<ItemDetail> l) => l.Where(d => !IsEquipUpdate(d));
 
+    /// <summary>
+    /// The rewards to show (a response's items): the amount gained of each item, not the new total the PackNotice entries
+    /// carry. `had` is s.Items before the grant. Before the fix the totals were shown, e.g. for アルバイト rewards (不具合 2026-12-11).
+    /// </summary>
+    public static List<ItemDetail> Shown(IEnumerable<ItemDetail> got, IReadOnlyDictionary<uint, long> had)
+    {
+        var res = new List<ItemDetail>();
+        var at = new Dictionary<uint, int>();
+        foreach (var d in Shown(got))
+        {
+            var c = d.Clone();
+            if (c.MainItem?.BaseItem is { } b)
+            {
+                var id = c.MainItem.ItemId;
+                b.Num = Math.Max(0, b.Num - had.GetValueOrDefault(id));
+                if (at.TryGetValue(id, out var k)) { res[k] = c; continue; } // the later entry carries the later total
+                at[id] = res.Count;
+            }
+            res.Add(c);
+        }
+        return res.Where(x => x.MainItem?.BaseItem is not { Num: <= 0 }).ToList();
+    }
+
     static WeaponSave NewWeapon(PlayerSave s, uint weaponId)
     {
         var w = new WeaponSave { Instance = s.NextInstanceId++, WeaponId = weaponId };
@@ -632,6 +655,7 @@ public static class Account
             int before = s.PendingPack.Count;
             if (cfg.Reward != 0) GrantRewardPool(s, cfg.Reward, s.PendingPack);
             if (cfg.FirstReward != 0) GrantRewardPool(s, cfg.FirstReward, s.PendingPack);
+            Unlocks.OnQuestFinished(s, q, s.PendingPack);
             Log.Info($"クエスト {q.Id} 達成" + (s.PendingPack.Count > before ? "：報酬 " + string.Join("、", s.PendingPack.Skip(before).Select(d => GameData.ItemName((int)d.MainItem.ItemId))) : ""));
         }
         else Log.Info($"クエスト {q.Id} の条件を達成（報酬は受取待ち）");
@@ -674,7 +698,7 @@ public static class Account
 
     public static Pb.Quest QuestPb(QuestSave q)
     {
-        var p = new Pb.Quest { QuestId = q.Id, Status = (QuestStatus)q.Status, BonusTimes = 1 };
+        var p = new Pb.Quest { QuestId = q.Id, Status = (QuestStatus)q.Status, BonusTimes = Math.Max(1, q.Bonus) };
         // 公式（記録 2026-12-03, 500111・521005）: 条件を満たし報酬が受取待ちのクエストは、条件も Completed。
         // 条件の Finish は受け取った後だけ。Finish のまま送ると NPC 依頼の画面が「完了」になり受け取れない（不具合 2026-12-07）。
         bool waiting = q.Status == (int)QuestStatus.Completed;

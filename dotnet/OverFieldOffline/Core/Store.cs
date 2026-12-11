@@ -161,6 +161,8 @@ public sealed class QuestSave
     public uint Id { get; set; }
     public int Status { get; set; } = 1;
     public List<CondSave> Conds { get; set; } = new();
+    /// <summary>アルバイト (DailyQuest): the reward multiplier given with the quest (Quest.bonusTimes, ×20 / ×10 / ×5); 0 = 1.</summary>
+    public uint Bonus { get; set; }
 }
 
 public sealed class FurnitureSave

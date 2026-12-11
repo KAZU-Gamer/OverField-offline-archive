@@ -36,7 +36,7 @@ GIFT = 6000010
 run("grant", str(MAKE_MAT), "100")
 run("grant", "170", "2"); run("grant", str(GIFT), "1"); run("grant", "124", "1000"); run("grant", "102", "50")
 run("grant", str(WEAPON))
-run("grant", "401", "40")  # a colourant (recording: 401)
+run("grant", "401", "60")  # a colourant (recording: 401)
 run("grant", "405", "1")  # a fixed-colour colourant (DyeStuff 405 = 255,0,0)
 p = start()
 try:
@@ -141,11 +141,11 @@ try:
         check("染色: 染料の選択で色の候補（64 個）", cs and cs.status == 1 and len(cs.param.params) == 64, cs and cs.status)
         # 2.31: a new outfit has scheme slot 0 only (official recording); slot 1 comes with a duplicate and is bought
         lk = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
-        check("染色: 解放していない配色 1 は染められない（OutfitSchemeIndexNotUnlock 1401）", lk and lk.status == 1401 and save()["Items"].get("401") == 40, lk and lk.status)
+        check("染色: 解放していない配色 1 は染められない（OutfitSchemeIndexNotUnlock 1401）", lk and lk.status == 1401 and save()["Items"].get("401") == 60, lk and lk.status)
         ul = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=1)).get("OutfitDyeUnlockIndexRsp")
         check("染色: 重複で増えていない枠は解放できない", ul and ul.status == 1401, ul and ul.status)
         dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=0)); dr = dy.get("OutfitDyeRsp")
-        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 39, dr and (dr.status, save()["Items"].get("401")))
+        check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 59, dr and (dr.status, save()["Items"].get("401")))
         ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
         saved = save()["Ext"]["Dyes"].get(f"{outfit}:0", [])
         check("染色: 保存で衣装の配色 0 に残る", dsr and dsr.status == 1 and len(saved) == 1 and saved[0]["R"] == dr.posColor.red, (dsr and dsr.status, saved))
@@ -187,6 +187,28 @@ try:
         check("染色: 固定色の染料は保証の回数に入らない", fx and fx.totalGuaranteeDyeNum == save()["Ext"].get("DyeCount", 0) == cnt[-1], fx and (fx.totalGuaranteeDyeNum, cnt[-1]))
         check("染色: 固定色の染料 405 は表の色 255,0,0", fx and fx.status == 1 and (fx.posColor.red, fx.posColor.green, fx.posColor.blue) == (255, 0, 0), fx and fx.posColor)
         c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401))
+        # ランダム染色剤のリセット: GenericGameAReq 7 [outfit], then the client selects again and draws new swatches
+        # (不具合 2026-12-11: the select gave the same values and the swatches stayed)
+        def refresh(o):
+            return c.call(P.new("GenericGameAReq", generic_msg_id=7, params=[P.new("CommonParam", int_value=o)])).get("GenericGameARsp")
+        rf = refresh(outfit)
+        cs2 = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
+        cs3 = c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401)).get("OutfitColorantSelectRsp")
+        v2 = list(cs2.param.params) if cs2 else []
+        ok_rng = len(v2) == 64 and all(0 <= v2[4 * i] <= 1 and 0 <= v2[4 * i + 1] <= 1 and -1 <= v2[4 * i + 2] <= 1 and 0 < v2[4 * i + 3] <= 1 for i in range(16))
+        check("染色: リセットの応答は OK（番号 7）", rf and rf.status == 1 and rf.generic_msg_id == 7, rf)
+        check("染色: リセットの後の選択で色見本の値が変わり（64 個・範囲内）、選び直しても同じ",
+              v2 != OFFICIAL and ok_rng and cs3 and list(cs3.param.params) == v2 and cs2.param.pictureId == 2, v2[:8])
+        sp = save()["Ext"].get("DyeParams", {}).get(str(outfit))
+        check("染色: リセットした値はセーブに残る", sp is not None and [round(x, 2) for x in sp] == [round(x, 2) for x in v2], sp and sp[:4])
+        rolls2 = []
+        for _ in range(10):
+            r = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=2, schemeIndex=0, uvy=0.45, addRateColorIndex=1)).get("OutfitDyeRsp")
+            rolls2.append(r and (r.posColor.red, r.posColor.green, r.posColor.blue))
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=2))  # 破棄
+        check("染色: リセットの後は新しい色見本から染まる（元の uvy 0.45 の 5 色以外も出る）", any(x not in PAL45 for x in rolls2), rolls2)
+        rb = refresh(999999)
+        check("染色: 持っていない衣装のリセットは失敗", rb and rb.status != 1, rb)
         worn = save()["Characters"][0].get("Hair") or 0
         if worn:
             c.call(P.new("OutfitDyeReq", outfitId=worn, pos=1))

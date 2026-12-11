@@ -171,6 +171,14 @@ try:
     r = c.call(P.new("PopEmojiReq", emojiId=1))
     n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
     check("missions: a stamp (PopEmojiReq) -> 80200203 1/3 in QuestNotice", n.get(80200203) == (1, 1), (r["_order"], n))
+    # チャットのスタンプ (SendChatMsgReq.expression, ChatSystem.SendEmtion) also counts (不具合 2026-12-11)
+    r = c.call(P.new("SendChatMsgReq", expression=3))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    cr = r.get("SendChatMsgRsp")
+    check("missions: a chat stamp (SendChatMsgReq expression) -> 80200203 2/3, answer OK", cr and cr.status == 1 and n.get(80200203) == (2, 1), (r["_order"], n))
+    r = c.call(P.new("SendChatMsgReq", text="hello"))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: a chat text without a stamp does not count", 80200203 not in n and r.get("SendChatMsgRsp") and r.get("SendChatMsgRsp").text == "hello", (r["_order"], n))
     r = c.call(P.new("SendActionReq", actionId=1041))
     n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
     check("missions: a photo (SendActionReq 1041) -> 80200102 done", n.get(80200102) == (1, 2), (r["_order"], n))
@@ -189,8 +197,15 @@ try:
     r = login(c)
     ms = missions(r["PlayerMainDataRsp"].quest_detail.quests)
     s = season(r["ActivityBattlePassInfoNotice"], DEC)
-    check("missions: progress and the daily claim are kept (dailyAchieveRewardLst)", ms.get(80200203) == (1, 1) and 80200100 in s.dailyAchieveRewardLst,
+    check("missions: progress and the daily claim are kept (dailyAchieveRewardLst)", ms.get(80200203) == (2, 1) and 80200100 in s.dailyAchieveRewardLst,
           (ms.get(80200203), list(s.dailyAchieveRewardLst)))
+    # a mission stops at its goal and is not sent again (不具合 2026-12-11: re-sent as done after every action)
+    r = c.call(P.new("PopEmojiReq", emojiId=1))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: the 3rd stamp completes 80200203 (3/3)", n.get(80200203, (0, 0))[0] == 3, (r["_order"], n))
+    r = c.call(P.new("PopEmojiReq", emojiId=1))
+    n = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
+    check("missions: a 4th stamp sends no QuestNotice for the done mission", 80200203 not in n, (r["_order"], n))
     c.close()
 finally:
     p.kill(); p.wait()
@@ -238,8 +253,14 @@ try:
           notice(r).get(522007) == 2 and (2070, 1) in pk, (r["_order"], notice(r), pk))
     r = c.call(P.new("GatherReq", gatherItem={"Index": 9, "Reward": 600000001, "isLucky": False}))
     check("wish: a shovel gather (ロータの貝, 600000001) completes 524004 (潮干狩り)", notice(r).get(524004) == 2, (r["_order"], notice(r)))
+    before = json.load(open(SAVE, encoding="utf-8"))["Items"]
     r = c.call(P.new("ClaimQuestRewardReq", questId=522001))
     cr = r.get("ClaimQuestRewardRsp")
+    after = json.load(open(SAVE, encoding="utf-8"))["Items"]
+    shown = {d.mainItem.itemId: d.mainItem.baseItem.num for d in cr.items if d.mainItem.HasField("baseItem")} if cr else {}
+    gained = {int(k): v - before.get(k, 0) for k, v in after.items() if v != before.get(k, 0)}
+    # the shown rewards are the amounts gained, not the new totals (不具合 2026-12-11)
+    check("wish: the claim shows the amounts gained (not the totals)", shown and shown == gained, (shown, gained))
     bp = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
     check("wish: claiming it gives its reward and counts 祈願クエストを2回完了する (80200105 1/2)",
           cr and cr.status == 1 and len(cr.items) > 0 and bp.get(80200105) == (1, 1), (r["_order"], cr and len(cr.items), bp))
@@ -308,6 +329,93 @@ try:
     r = c.call(P.new("NpcTalkReq", talkType=1, id=1000532))
     qs = {q.questId: q.status for m in r["_all"].get("QuestNotice", []) for q in m.quests if q.questId}
     check("prologue 05: the gather (NpcTalk Mechanism 1000532) alone completes 100053 and starts 100054", qs.get(100053) in (2, 3) and 100054 in qs, (r["_order"], qs))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# feature unlocks that follow finished story quests (不具合 2026-12-11): a save that finished 101097 / 101132 without
+# the functions gets 100000042 外伝クエスト (no reward pool; Story.ExtraChapter gates on 101097) and 100000030
+# アルバイト (101132's reward) at login, in the bag too
+sv = json.load(open(SAVE, encoding="utf-8"))
+FN = (100000030, 100000042)
+sv["UnlockFunctions"] = [u for u in sv["UnlockFunctions"] if u not in FN]
+for k in map(str, FN): sv["Items"].pop(k, None)
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] not in (101097, 101132)] + [
+    {"Id": 101097, "Status": 3, "Conds": []}, {"Id": 101132, "Status": 3, "Conds": []}]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    r = login(c)
+    uf = set(r["PlayerMainDataRsp"].unlockFunctions)
+    check("unlocks: login opens 外伝クエスト and アルバイト for finished 101097 / 101132", all(f in uf for f in FN), sorted(f for f in uf if f >= 100000028))
+    after = json.load(open(SAVE, encoding="utf-8"))
+    check("unlocks: ... kept in the save and the bag", all(f in after["UnlockFunctions"] and after["Items"].get(str(f)) == 1 for f in FN),
+          [(f, f in after["UnlockFunctions"], after["Items"].get(str(f))) for f in FN])
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# a quest finishing 101097 opens 外伝クエスト at once (PlayerUnlockFunctionNotice)
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["UnlockFunctions"] = [u for u in sv["UnlockFunctions"] if u != 100000042]
+sv["Items"].pop("100000042", None)
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] != 101097] + [{"Id": 101097, "Status": 1, "Conds": [{"Id": 11010971, "Progress": 0, "Status": 1}]}]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    r = login(c)
+    check("unlocks: 外伝クエスト stays closed while 101097 is in progress", 100000042 not in r["PlayerMainDataRsp"].unlockFunctions)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))  # 101097: GoSomeScene 9999
+    un = [f for m in r["_all"].get("PlayerUnlockFunctionNotice", []) for f in m.unlockFunctions]
+    qs = {q.questId: q.status for m in r["_all"].get("QuestNotice", []) for q in m.quests if q.questId}
+    check("unlocks: finishing 101097 opens 外伝クエスト at once (PlayerUnlockFunctionNotice)", qs.get(101097) == 3 and 100000042 in un, (r["_order"], qs.get(101097), un))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# ---------------------------------------------------------------- アルバイト (EQuestType DailyQuest 4, 不具合 2026-12-11:
+# never handed out). With 100000030 open: five a day, bonuses ×20 / ×10 / ×5 from the week (DayFiveQuestBonus1..3 =
+# [20,3,1] [10,5,2] [5,10,5]); claiming gives the reward × the multiplier and uses one of the week's bonuses
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["Quests"] = [q for q in sv["Quests"] if not 500100 < q["Id"] < 500200]
+sv["Ext"]["PartTimeDay"] = ""; sv["Ext"]["PartTimeBonusUsed"] = {}
+if 100000030 not in sv["UnlockFunctions"]: sv["UnlockFunctions"].append(100000030)
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    md = login(c)["PlayerMainDataRsp"]
+    pt = sorted(((q.questId, q.bonusTimes, q.status) for q in md.quest_detail.quests if 500100 < q.questId < 500200), key=lambda x: -x[1])
+    wl = md.quest_detail.dailyQuestBonusWeekLeft
+    check("アルバイト: five handed out at login, bonuses ×20 ×10 ×10 ×5 ×5, in progress", [b for _, b, _ in pt] == [20, 10, 10, 5, 5] and all(st == 1 for *_, st in pt), pt)
+    check("アルバイト: 今週の残り 3 / 5 / 10 (week and day left)", (wl.bonus1Left, wl.bonus2Left, wl.bonus3Left) == (3, 5, 10) and md.quest_detail.dailyQuestBonusDayLeft.bonus1Left == 3, (wl, md.quest_detail.dailyQuestBonusDayLeft))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# a ×20 スタンプ使用 (500107: Emotion ×1, 150 にゃんコイン): 3000 coins, ×20 left 2
+sv = json.load(open(SAVE, encoding="utf-8"))
+sv["Quests"] = [q for q in sv["Quests"] if not 500100 < q["Id"] < 500200] + [{"Id": 500107, "Status": 1, "Bonus": 20, "Conds": [{"Id": c, "Progress": 0, "Status": 1} for c in [15001071]]}]
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client()
+    login(c)
+    r = c.call(P.new("PopEmojiReq", emojiId=1))
+    qs = {q.questId: q.status for m in r["_all"].get("QuestNotice", []) for q in m.quests if q.questId}
+    check("アルバイト: a stamp completes 500107", qs.get(500107) == 2, (r["_order"], qs))
+    infos = [m.dailyQuestDayBonusInfo.bonus1Left for m in r["_all"].get("QuestNotice", []) if m.HasField("dailyQuestDayBonusInfo")]
+    check("アルバイト: every QuestNotice carries 今週の残り (dailyQuestDayBonusInfo, like the live server)", infos and len(infos) == len(r["_all"]["QuestNotice"]) and infos[-1] == 3, infos)
+    before = json.load(open(SAVE, encoding="utf-8"))["Items"].get("109", 0)
+    r = c.call(P.new("ClaimQuestRewardReq", questId=500107))
+    cr = r.get("ClaimQuestRewardRsp")
+    gained = json.load(open(SAVE, encoding="utf-8"))["Items"].get("109", 0) - before
+    shown = {d.mainItem.itemId: d.mainItem.baseItem.num for d in cr.items} if cr else {}
+    left = [m.dailyQuestDayBonusInfo for m in r["_all"].get("QuestNotice", []) if m.HasField("dailyQuestDayBonusInfo")]
+    check("アルバイト: claiming the ×20 one gives 150 × 20 = 3000 にゃんコイン (shown and gained)", cr and cr.status == 1 and gained == 3000 and shown.get(109) == 3000, (gained, shown))
+    check("アルバイト: ... and 今週の残り ×20 goes 3 -> 2 (QuestNotice.dailyQuestDayBonusInfo)", left and left[-1].bonus1Left == 2 and left[-1].bonus2Left == 5, left)
     c.close()
 finally:
     p.kill(); p.wait()

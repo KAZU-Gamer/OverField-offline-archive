@@ -47,7 +47,9 @@ class Client:
                 continue
             if not data: break
             got += self.fr.feed(data)
-        return {pk.name: pk.decode() for pk, _ in got} | {"_order": [pk.name for pk, _ in got]}
+        allm = {}
+        for pk, _ in got: allm.setdefault(pk.name, []).append(pk.decode())
+        return {pk.name: pk.decode() for pk, _ in got} | {"_order": [pk.name for pk, _ in got], "_all": allm}
 
     def close(self): self.s.close()
 
@@ -91,11 +93,30 @@ try:
     r = c.call(P.new("TutorialReq", tutorial_id=9, tutorial_name="end"))
     check("TutorialReq 9 -> reward + unlocks + main quest 100011",
           "TutorialRsp" in r and "PlayerUnlockFunctionNotice" in r and r.get("QuestNotice") and r["QuestNotice"].quests[0].questId == 100011, r["_order"])
+    un = [f for m in r["_all"].get("PlayerUnlockFunctionNotice", []) for f in m.unlockFunctions]
+    # 祈願の樹 has no unlock source in the tables; it opens with the tutorial (不具合 2026-12-11). 外伝 / アルバイト wait
+    # for their story quests (101097 / 101132)
+    check("new player: the tutorial end opens 祈願の樹 (100000045), not yet 外伝 / アルバイト",
+          100000045 in un and 100000042 not in un and 100000030 not in un, un)
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
     cr = r["ChangeSceneChannelRsp"]; sd = r["SceneDataNotice"].data
     check("leave tutorial -> 9999 open channel 1 (numbered 100001, 2.25)", cr.scene_id == 9999 and cr.channel_id == 100001 and sd.channelId == 100001, (cr.channel_id, sd.channelId))
     decor1 = sorted({d.decor_id for d in sd.roomDecorList})
     check("open channel 1 (real date, no 火锅 event): no room decoration, like the live server (2.20)", decor1 == [], decor1)
+    # a scenic spot gives its 写真 (FirstRewardID 201010 is a WorldLevelPool -> 201011 = 10701001..4); they open the 文献
+    # collectibles (CollectionItem 10301001.. ItemID). ≤ 2.32 gave nothing (不具合 2026-12-11)
+    r = c.call(P.new("FlagBattleStateUpdateReq", battle_id=1001, battle_state=0, mission_type=1))
+    pk = {d.mainItem.itemId for m in r["_all"].get("PackNotice", []) for d in m.items}
+    check("new player: scenic spot 1001 gives 写真 10701001..10701004 (the 文献 collectibles need them)",
+          {10701001, 10701002, 10701003, 10701004} <= pk, (r["_order"], sorted(pk)))
+    # GatherRsp.itemLevel = the n-th gather of the item within its ItemLevel rows (1..3), then 0: the client plays Fei's
+    # line item × 100 + level (主城采集-向日葵-浅-第1次..3). Always 1 before the fix: the 1st line every time (不具合 2026-12-11)
+    lv = []
+    for i in range(4):
+        r = c.call(P.new("GatherReq", gatherItem={"Index": 700 + i, "Reward": 100100009, "isLucky": False}))
+        g = r.get("GatherRsp"); lv.append((g.status, [d.mainItem.itemId for d in g.items], g.itemLevel) if g else None)
+    check("new player: sunflower gathers send itemLevel 1, 2, 3, then 0 (Fei's 1st / 2nd / 3rd line once each)",
+          [x[2] for x in lv if x] == [1, 2, 3, 0] and all(x[1] == [20100009] for x in lv if x), lv)
     r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))
     check("name set", r["ChangeNickNameRsp"].nickName == "テスト旅人")
 

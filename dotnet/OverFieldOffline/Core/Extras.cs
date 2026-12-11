@@ -1062,8 +1062,31 @@ public static class Extras
         if (!s.Outfits.Contains(q.OutfitId) || s.Items.GetValueOrDefault(q.ColorantItemId) <= 0) return new() { new OutfitColorantSelectRsp { Status = StatusCode.BadReq } };
         s.Ext.Colorant[q.OutfitId] = q.ColorantItemId;
         var p = new OutfitDyeParam { PictureId = DyeSwirl.PictureId };
-        p.Params.Add(DyeSwirl.OfficialParams);
+        p.Params.Add(DyeParams(s, q.OutfitId));
         return new() { new OutfitColorantSelectRsp { Status = StatusCode.Ok, Param = p } };
+    }
+
+    /// <summary>The swirl values of an outfit's random swatches: the live server's, until ランダム染色剤のリセット.</summary>
+    static double[] DyeParams(PlayerSave s, uint outfit) =>
+        s.Ext.DyeParams.TryGetValue(outfit, out var v) && v.Length == DyeSwirl.ParamCount ? v : DyeSwirl.OfficialParams;
+
+    public const uint DyeRefreshMsgId = 7;
+
+    /// <summary>
+    /// ランダム染色剤のリセット (GenericGameAReq 7, params[0] = outfit id; Text_FashionDye_RandomRefresh_Tips
+    /// 「ランダム染色剤をリセットしますか？」, no price shown): new swirl values for this outfit. On the answer the client
+    /// sends OutfitColorantSelectReq again (UIFashionSystem.&lt;OnRefresh&gt;b__50_1) and draws the swatches from them.
+    /// ≤ 2.32 answered with the generic OK only and the select gave the same values, so the swatches stayed (不具合 2026-12-11).
+    /// The values are kept per outfit (the live server gave the same values on every select) and used by OutfitDyeReq.
+    /// </summary>
+    public static List<IMessage> DyeRefresh(PlayerSave s, GenericGameAReq q)
+    {
+        var rsp = new GenericGameARsp { Status = StatusCode.Ok, GenericMsgId = q.GenericMsgId };
+        uint outfit = q.Params.Count > 0 ? (uint)q.Params[0].IntValue : 0;
+        if (!s.Outfits.Contains(outfit)) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
+        s.Ext.DyeParams[outfit] = DyeSwirl.RandomParams(Random.Shared);
+        Log.Info($"衣装 {GameData.ItemName((int)outfit)} のランダム染色剤をリセット（色見本を作り直し）");
+        return new() { rsp };
     }
 
     /// <summary>Dye one part: one of the chosen colourant is used and a colour is rolled (or the colour asked for).</summary>
@@ -1100,7 +1123,7 @@ public static class Extras
         {
             int target = q.AddRateColorIndex is >= 1 and <= DyeSwirl.PaletteSize ? (int)q.AddRateColorIndex - 1 : -1;
             bool sure = x.DyeCount >= DyeGuarantee && target >= 0;
-            c = RollDye(q.Uvy, target, pos, sure);
+            c = RollDye(DyeParams(s, q.OutfitId), q.Uvy, target, pos, sure);
             x.DyeCount = sure ? 0 : x.DyeCount + 1;
             if (sure) Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色：{DyeGuarantee} 回の保証で選んだ色");
         }
@@ -1114,9 +1137,9 @@ public static class Extras
     public const uint DyeGuarantee = 5;
 
     /// <summary>A swatch of the palette: the target (palette index, −1 for none) when sure, else 50 % the target and 50 % any.</summary>
-    static ColorSave RollDye(float uvy, int target, uint pos, bool sure)
+    static ColorSave RollDye(double[] prm, float uvy, int target, uint pos, bool sure)
     {
-        var pal = DyeSwirl.Palette(DyeSwirl.OfficialParams, uvy);
+        var pal = DyeSwirl.Palette(prm, uvy);
         int i = target >= 0 && target < pal.Count && (sure || Random.Shared.Next(100) < 50) ? target : Random.Shared.Next(pal.Count);
         return new ColorSave { Pos = pos, R = pal[i].R, G = pal[i].G, B = pal[i].B };
     }
@@ -1270,6 +1293,13 @@ public sealed class ExtraSave
     /// <summary>The recruitment pulls of v0.4.9 and before were made up for (Commerce.MigrateGachaDuplicates).</summary>
     public bool GachaDupMigrated { get; set; }
     public bool NamedOnce { get; set; }
+    /// <summary>The swirl values of each outfit's random swatches after ランダム染色剤のリセット (2.32; absent = the live server's).</summary>
+    public Dictionary<uint, double[]> DyeParams { get; set; } = new();
+    /// <summary>Gathers per gathered item (GatherRsp.itemLevel, Field.NextItemLevel).</summary>
+    public Dictionary<uint, uint> ItemGathers { get; set; } = new();
+    /// <summary>アルバイト: the day of the current set (yyyyMMdd at 05:00) and the claimed bonuses of the week ("week:×n" -> count).</summary>
+    public string PartTimeDay { get; set; } = "";
+    public Dictionary<string, int> PartTimeBonusUsed { get; set; } = new();
     [JsonIgnore] public Dictionary<uint, uint> Colorant { get; set; } = new();
     [JsonIgnore] public Dictionary<string, ColorSave> PendingDye { get; set; } = new();
 }

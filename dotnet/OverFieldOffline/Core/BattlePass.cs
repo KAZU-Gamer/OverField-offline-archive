@@ -270,7 +270,16 @@ public static class BattlePass
         if (ids.Count == 0) return;
         Reset(s, season);
         var st = State(s, season);
-        foreach (var id in ids) { st.QuestProgress[id] = st.QuestProgress.GetValueOrDefault(id) + amount; st.Pending.Add(id); }
+        // a mission stops at its goal: counting on re-sent it as Completed after every action
+        // (不具合 2026-12-11: 4/3, 5/3 ... after 「採取を3回」 was done)
+        foreach (var id in ids)
+        {
+            var before = st.QuestProgress.GetValueOrDefault(id);
+            var goal = Goal(id);
+            if (before >= goal) continue;
+            st.QuestProgress[id] = Math.Min(goal, before + amount);
+            st.Pending.Add(id);
+        }
     }
 
     static Pb.Quest QuestPb(Season season, PassSave st, uint id)
