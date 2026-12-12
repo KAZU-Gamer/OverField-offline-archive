@@ -90,7 +90,7 @@ public sealed class ServerHost
         var sv = Store.Save;
         if (path == "/offline/fireworks")
         {
-            // 花火大会 (0.5.0.1): the same as the GUI button (id 10000 通常 / 10005 クリスマス / 10006 午年)
+            // 花火大会 (0.5.1): the same as the GUI button (id 10000 通常 / 10005 クリスマス / 10006 午年)
             List<OutMsg> fw;
             lock (sv) { fw = Fireworks.Start(sv, q.TryGetValue("id", out var fid) ? uint.Parse(fid) : FireworksPatch.Normal, Gate.PushAsync); Store.Persist(); }
             _ = Gate.PushAsync(fw);

@@ -281,7 +281,7 @@ public sealed class MainForm : Form
             Log.Info($"ロータの天気: {envWeather.SelectedItem}（予報もこれに合わせます）→ {GardenEnv.Describe(sv)}");
             return new List<OutMsg> { OutMsg.Of(GardenEnv.WeatherNotice(sv)) };
         });
-        // 花火大会 (0.5.0.1): ロータで花火を始める（ゲーム内を夜にしてから）
+        // 花火大会 (0.5.1): ロータで花火を始める（ゲーム内を夜にしてから）
         var fwShow = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
         fwShow.Items.AddRange(Fireworks.Shows.Select(x => (object)x.Label).ToArray());
         fwShow.SelectedIndex = 0;

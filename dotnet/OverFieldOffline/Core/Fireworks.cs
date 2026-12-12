@@ -3,7 +3,7 @@ using Pb;
 namespace OverFieldOffline.Core;
 
 /// <summary>
-/// ロータの花火大会 (0.5.0.1). The live server started it at real 20:00 (GlobalConfig Fireworks_Party_StartRealTime 20,
+/// ロータの花火大会 (0.5.1). The live server started it at real 20:00 (GlobalConfig Fireworks_Party_StartRealTime 20,
 /// Text Firework_Info_Tips 「リアル時間の今夜{0}時 ガーデン・ロータが夜になってから」) with FireworksStartNotice
 /// {fireworksId, fireworksDurationTime (s), fireworksStartTime (unix s)}; SceneData.fireworksInfo carries it for a
 /// player entering ガーデン・ロータ (scene 9999) later.

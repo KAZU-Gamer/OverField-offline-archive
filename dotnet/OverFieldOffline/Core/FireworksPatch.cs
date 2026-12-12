@@ -5,7 +5,7 @@ using K4os.Compression.LZ4;
 namespace OverFieldOffline.Core;
 
 /// <summary>
-/// 花火大会の演出の追加（0.5.0.1）. The client maps the firework ID of FireworksStartNotice to a prefab through its own
+/// 花火大会の演出の追加（0.5.1）. The client maps the firework ID of FireworksStartNotice to a prefab through its own
 /// table FireworksParty (PBStaticConfigure bundle, downloaded by the hot fix of 2026-11-25 into the YooAsset cache).
 /// All 7 rows (10000..10006) point to 烟火大会01; the bundle System also holds 烟火大会圣诞 (Christmas) and 烟火大会马年
 /// (Year of the Horse), each with its own timeline (31 launches, 0..900 s) and BGM, but no row points to them.

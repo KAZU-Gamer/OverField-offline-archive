@@ -17,13 +17,13 @@ public static class UpdateCheck
 
     /// <summary>The running build (csproj Version, e.g. 0.4.5).</summary>
     public static Version Current { get; } = Norm(Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0));
-    static readonly Version Raw = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0);
-    /// <summary>The version as shown: 0.5 for 0.5.0, 0.4.9 for 0.4.9, 0.5.0.1 for a local build 0.5.0.1 (compared as 0.5.0).</summary>
-    public static string Label => Raw.Revision > 0 ? Raw.ToString(4) : Current.Build == 0 ? Current.ToString(2) : Current.ToString(3);
+    /// <summary>The version as shown: 0.5 for 0.5.0, 0.4.9 for 0.4.9, 0.5.1.1 for 0.5.1.1.</summary>
+    public static string Label => Current.Revision > 0 ? Current.ToString(4) : Current.Build == 0 ? Current.ToString(2) : Current.ToString(3);
 
-    static Version Norm(Version v) => new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build));
+    /// <summary>Four parts (0.5.1.1 is newer than 0.5.1; builds ≤ 0.5 compared only three).</summary>
+    static Version Norm(Version v) => new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
-    /// <summary>"v0.4.5" / "0.4" -> 0.4.5 / 0.4.0; null when the tag is not a version.</summary>
+    /// <summary>"v0.4.5" / "0.4" / "v0.5.1.1" -> 0.4.5.0 / 0.4.0.0 / 0.5.1.1; null when the tag is not a version.</summary>
     public static Version? ParseTag(string? tag)
     {
         var t = (tag ?? "").Trim().TrimStart('v', 'V');

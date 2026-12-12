@@ -120,7 +120,7 @@ try:
     r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))
     check("name set", r["ChangeNickNameRsp"].nickName == "テスト旅人")
 
-    # 花火大会 (0.5.0.1): the control API / GUI start the show in ロータ after turning the in-game clock to night (20:00):
+    # 花火大会 (0.5.1): the control API / GUI start the show in ロータ after turning the in-game clock to night (20:00):
     # ServerSceneSyncDataNotice (tod) then FireworksStartNotice {id, 900 s, start = the client's server clock}; a player
     # entering ロータ during the show gets it in SceneData.fireworksInfo (the client plays from now - start)
     import urllib.request
