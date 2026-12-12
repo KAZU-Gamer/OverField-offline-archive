@@ -8,14 +8,21 @@ namespace OverFieldOffline.Core;
 /// {fireworksId, fireworksDurationTime (s), fireworksStartTime (unix s)}; SceneData.fireworksInfo carries it for a
 /// player entering ガーデン・ロータ (scene 9999) later.
 /// The client (FireworksPartySystem.OnGetFireworksInfo) plays it while now (its server clock, with the player offset)
-/// is on the same day as the start and before start + duration, and starts the timeline at now − start. Each show is
-/// a timeline of 31 launches 30 s apart (0..900 s, FireworksPartyTimeline asset), so the duration here is 960 s.
+/// is on the same day as the start and before start + duration, and starts the timeline at now − start (a late joiner
+/// skips the slots already past and starts the next one at once). Each show is a timeline of 31 slots 30 s apart
+/// (0..900 s, FireworksPartyTimeline asset): fireworks in slots 0..19 (0..570 s, the last one the show's special piece:
+/// 樱花 / 圣诞 / 新年), slots 20..30 empty. FireworksPartyMono.PlayIndexEffect → FireworkEvent.OnFireworksPlay plays the
+/// FireworkBGM entry whose id equals the slot index (ids 0..29, a new song at 0 / 150 / 300 / 480 / 630 s; the same
+/// song again keeps its position), so the music runs to 900 s. The duration here is 960 s (the whole timeline).
 /// Here the GUI starts it at any time: the in-game clock goes to night first (Fireworks_Party_StartGameTime 20:00).
 /// </summary>
 public static class Fireworks
 {
     public const uint Scene = 9999;
     public const uint Duration = 960;
+
+    /// <summary>For the log / GUI: fireworks about 10 min (0..570 s + the last piece), music to 900 s.</summary>
+    public const string Length = "花火は約 10 分、BGM は約 15 分";
 
     /// <summary>The shows offered in the GUI (10005 / 10006 need the rewritten table, FireworksPatch).</summary>
     public static readonly (uint Id, string Label)[] Shows =
@@ -45,9 +52,9 @@ public static class Fireworks
         if (s.SceneId == Scene)
         {
             o.Add(OutMsg.Of(new FireworksStartNotice { Status = StatusCode.Ok, FireworksInfo = _active }));
-            Log.Info($"花火大会（{label}）を始めました。ゲーム内を {NightHour}:00 にしました（約 {Duration / 60} 分）");
+            Log.Info($"花火大会（{label}）を始めました。ゲーム内を {NightHour}:00 にしました（{Length}）");
         }
-        else Log.Info($"花火大会（{label}）を始めました。ガーデン・ロータに入ると見られます（約 {Duration / 60} 分）。ゲーム内を {NightHour}:00 にしました");
+        else Log.Info($"花火大会（{label}）を始めました。ガーデン・ロータに入ると見られます（{Length}）。ゲーム内を {NightHour}:00 にしました");
         return o;
     }
 }
