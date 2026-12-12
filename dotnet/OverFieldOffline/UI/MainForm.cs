@@ -286,7 +286,8 @@ public sealed class MainForm : Form
         fwShow.Items.AddRange(Fireworks.Shows.Select(x => (object)x.Label).ToArray());
         fwShow.SelectedIndex = 0;
         var btnFw = new Button { Text = "花火を開始", AutoSize = true };
-        btnFw.Click += (_, _) => WithSave(sv => Fireworks.Start(sv, Fireworks.Shows[fwShow.SelectedIndex].Id));
+        btnFw.Click += (_, _) => WithSave(sv => Fireworks.Start(sv, Fireworks.Shows[fwShow.SelectedIndex].Id,
+            _host.Running && _host.Mode == ServerMode.Offline && _host.Gate != null ? _host.Gate.PushAsync : null));
         return Group("アカウント（新規生成アカウント用）",
             Row(_uid, new Label { Text = "ガチャ期間", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _banner, btnBanner),
             Row(new Label { Text = "通行証", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _pass, btnPass, _passLv, btnPassLv),
@@ -299,7 +300,7 @@ public sealed class MainForm : Form
                 Hint("ROTAポイントショップの価格と同じ単位。擬似課金でも 1 回ごとに価格×10 が入る（例：6 元の商品で 6000）")),
             Row(new Label { Text = "ロータ環境", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, envDate, btnDate, btnNow, envHour, btnHour, envWeather, btnWeather),
             Row(new Label { Text = "花火大会", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, fwShow, btnFw,
-                Hint("ロータにいるときに、ゲーム内を夜（20 時）にして花火を始める（" + Fireworks.Length + "）。クリスマスは最後の花火だけ、午年は花火の並びと前半の BGM も違う。クリスマス・午年は起動時に表を追加できたときだけ")));
+                Hint("ロータにいるときに、ゲーム内を夜（20 時）にして花火を始め、終わるまで夜のまま（" + Fireworks.Length + "）。クリスマスは最後の花火だけ、午年は花火の並びと前半の BGM も違う。クリスマス・午年は起動時に表を追加できたときだけ")));
     }
 
     /// <summary>Edit the account save (live store when the server runs, else the file).</summary>

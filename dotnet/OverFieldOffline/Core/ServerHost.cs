@@ -92,7 +92,7 @@ public sealed class ServerHost
         {
             // 花火大会 (0.5.0.1): the same as the GUI button (id 10000 通常 / 10005 クリスマス / 10006 午年)
             List<OutMsg> fw;
-            lock (sv) { fw = Fireworks.Start(sv, q.TryGetValue("id", out var fid) ? uint.Parse(fid) : FireworksPatch.Normal); Store.Persist(); }
+            lock (sv) { fw = Fireworks.Start(sv, q.TryGetValue("id", out var fid) ? uint.Parse(fid) : FireworksPatch.Normal, Gate.PushAsync); Store.Persist(); }
             _ = Gate.PushAsync(fw);
             return new { status = true, fireworks = Fireworks.Current(sv)?.FireworksId ?? 0 };
         }
