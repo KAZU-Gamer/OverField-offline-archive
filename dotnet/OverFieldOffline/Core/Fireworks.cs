@@ -42,7 +42,14 @@ public static class Fireworks
     static FireworksInfo? _active;
     static CancellationTokenSource? _hold;
 
-    static long NowSec(PlayerSave s) => new DateTimeOffset(Commerce.Now(s)).ToUnixTimeSeconds();
+    /// <summary>The clock the client plays the show by (server time + the offset sent to it, PlayerTimeOffset).</summary>
+    static long NowSec(PlayerSave s) => (Commerce.RealNowMs + Commerce.ClientOffset(s)) / 1000;
+
+    /// <summary>The start is set a little ahead: the client waits for it (HandleFireworksTimeline WaitUntil), then skips
+    /// every slot whose time is below the whole seconds already past. Starting at "now" (rounded down, plus the delay
+    /// of the notice) made it skip slot 0: the first firework was missing and 99-08 started 30 s late in the timeline,
+    /// so it was cut at 2:00 instead of 2:30.</summary>
+    const int Lead = 3;
 
     static int NightHour => (int)GameData.ConfigInt("Fireworks_Party_StartGameTime", 20);
 
@@ -58,7 +65,7 @@ public static class Fireworks
         if (id != FireworksPatch.Normal && !FireworksPatch.Applied)
             Log.Warn($"花火大会：{label} の演出は表を追加できていないため、通常の演出になります");
         GardenEnv.SetHour(s, NightHour);
-        _active = new FireworksInfo { FireworksId = id, FireworksDurationTime = Duration, FireworksStartTime = NowSec(s) };
+        _active = new FireworksInfo { FireworksId = id, FireworksDurationTime = Duration, FireworksStartTime = NowSec(s) + Lead };
         _hold?.Cancel();
         _hold = null;
         if (push != null) Hold(s, _active, push, (_hold = new CancellationTokenSource()).Token);

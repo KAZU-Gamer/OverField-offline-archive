@@ -129,9 +129,9 @@ try:
     fs = got.get("FireworksStartNotice")
     tods = [m for m in got["_all"].get("ServerSceneSyncDataNotice", [])]
     order = got["_order"]
-    check("fireworks: control API sends night (tod 20:00..20:59) then FireworksStartNotice 10005, 900 s, start = now",
+    check("fireworks: control API sends night (tod 20:00..20:59) then FireworksStartNotice 10005, 900 s, start = now + 3 s (slot 0 is not skipped)",
           resp["status"] and fs is not None and fs.fireworksInfo.fireworksId == 10005 and fs.fireworksInfo.fireworksDurationTime == 900
-          and abs(fs.fireworksInfo.fireworksStartTime - time.time()) < 30 and "ServerSceneSyncDataNotice" in order
+          and 0 < fs.fireworksInfo.fireworksStartTime - time.time() <= 4 and "ServerSceneSyncDataNotice" in order
           and order.index("ServerSceneSyncDataNotice") < order.index("FireworksStartNotice"), (resp, order, fs))
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
     fi = r["SceneDataNotice"].data.fireworksInfo
