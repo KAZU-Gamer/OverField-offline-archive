@@ -13,7 +13,9 @@ namespace OverFieldOffline.Core;
 /// (0..900 s, FireworksPartyTimeline asset): fireworks in slots 0..19 (0..570 s, the last one the show's special piece:
 /// 樱花 / 圣诞 / 新年), slots 20..30 empty. FireworksPartyMono.PlayIndexEffect → FireworkEvent.OnFireworksPlay plays the
 /// FireworkBGM entry whose id equals the slot index (ids 0..29, a new song at 0 / 150 / 300 / 480 / 630 s; the same
-/// song again keeps its position), so the music runs to 900 s. The duration here is 960 s (the whole timeline).
+/// song again keeps its position). After the last slot (900 s) the timeline destroys the show object, and
+/// FireworksPartyMono.OnDisable stops the music (5 s fade), so the music ends at 900 s. The duration here is 960 s
+/// (only the client's check whether to play at all; it does not stop the show).
 /// Here the GUI starts it at any time: the in-game clock goes to night first (Fireworks_Party_StartGameTime 20:00).
 /// </summary>
 public static class Fireworks
