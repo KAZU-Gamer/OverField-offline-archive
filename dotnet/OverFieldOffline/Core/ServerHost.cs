@@ -33,6 +33,8 @@ public sealed class ServerHost
                 Store = new Store();
                 try { Log.Info(PayPatch.Apply(cfg.GameDir)); }
                 catch (Exception e) { Log.Warn("課金の一時停止を解除できません（「setup offline」を管理者で実行すると解除されます）: " + e.Message); }
+                try { Log.Info(FireworksPatch.Apply(cfg.GameDir)); }
+                catch (Exception e) { Log.Warn("花火大会の表を変更できません（花火は通常の演出だけです）: " + e.Message); }
                 Log.Info(Store.HasCapture
                     ? $"キャプチャデータ: 記録アカウント（ローカル化済み）。未実装の {Store.Replay.Sequences.Count} 種類の要求は記録を再生します"
                     : "キャプチャデータなし: ゲームデータから新規アカウントを生成します");
@@ -83,9 +85,17 @@ public sealed class ServerHost
     /// </summary>
     object OfflineControl(AppConfig cfg, string path, Dictionary<string, string> q)
     {
-        if (path != "/offline/period" || Store == null || Gate == null) throw new ArgumentException("unknown: " + path);
+        if (path is not ("/offline/period" or "/offline/fireworks") || Store == null || Gate == null) throw new ArgumentException("unknown: " + path);
         if (Store.ReplayOnly) throw new InvalidOperationException("記録アカウントでは使えません");
         var sv = Store.Save;
+        if (path == "/offline/fireworks")
+        {
+            // 花火大会 (0.5.0.1): the same as the GUI button (id 10000 通常 / 10005 クリスマス / 10006 午年)
+            List<OutMsg> fw;
+            lock (sv) { fw = Fireworks.Start(sv, q.TryGetValue("id", out var fid) ? uint.Parse(fid) : FireworksPatch.Normal); Store.Persist(); }
+            _ = Gate.PushAsync(fw);
+            return new { status = true, fireworks = Fireworks.Current(sv)?.FireworksId ?? 0 };
+        }
         string what;
         lock (sv)
         {
@@ -117,7 +127,7 @@ public sealed class ServerHost
         // never leave the official client with the purchase pause removed (real payments on the official servers)
         if (Mode == ServerMode.Offline && _gameDir != null)
         {
-            try { if (PayPatch.Restore(_gameDir)) Log.Info("コードパッチを公式のものに戻しました"); }
+            try { if (PayPatch.Restore(_gameDir)) Log.Info("コードパッチ・花火大会の表を公式のものに戻しました"); }
             catch (Exception e) { Log.Warn("コードパッチを公式に戻せません。ゲームを終了してから「元に戻す」を押してください: " + e.Message); }
         }
         if (Mode == ServerMode.Capture) Log.OpenFile(Path.Combine(AppConfig.LogDir, "server.log"));

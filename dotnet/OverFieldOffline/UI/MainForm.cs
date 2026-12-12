@@ -281,6 +281,12 @@ public sealed class MainForm : Form
             Log.Info($"ロータの天気: {envWeather.SelectedItem}（予報もこれに合わせます）→ {GardenEnv.Describe(sv)}");
             return new List<OutMsg> { OutMsg.Of(GardenEnv.WeatherNotice(sv)) };
         });
+        // 花火大会 (0.5.0.1): ロータで花火を始める（ゲーム内を夜にしてから）
+        var fwShow = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+        fwShow.Items.AddRange(Fireworks.Shows.Select(x => (object)x.Label).ToArray());
+        fwShow.SelectedIndex = 0;
+        var btnFw = new Button { Text = "花火を開始", AutoSize = true };
+        btnFw.Click += (_, _) => WithSave(sv => Fireworks.Start(sv, Fireworks.Shows[fwShow.SelectedIndex].Id));
         return Group("アカウント（新規生成アカウント用）",
             Row(_uid, new Label { Text = "ガチャ期間", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _banner, btnBanner),
             Row(new Label { Text = "通行証", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _pass, btnPass, _passLv, btnPassLv),
@@ -291,7 +297,9 @@ public sealed class MainForm : Form
             Row(quick.ToArray()),
             Row(new Label { Text = "ROTAポイント", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _rotaNum, btnRota,
                 Hint("ROTAポイントショップの価格と同じ単位。擬似課金でも 1 回ごとに価格×10 が入る（例：6 元の商品で 6000）")),
-            Row(new Label { Text = "ロータ環境", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, envDate, btnDate, btnNow, envHour, btnHour, envWeather, btnWeather));
+            Row(new Label { Text = "ロータ環境", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, envDate, btnDate, btnNow, envHour, btnHour, envWeather, btnWeather),
+            Row(new Label { Text = "花火大会", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, fwShow, btnFw,
+                Hint("ロータにいるときに、ゲーム内を夜（20 時）にして花火（約 15 分）を始める。クリスマス・午年は起動時に表を追加できたときだけ")));
     }
 
     /// <summary>Edit the account save (live store when the server runs, else the file).</summary>
@@ -440,7 +448,7 @@ public sealed class MainForm : Form
         try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.Label}"; _periodInfo.Text = string.Join(Environment.NewLine, Commerce.PeriodSummary(st0.Save)); } catch { }
         _stHosts.Text = $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧バージョンの設定が残っています →「元に戻す」" : "")}";
         _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}（変更しません）";
-        _stPatch.Text = $"コードパッチ: {PayPatch.State(_gameDir.Text)}（遊ぶ間だけ解除・停止で公式に戻す）";
+        _stPatch.Text = $"コードパッチ: {PayPatch.State(_gameDir.Text)}（遊ぶ間だけ解除・停止で公式に戻す）／花火の表: {FireworksPatch.State(_gameDir.Text)}";
         var st = new Store();
         _stData.Text = st.HasCapture
             ? $"アカウントデータ: 記録あり（{st.Replay.Sequences.Count} 種類のリクエスト）"

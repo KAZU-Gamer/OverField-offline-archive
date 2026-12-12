@@ -174,6 +174,7 @@ public static class Garden
             if (IsMyChannel(s, s.ChannelId)) d.PlacedCharacters.AddRange(Extras.PlacedCharacters(s));
         }
         d.CampFires.AddRange(Extras.CampFires(s));
+        if (s.SceneId == Fireworks.Scene && Fireworks.Current(s) is { } fw) d.FireworksInfo = fw; // 花火大会の最中に入ったとき（途中から再生）
         return new SceneDataNotice { Status = StatusCode.Ok, Data = d };
     }
 

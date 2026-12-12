@@ -120,6 +120,23 @@ try:
     r = c.call(P.new("ChangeNickNameReq", nickName="テスト旅人"))
     check("name set", r["ChangeNickNameRsp"].nickName == "テスト旅人")
 
+    # 花火大会 (0.5.0.1): the control API / GUI start the show in ロータ after turning the in-game clock to night (20:00):
+    # ServerSceneSyncDataNotice (tod) then FireworksStartNotice {id, 960 s, start = the client's server clock}; a player
+    # entering ロータ during the show gets it in SceneData.fireworksInfo (the client plays from now - start)
+    import urllib.request
+    resp = json.load(urllib.request.urlopen("http://127.0.0.1:18881/offline/fireworks?id=10005", timeout=5))
+    got = c.call(P.new("PlayerPingReq", client_time_ms=int(time.time() * 1000)))
+    fs = got.get("FireworksStartNotice")
+    tods = [m for m in got["_all"].get("ServerSceneSyncDataNotice", [])]
+    order = got["_order"]
+    check("fireworks: control API sends night (tod 20:00..20:59) then FireworksStartNotice 10005, 960 s, start = now",
+          resp["status"] and fs is not None and fs.fireworksInfo.fireworksId == 10005 and fs.fireworksInfo.fireworksDurationTime == 960
+          and abs(fs.fireworksInfo.fireworksStartTime - time.time()) < 30 and "ServerSceneSyncDataNotice" in order
+          and order.index("ServerSceneSyncDataNotice") < order.index("FireworksStartNotice"), (resp, order, fs))
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999))
+    fi = r["SceneDataNotice"].data.fireworksInfo
+    check("fireworks: entering ロータ during the show -> SceneData.fireworksInfo (same show)", fi.fireworksId == 10005 and fi.fireworksDurationTime == 960, fi)
+
     r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))
     d2 = sorted({d.decor_id for d in r["SceneDataNotice"].data.roomDecorList})
     check("open channel 2: the 火锅 furniture only if its event date is on (else none)", d2 in ([], [5050998]), d2)

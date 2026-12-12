@@ -216,7 +216,7 @@ o = upd()
 check("update: an older / same release is not reported", "最新" in o, o.strip())
 _Rel.tag = "v0.5"
 o = upd()
-check("update: the same release (v0.5 = 0.5.0) is not reported, shown as v0.5", "v0.5 は最新" in o, o.strip())
+check("update: the same release (v0.5 = 0.5.0) is not reported for the local build 0.5.0.1, shown as v0.5.0.1", "v0.5.0.1 は最新" in o, o.strip())
 envu["OF_UPDATE_URL"] = "http://127.0.0.1:1/none"
 o = upd()
 check("update: no network -> no error, nothing reported", "最新" in o, o.strip())
