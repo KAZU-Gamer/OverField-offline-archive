@@ -50,6 +50,38 @@ public static class Unlocks
     public static void OnQuestFinished(PlayerSave s, QuestSave q, List<Pb.ItemDetail> changes)
     {
         if (q.Id == ExtraChapterGate && Done(q)) Account.Grant(s, ExtraChapter, 1, changes);
+        OfferSpinOffs(s);
+    }
+
+    // ------------------------------------------------------------ 外伝クエスト (Story.ExtraChapter)
+    static readonly Lazy<List<global::Protocol.ExtraQuest>> SpinOffs = new(() =>
+        GameData.LoadTable<global::Protocol.AllStoryDatas>("Story").ExtraChapter.Datas.SelectMany(c => c.ExtraQuest).Where(x => x.QuestID > 0).ToList());
+
+    /// <summary>
+    /// The first quest of each spin-off (ExtraQuest.QuestID) once its gate is met: QuestUnlock finished (or none),
+    /// LvUnlock reached and TimeUnlock (UTC+8, Text_Quest_ExtraChapter_Tips) passed. The live server lists these heads
+    /// as InProgress by itself (recordings 2026-12-03/04: 220011, 230011 InProgress although never accepted); the client
+    /// (ExtraChapter.IsUnlocked → IQuestSystem.TryGetQuestChaimCurrent) shows a spin-off only with its quest chain in
+    /// the quest list. Without them 印象的な火鍋 (200001) could not start, so the 火鍋 field (Scene 1002,
+    /// ESceneUnlockType FinishQuest 200001) stayed shut and 第五章 (StoryChapter 10005: field 1002 at 3 %) with it
+    /// (不具合 2026-12-13).
+    /// </summary>
+    public static List<uint> OfferSpinOffs(PlayerSave s)
+    {
+        var added = new List<uint>();
+        if (!s.UnlockFunctions.Contains(ExtraChapter)) return added;
+        var nowUtc8 = Commerce.Now(s).ToUniversalTime().AddHours(8);
+        foreach (var x in SpinOffs.Value)
+        {
+            var id = (uint)x.QuestID;
+            if (s.Quests.Any(q => q.Id == id)) continue;
+            if (x.QuestUnlock != 0 && !s.Quests.Any(q => q.Id == (uint)x.QuestUnlock && Done(q))) continue;
+            if (s.Level < (uint)Math.Max(0, x.LvUnlock)) continue;
+            if (!string.IsNullOrEmpty(x.TimeUnlock) && DateTime.TryParse(x.TimeUnlock, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) && nowUtc8 < t) continue;
+            if (Account.AddQuest(s, id) != null) added.Add(id);
+        }
+        if (added.Count > 0) Log.Info($"外伝クエストを開始できるようにしました: {string.Join(", ", added)}");
+        return added;
     }
 
     /// <summary>Login: open what the finished quests should have opened. Returns the newly opened ids.</summary>
@@ -72,6 +104,7 @@ public static class Unlocks
             opened.Add(id);
         }
         if (opened.Count > 0) Log.Info($"終わったクエストの機能を解放: {string.Join(", ", opened)}");
+        OfferSpinOffs(s);
         return opened;
     }
 }

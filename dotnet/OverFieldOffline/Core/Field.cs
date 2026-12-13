@@ -465,6 +465,10 @@ public static class Field
             return (ulong)rel.Collect.Count(id => f.Collected.ContainsKey(id) && CollectionType(id) == collectType);
         return (EAchieveCondition)cfg.NewAchieveCondition switch
         {
+            // 景勝地 of the area (AreaRelationData.ScenicID = the ScenicSpot mission id, finished by FlagBattleStateUpdateReq).
+            // ≤ 0.5.1 counted 0, so the first mission of every area (10111 = 景勝地 1 つ) never completed and the client
+            // offered no level up (不具合 2026-12-13)
+            EAchieveCondition.Scenic => (ulong)rel.Scenic.Count(id => f.Missions.TryGetValue((uint)id, out var m) && m.Type == (int)EMissionType.ScenicSpot && m.FinishTimes > 0),
             EAchieveCondition.FinishChallenge => (ulong)rel.Challenges.Count(id => f.Challenges.TryGetValue(id, out var c) && c.State == (int)BattleState.Finish),
             EAchieveCondition.FinishRiddle => (ulong)rel.Riddles.Count(id => f.Riddles.TryGetValue(id, out var r) && (r.Win || r.State == (int)BattleState.Finish)),
             _ => 0,
