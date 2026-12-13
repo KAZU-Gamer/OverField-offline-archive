@@ -1094,7 +1094,7 @@ public static class Extras
     {
         var x = s.Ext;
         if (!s.Outfits.Contains(q.OutfitId) || !x.Colorant.TryGetValue(q.OutfitId, out var colorant)) return new() { new OutfitDyeRsp { Status = StatusCode.BadReq, OutfitId = q.OutfitId } };
-        // a scheme slot listed but not bought (OutfitDyeUnlockIndexReq) cannot be dyed (2.31)
+        // a slot not opened (GenericGameAReq 5 or OutfitDyeUnlockIndexReq) cannot be dyed (2.31)
         if (!DyeSlotOpen(s, q.OutfitId, q.SchemeIndex)) return new() { new OutfitDyeRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock, OutfitId = q.OutfitId } };
         bool specify = q.SpecifyColor is { } sc0 && (sc0.Red | sc0.Green | sc0.Blue) != 0;
         var (cItem, cNum) = GameData.ConfigItem("Fashion_Customize_Color_Price", Account.FreeCrystal, 100);
@@ -1184,7 +1184,7 @@ public static class Extras
     // ------------------------------------------------------------ dye slots (染色スロット, 2.31)
     public static uint DyeSlotMax => (uint)Math.Max(1, GameData.ConfigInt("Fashion_ColoringPlan_Count", 5));
 
-    /// <summary>Slots listed for an outfit: 1 + duplicates (max 5); slots dyed or bought earlier are kept.</summary>
+    /// <summary>Slots listed for an outfit: 1 + duplicates (max 5); slots dyed, opened or bought earlier are kept.</summary>
     public static uint DyeSlotCount(PlayerSave s, uint outfit)
     {
         uint n = Math.Max(1u, s.Ext.DyeSlots.GetValueOrDefault(outfit, 1u));
@@ -1196,17 +1196,22 @@ public static class Extras
     public static bool DyeSlotOpen(PlayerSave s, uint outfit, uint idx) =>
         idx == 0 || (s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open) && open.Contains(idx)) || DyeSchemes(s, outfit).Contains(idx);
 
-    /// <summary>A duplicate outfit: one more slot (locked) up to the maximum.</summary>
+    /// <summary>A duplicate outfit: one more slot, listed locked (opened free with GenericGameAReq 5), up to the maximum.</summary>
     public static void AddDyeSlot(PlayerSave s, uint outfit)
     {
         var n = DyeSlotCount(s, outfit);
         if (n < DyeSlotMax) s.Ext.DyeSlots[outfit] = n + 1;
     }
 
-    /// <summary>OutfitDyeUnlockIndexReq: buy a listed, locked slot (Fashion_ColoringPlan_Price, 102 ×100).</summary>
+    /// <summary>
+    /// OutfitDyeUnlockIndexReq: buy a slot (Fashion_ColoringPlan_Price, 102 ×100). The client
+    /// (UIFashionSystem.OnColoringPlanButton) sends it for a slot that is not listed (state 0 of FashionData, which makes
+    /// Fashion_ColoringPlan_Count slots and marks the listed ones), with index = the number of open slots. ≤ 0.5.1 took
+    /// only listed slots, so buying the next slot failed (不具合 2026-12-13).
+    /// </summary>
     public static List<IMessage> DyeUnlockIndex(PlayerSave s, OutfitDyeUnlockIndexReq q)
     {
-        if (!s.Outfits.Contains(q.OutfitId) || q.Index >= DyeSlotCount(s, q.OutfitId))
+        if (!s.Outfits.Contains(q.OutfitId) || q.Index >= DyeSlotMax)
             return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock } };
         if (DyeSlotOpen(s, q.OutfitId, q.Index)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexHasUnlocked } };
         var (item, num) = GameData.ConfigItem("Fashion_ColoringPlan_Price", 102, 100);
@@ -1217,6 +1222,30 @@ public static class Extras
         g.Pack.Add(Account.OutfitDetail(q.OutfitId, s));
         Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色スロット {q.Index} を解放（{GameData.ItemName((int)item)}×{num}）");
         return Field.WithPack(new OutfitDyeUnlockIndexRsp { Status = StatusCode.Ok }, g, s);
+    }
+
+    public const uint DyeUnlockFreeMsgId = 5;
+
+    /// <summary>
+    /// 重複で増えた枠の解放 (GenericGameAReq 5, params[0] = outfit id; Text_Fashion_Plan_CanUnLock
+    /// 「現在のカラーリングを解除しますか？」, no price). The client sends it for the first listed, locked slot (state 1 of
+    /// FashionData: listed with isUnLock false) and on OK marks that slot open itself. ≤ 0.5.1 gave the generic OK and kept
+    /// nothing: the slot looked open, dyeing it failed (OUTFIT_SCHEME_INDEX_NOT_UNLOCK) and it was locked again after a
+    /// restart (不具合 2026-12-13).
+    /// </summary>
+    public static List<IMessage> DyeUnlockFree(PlayerSave s, GenericGameAReq q)
+    {
+        var rsp = new GenericGameARsp { Status = StatusCode.Ok, GenericMsgId = q.GenericMsgId };
+        uint outfit = q.Params.Count > 0 ? (uint)q.Params[0].IntValue : 0;
+        if (!s.Outfits.Contains(outfit)) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
+        uint n = DyeSlotCount(s, outfit), idx = 0;
+        while (idx < n && DyeSlotOpen(s, outfit, idx)) idx++;
+        if (idx >= n) { rsp.Status = StatusCode.OutfitSchemeIndexHasUnlocked; return new() { rsp }; }
+        if (!s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open)) s.Ext.DyeSlotOpen[outfit] = open = new();
+        open.Add(idx);
+        var item = Account.OutfitDetail(outfit, s);
+        Log.Info($"衣装 {GameData.ItemName((int)outfit)} の染色スロット {idx} を解放（重複で増えた枠）");
+        return new() { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
     }
 }
 

@@ -142,8 +142,9 @@ try:
         # 2.31: a new outfit has scheme slot 0 only (official recording); slot 1 comes with a duplicate and is bought
         lk = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
         check("染色: 解放していない配色 1 は染められない（OutfitSchemeIndexNotUnlock 1401）", lk and lk.status == 1401 and save()["Items"].get("401") == 60, lk and lk.status)
+        # the slots not listed are bought (OutfitDyeUnlockIndexReq, 102 ×100); 49 is not enough
         ul = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=1)).get("OutfitDyeUnlockIndexRsp")
-        check("染色: 重複で増えていない枠は解放できない", ul and ul.status == 1401, ul and ul.status)
+        check("染色: 晶石が足りないと枠を買えない", ul and ul.status != 1 and not save()["Ext"].get("DyeSlotOpen", {}).get(str(outfit)), ul and ul.status)
         dy = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=0)); dr = dy.get("OutfitDyeRsp")
         check("染色: 染料を 1 消費して色が付く", dr and dr.status == 1 and dr.posColor.pos == 1 and save()["Items"].get("401") == 59, dr and (dr.status, save()["Items"].get("401")))
         ds = c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=0, pos=1, isSaveDyeResult=True)); dsr = ds.get("OutFitDyeSaveRsp")
@@ -232,12 +233,40 @@ finally:
 # ---------------------------------------------------------------- character achievements, world level
 sv = save()
 cid = sv["Characters"][0]["Id"]
-edit_save(lambda d: (d["Characters"][0].__setitem__("Level", 60), d.__setitem__("Level", 25), d["Items"].__setitem__("108", 600)))
+def dye_slot_save(d):
+    d["Characters"][0]["Level"] = 60; d["Level"] = 25; d["Items"]["108"] = 600
+    if outfit:  # a duplicate: slot 1 listed locked; crystals for one bought slot
+        d["Ext"].setdefault("DyeSlots", {})[str(outfit)] = 2; d["Items"]["102"] = d["Items"].get("102", 0) + 100
+edit_save(dye_slot_save)
 p = start()
 try:
-    c = Client(); md = login(c).get("PlayerMainDataRsp")
+    c = Client(); lg = login(c); md = lg.get("PlayerMainDataRsp")
     check("染色: ログイン時に保証までの回数を送る", md and md.totalGuaranteeDyeNum == sv["Ext"].get("DyeCount", 0),
           md and (md.totalGuaranteeDyeNum, sv["Ext"].get("DyeCount")))
+    if outfit:
+        # 重複で増えた枠: GenericGameAReq 5 [outfit] opens it free (不具合 2026-12-13: only the generic OK, nothing kept:
+        # dyeing the slot gave OUTFIT_SCHEME_INDEX_NOT_UNLOCK and it was locked again after a restart)
+        def schemes(r):
+            return {s.schemeIndex: s.isUnLock for n in r.get("_all", {}).get("PackNotice", []) for it in n.items
+                    if it.mainItem.HasField("outfit") and it.mainItem.outfit.outfitId == outfit for s in it.mainItem.outfit.dyeSchemes}
+        c102 = save()["Items"].get("102", 0)
+        fr = c.call(P.new("GenericGameAReq", generic_msg_id=5, params=[P.new("CommonParam", int_value=outfit)]))
+        frr = fr.get("GenericGameARsp")
+        check("染色: 重複で増えた枠を解放（番号 5）、晶石は減らず、衣装の通知で枠 1 が開く",
+              frr and frr.status == 1 and frr.generic_msg_id == 5 and schemes(fr) == {0: True, 1: True} and save()["Items"].get("102", 0) == c102,
+              (frr, schemes(fr), save()["Items"].get("102")))
+        c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401))
+        d1 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1))  # 破棄
+        check("染色: 解放した枠 1 を染められる", d1 and d1.status == 1, d1 and d1.status)
+        f2 = c.call(P.new("GenericGameAReq", generic_msg_id=5, params=[P.new("CommonParam", int_value=outfit)])).get("GenericGameARsp")
+        check("染色: 開ける枠が残っていなければ番号 5 は失敗", f2 and f2.status != 1, f2 and f2.status)
+        bu = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=2)); bur = bu.get("OutfitDyeUnlockIndexRsp")
+        check("染色: 一覧に無い次の枠 2 を 102 ×100 で買える",
+              bur and bur.status == 1 and save()["Items"].get("102", 0) == c102 - 100 and schemes(bu) == {0: True, 1: True, 2: True},
+              (bur and bur.status, save()["Items"].get("102"), schemes(bu)))
+        bx = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=5)).get("OutfitDyeUnlockIndexRsp")
+        check("染色: 上限（5 枠）を超える枠は買えない", bx and bx.status == 1401, bx and bx.status)
     al = c.call(P.new("GetCharacterAchievementListReq", characterId=cid)).get("GetCharacterAchievementListRsp")
     lv = [a for a in (al.characterAchievementLst if al else []) if a.count >= 60]
     check("キャラ実績: 一覧にキャラのレベル（60）が反映", al and al.status == 1 and len(lv) >= 1, al and [(a.achieveId, a.count) for a in al.characterAchievementLst])
@@ -274,7 +303,16 @@ finally:
 edit_save(lambda d: d["Field"]["Dungeons"].__setitem__("950001", {"Finish": 1}))
 p = start()
 try:
-    c = Client(); login(c)
+    c = Client(); lg = login(c)
+    if outfit:
+        sl = {s.schemeIndex: s.isUnLock for k in ("PackNotice", "BagInfoRsp", "PlayerMainDataRsp") for n in lg.get("_all", {}).get(k, [])
+              for it in getattr(n, "items", []) if it.mainItem.HasField("outfit") and it.mainItem.outfit.outfitId == outfit
+              for s in it.mainItem.outfit.dyeSchemes}
+        c.call(P.new("OutfitColorantSelectReq", outfitId=outfit, colorantItemId=401))
+        d2 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=2)).get("OutfitDyeRsp")
+        c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=2, pos=1))  # 破棄
+        check("染色: 解放・購入した枠は再起動の後も開いたまま（ログインの一覧・染色）",
+              d2 and d2.status == 1 and (not sl or sl == {0: True, 1: True, 2: True}), (d2 and d2.status, sl))
     u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
     check("世界レベル: Lv25＋ダンジョンで 2 を解放", u and u.status == 1, u and u.status)
     ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")

@@ -257,8 +257,14 @@ public static class Handlers
         ["OutfitColorantSelectReq"] = Gen((s, p, r) => Out(Extras.ColorantSelect(s.Save, (OutfitColorantSelectReq)r))),
         ["OutfitDyeReq"] = Gen((s, p, r) => Out(Extras.Dye(s.Save, (OutfitDyeReq)r))),
         // GenericGameAReq 7 [outfit id]: ランダム染色剤のリセット (UIFashionSystem.OnRefresh); the client then sends
-        // OutfitColorantSelectReq again and draws the new swatches. Other ids: the generic answer.
-        ["GenericGameAReq"] = Gen((s, p, r) => r is GenericGameAReq { GenericMsgId: Extras.DyeRefreshMsgId } q ? Out(Extras.DyeRefresh(s.Save, q)) : null),
+        // OutfitColorantSelectReq again and draws the new swatches. 5 [outfit id]: 重複で増えた染色の枠を解放
+        // (OnColoringPlanButton). Other ids: the generic answer.
+        ["GenericGameAReq"] = Gen((s, p, r) => r switch
+        {
+            GenericGameAReq { GenericMsgId: Extras.DyeRefreshMsgId } q => Out(Extras.DyeRefresh(s.Save, q)),
+            GenericGameAReq { GenericMsgId: Extras.DyeUnlockFreeMsgId } q => Out(Extras.DyeUnlockFree(s.Save, q)),
+            _ => null,
+        }),
         ["OutFitDyeSaveReq"] = Gen((s, p, r) => Out(Extras.DyeSave(s.Save, (OutFitDyeSaveReq)r, NameOf(s, null)))),
         // ラプラスツリー, abilities, 探索バッグ (Laplace.cs)
         ["BlessTreeReq"] = Gen((s, p, r) => Out(Bless.Info(s.Save, (BlessTreeReq)r))),

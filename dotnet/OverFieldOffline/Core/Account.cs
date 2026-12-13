@@ -523,7 +523,8 @@ public static class Account
 
     /// <summary>
     /// An outfit with its dye schemes (染色スロット). 2.31: slot 0 is always open; every duplicate adds a slot (up to
-    /// Fashion_ColoringPlan_Count 5) that is listed locked until bought (OutfitDyeUnlockIndexReq,
+    /// Fashion_ColoringPlan_Count 5) that is listed locked and opened free (GenericGameAReq 5). The client shows
+    /// Fashion_ColoringPlan_Count slots; the ones not listed are bought (OutfitDyeUnlockIndexReq,
     /// Fashion_ColoringPlan_Price 102:100). Recording 2026-12-03 (banner 4000): a new outfit listed [0]; duplicates listed
     /// 2..4 schemes with only 0 open. Slots dyed before 2.31 count as open.
     /// </summary>
