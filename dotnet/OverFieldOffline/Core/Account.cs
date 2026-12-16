@@ -116,7 +116,7 @@ public static class Account
             ap.CollectionGloves = d.CollectionGloves; ap.FishingRod = d.FishingRod; ap.Shovel = d.Shovel;
         }
         s.Characters.Add(c);
-        changes.Add(CharacterDetail(c));
+        changes.Add(CharacterDetail(c, s));
         return c;
     }
 
@@ -154,7 +154,7 @@ public static class Account
         foreach (var c in filled)
         {
             slot.Set(c.Appearance, w.Instance);
-            var d = CharacterDetail(c);
+            var d = CharacterDetail(c, s);
             EquipUpdates.AddOrUpdate(d, true);
             changes.Add(d);
         }
@@ -259,7 +259,7 @@ public static class Account
                     if (AddCharacter(s, itemId, changes) != null) continue;
                     var own = s.Characters.FirstOrDefault(c => c.Id == itemId);
                     if (own == null) continue;
-                    changes.Add(CharacterDetail(own)); // the drawn character (the gacha result shows it, then the conversion)
+                    changes.Add(CharacterDetail(own, s)); // the drawn character (the gacha result shows it, then the conversion)
                     DuplicateCharacter(s, own, changes);
                 }
                 return;
@@ -282,9 +282,19 @@ public static class Account
                 return;
             case EBagItemTag.Inscription:
                 {
-                    // one per kind (the bag shows inscriptions by ID with their level)
+                    // one per kind (the bag shows inscriptions by ID with their level). A chip already owned raises
+                    // its level by one per copy, up to the last InscriptionGroupInfo row: the client has no level-up
+                    // request and shows 「チップレベルアップ」 when an owned chip comes back with another level
+                    // (InscriptionModel.UpdateInscription). ≤ 0.5.2 kept it at Lv1 (不具合 2026-12-15).
                     var ins = s.Inscriptions.FirstOrDefault(x => x.Id == itemId);
-                    if (ins == null) s.Inscriptions.Add(ins = new InscriptionSave { Id = itemId, Level = 1 });
+                    if (ins == null) { s.Inscriptions.Add(ins = new InscriptionSave { Id = itemId, Level = 1 }); count--; }
+                    var max = Equipment.InscriptionMaxLevel(itemId);
+                    if (count > 0 && ins.Level < max)
+                    {
+                        var to = (uint)Math.Min(max, ins.Level + count);
+                        Log.Info($"チップ {GameData.ItemName((int)itemId)} Lv{ins.Level} → Lv{to}（重複）");
+                        ins.Level = to;
+                    }
                     changes.Add(InscriptionDetail(ins));
                     return;
                 }
@@ -377,8 +387,10 @@ public static class Account
             Log.Info($"プレイヤーレベル {lv} に上昇");
         }
         if (!PlayerLevels.Value.ContainsKey(lv + 1) && PlayerLevels.Value.TryGetValue(lv, out var top) && top.Need > 0) exp = Math.Min(exp, top.Need);
+        var levelBefore = s.Level;
         s.Level = (uint)lv; s.Exp = (uint)Math.Min(uint.MaxValue, exp);
         s.LevelDirty = true;
+        if (s.Level != levelBefore) Extras.GrantChallengeQuests(s); // 究極チャレンジ: its quest (and entrance) at the level (Lv25: 900101 → 15401)
     }
 
     public const uint FreeCrystal = 102, PaidCrystal = 108;
@@ -544,10 +556,10 @@ public static class Account
         return d;
     }
 
-    public static ItemDetail CharacterDetail(CharSave c) => new()
+    public static ItemDetail CharacterDetail(CharSave c, PlayerSave? s = null) => new()
     {
         ExtraQuality = Q(c.Id),
-        MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Card, Character = CharacterPb(c) },
+        MainItem = new ItemInfo { ItemId = c.Id, ItemTag = EBagItemTag.Card, Character = CharacterPb(c, s) },
     };
 
     public static List<ItemDetail> AllItems(PlayerSave s)
@@ -592,7 +604,7 @@ public static class Account
         FishingRodInstanceId = a.FishingRod, VehicleInstanceId = a.Vehicle, ShovelInstanceId = a.Shovel,
     };
 
-    public static Character CharacterPb(CharSave c)
+    public static Character CharacterPb(CharSave c, PlayerSave? s = null)
     {
         // start from the captured character (dye schemes, character achievements ...) and overwrite what is modelled
         var ch = FromB64<Character>(c.Raw) ?? new Character();
@@ -618,6 +630,7 @@ public static class Account
         { inUse.Hat = c.Hat; inUse.Hair = c.Hair; inUse.Clothes = c.Cloth; }
         ch.CharacterSkillList.Clear();
         foreach (var sp in c.Spells) ch.CharacterSkillList.Add(new CharacterSkill { SkillId = sp, SkillLevel = c.SkillLevels.GetValueOrDefault(sp, 1u) });
+        if (s != null) Extras.FillCharAch(s, ch);
         return ch;
     }
 
@@ -733,6 +746,7 @@ public static class Account
         Achievements.Track(s, type, param, amount); // achievements / life tasks of the same condition
         Laplace.OnEvent(s, type, amount, param); // ラプラスツリーの収集実績（フィールドごと）
         BattlePass.OnEvent(s, type, param, amount); // 通行証のミッション
+        WishShards.OnEvent(s, type, amount); // 祈りの欠片（行動ごとの確率ドロップ）
         var changed = Advance(s, type, param, requireParam, c => c + amount);
         // the same action also counts for the "any" conditions (補給箱を開ける, 任意のステージをクリア)
         if (type == EAchieveCondition.OpenBox) changed.AddRange(Progress(s, EAchieveCondition.OpenBox0, 0, amount));

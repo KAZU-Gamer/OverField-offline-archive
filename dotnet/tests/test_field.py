@@ -37,8 +37,9 @@ class Client:
                 continue
             if not data: break
             got += self.fr.feed(data)
-        out = {}
-        for pk, _ in got: out.setdefault(pk.name, pk.decode())
+        out = {"_all": {}}
+        for pk, _ in got:
+            m = pk.decode(); out.setdefault(pk.name, m); out["_all"].setdefault(pk.name, []).append(m)
         out["_order"] = [pk.name for pk, _ in got]
         return out
     def close(self): self.s.close()
@@ -102,9 +103,11 @@ try:
     check("reward of a collectible not picked up is refused", r["CollectionRewardRsp"].status == 1440)
 
     # --- chests 30001 / 30002
+    # the coins are not paid in advance (a PackNotice may still carry 祈願石のかけら 124 from the chest)
+    coin_pushed = lambda r: any(it.mainItem.itemId == 101 for pn in r.get("_all", {}).get("PackNotice", []) for it in pn.items)
     r = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=0, loc_type=0))
     o = r["TreasureBoxOpenRsp"]
-    check("chest 30001 opens with コイン×10 (one-time: nextRefreshTime 0), not granted yet", o.status == 1 and ids(o.items) == [(101, 10)] and o.nextRefreshTime == 0 and "PackNotice" not in r, (ids(o.items), o.nextRefreshTime))
+    check("chest 30001 opens with コイン×10 (one-time: nextRefreshTime 0), not granted yet", o.status == 1 and ids(o.items) == [(101, 10)] and o.nextRefreshTime == 0 and not coin_pushed(r), (ids(o.items), o.nextRefreshTime))
     r = c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=0, pickIndex=-1, loc_type=0))
     pk = r["TreasureBoxPickupRsp"]
     check("pickup all grants コイン×10", pk.status == 1 and ids(pk.items) == [(101, 10)] and pack(r).get(101) == 10, (ids(pk.items), pack(r)))

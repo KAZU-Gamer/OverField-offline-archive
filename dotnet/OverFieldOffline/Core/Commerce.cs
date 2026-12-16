@@ -637,14 +637,46 @@ public static class Commerce
         foreach (var c in costs) Account.Consume(s, c.Id, c.Num, changes);
         var got = new List<ItemDetail>();
         var had = new Dictionary<uint, long>(s.Items);
-        Account.Grant(s, (uint)it.ItemID, (long)Math.Max(1, it.ItemNum) * times, got);
+        // the character MASTER pools (1000000 + character) have no goods (ItemID 0): ≤ 0.5.2 put an item 0 in the bag
+        if (it.ItemID != 0) Account.Grant(s, (uint)it.ItemID, (long)Math.Max(1, it.ItemNum) * times, got);
+        // the item that comes with the goods (ShopPool AddItemID: ROTAポイントショップ 1021 蒼澄の月 + 蒼澄の月のバッジ 5176).
+        // ≤ 0.5.2 gave it only for charges, not for shop purchases (不具合 2026-12-14)
+        if (it.AddItemID != 0 && it.AddItemNum > 0) Account.Grant(s, (uint)it.AddItemID, (long)it.AddItemNum * times, got);
         counter.Times += times;
-        if (shop?.NewShopType == (int)EShopType.CharacterBp) Extras.OnCharBpBought(s, req.ShopId); // キャラ実績の有償報酬
+        var unlock = shop?.NewShopType == (int)EShopType.CharacterBp ? Extras.OnCharBpBought(s, req.ShopId) : null; // キャラ実績の有償報酬
         var rsp = new ShopBuyRsp { Status = StatusCode.Ok, ShopId = req.ShopId, Grids = GridPb(s, req.ShopId, gi, counter.Times) };
         rsp.Items.AddRange(Account.Shown(got, had));
         var pack = new PackNotice { Status = StatusCode.Ok };
         pack.Items.AddRange(changes.Concat(got));
-        return new() { rsp, pack };
+        var o = new List<IMessage> { rsp, pack };
+        if (unlock != null) o.Add(unlock);
+        return o;
+    }
+
+    /// <summary>
+    /// Login, once: goods bought with ≤ 0.5.2 came without their AddItemID. For a one-time grid (BuyMaxCount 1) that was
+    /// bought, whose goods are owned and whose added item is not, the added item is given. Returns how many were given.
+    /// </summary>
+    public static int MigrateShopAddItems(PlayerSave s, List<ItemDetail> changes)
+    {
+        if (s.Ext.ShopAddItemsFixed) return 0;
+        s.Ext.ShopAddItemsFixed = true;
+        int n = 0;
+        foreach (var (key, c) in s.ShopBuys.Where(x => x.Value.Times > 0).ToList())
+        {
+            var parts = key.Split(':');
+            if (parts.Length != 2 || !uint.TryParse(parts[0], out var shopId) || !int.TryParse(parts[1], out var gridId)) continue;
+            var gi = Grids(shopId).FirstOrDefault(x => x.GridID == gridId);
+            if (gi == null || gi.BuyMaxCount != 1 || !GameData.ShopPools.TryGetValue(gi.ShopPoolID, out var pool)) continue;
+            foreach (var it in pool.Items.Where(x => x.AddItemID != 0 && x.AddItemNum > 0))
+            {
+                if (!Owned(s, (uint)it.ItemID) || Owned(s, (uint)it.AddItemID)) continue;
+                Account.Grant(s, (uint)it.AddItemID, it.AddItemNum, changes);
+                Log.Info($"ショップ {shopId} の購入品に付く {GameData.ItemName(it.AddItemID)} ×{it.AddItemNum} を補填しました");
+                n++;
+            }
+        }
+        return n;
     }
 
     /// <summary>Unique goods (IsRepeatedInBag = false): outfits, furniture-like one-offs.</summary>

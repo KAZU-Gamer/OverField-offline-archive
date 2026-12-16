@@ -14,6 +14,8 @@ public sealed class MainForm : Form
     readonly Label _slotInfo = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(6, 8, 3, 3) };
     readonly CheckBox _logPackets = new() { Text = "全パケットをログに記録", AutoSize = true };
     readonly Label _stHosts = new() { AutoSize = true }, _stSdk = new() { AutoSize = true }, _stData = new() { AutoSize = true }, _stPatch = new() { AutoSize = true }, _stServer = new() { AutoSize = true };
+    /// <summary>Red line at the top while the progress is not being saved.</summary>
+    readonly Label _saveWarn = new() { AutoSize = true, MaximumSize = new Size(960, 0), Visible = false, ForeColor = Color.White, BackColor = Color.FromArgb(198, 40, 40), Font = new Font("Yu Gothic UI", 10.5f, FontStyle.Bold), Padding = new Padding(8, 6, 8, 6), Margin = new Padding(6, 2, 3, 6) };
     readonly Button _btnPlay = Big("▶ オフラインで遊ぶ", Color.FromArgb(46, 125, 50));
     readonly Button _btnCapture = Big("● 記録を開始", Color.FromArgb(198, 40, 40));
     readonly Button _btnStop = new() { Text = "■ サーバー停止", Width = 150, Height = 34, Enabled = false };
@@ -38,6 +40,7 @@ public sealed class MainForm : Form
 
         Log.OpenFile(Path.Combine(AppConfig.LogDir, "server.log"));
         Log.Line += AppendLog;
+        Store.SaveProblemChanged += OnSaveProblem;
 
         _gameDir.Text = _cfg.GameDir;
         _playerName.Text = _cfg.PlayerName;
@@ -89,6 +92,8 @@ public sealed class MainForm : Form
         _update.LinkClicked += (_, _) => { if (_update.Tag is string u) Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); };
         top.Controls.Add(_update);
         top.Controls.SetChildIndex(_update, 0);
+        top.Controls.Add(_saveWarn);
+        top.Controls.SetChildIndex(_saveWarn, 0);
         if (_cfg.CheckUpdate) Shown += async (_, _) => ShowUpdate(await UpdateCheck.NewerAsync());
     }
 
@@ -352,6 +357,29 @@ public sealed class MainForm : Form
         return g;
     }
 
+    /// <summary>A write of save.json failed or works again (raised by the server's threads, which must not wait here).</summary>
+    void OnSaveProblem(Store st)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        BeginInvoke(() =>
+        {
+            ShowSaveWarning(st);
+            if (st.SaveProblem is { } why)
+                MessageBox.Show(this, $"{why}\n\n" + (st.AutoRetry
+                    ? "書き込めるまで自動で再試行します。赤い表示が消えるまで、このツールを閉じないでください。\n"
+                    : "この操作は保存されていません。\n")
+                    + "ディスクの空き容量と、data フォルダの save.json をほかのソフト（同期・バックアップ・セキュリティソフトなど）が使っていないかを確認してください。",
+                    "セーブできません", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        });
+    }
+
+    void ShowSaveWarning(Store st)
+    {
+        _saveWarn.Text = st.SaveLocked ? "⚠ セーブ（save.json）を読み込めないため、進行は保存されません。save.json を直すか別の場所に移してから、起動し直してください"
+            : st.SaveProblem is { } why ? $"⚠ {why}{(st.AutoRetry ? "。自動で再試行しています。この表示が消えるまで閉じないでください" : "")}" : "";
+        _saveWarn.Visible = _saveWarn.Text != "";
+    }
+
     void AppendLog(string line)
     {
         if (IsDisposed) return;
@@ -446,7 +474,7 @@ public sealed class MainForm : Form
 
     void RefreshStatus()
     {
-        try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); _uid.Text = $"UID {st0.Save.Label}"; _periodInfo.Text = string.Join(Environment.NewLine, Commerce.PeriodSummary(st0.Save)); } catch { }
+        try { var st0 = _host.Running && _host.Store != null ? _host.Store : new Store(); ShowSaveWarning(st0); _uid.Text = $"UID {st0.Save.Label}"; _periodInfo.Text = string.Join(Environment.NewLine, Commerce.PeriodSummary(st0.Save)); } catch { }
         _stHosts.Text = $"接続方式: プロキシ（環境変数でゲームを起動）{(SystemOps.HostsInstalled() ? " ※ hosts に旧バージョンの設定が残っています →「元に戻す」" : "")}";
         _stSdk.Text = $"ログインSDK: {SystemOps.SdkState(_gameDir.Text)}（変更しません）";
         _stPatch.Text = $"コードパッチ: {PayPatch.State(_gameDir.Text)}（遊ぶ間だけ解除・停止で公式に戻す）／花火の表: {FireworksPatch.State(_gameDir.Text)}";
@@ -487,6 +515,8 @@ public sealed class MainForm : Form
             _checklistForm.Show();
         }
         RefreshStatus();
+        if (mode == ServerMode.Offline && _host.Store is { SaveLocked: true } && MessageBox.Show(this, "セーブ（save.json）を読み込めませんでした。\nこのまま遊ぶと新しいアカウントになり、進行は保存されません（元のファイルはそのまま残ります）。\n\nこのまま始めますか？",
+                "セーブを読み込めません", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { StopServer(); return; }
         LaunchGame();
     }
 
@@ -495,6 +525,7 @@ public sealed class MainForm : Form
         if (!_host.Running) return;
         var mode = _host.Mode; var dir = _host.CaptureDir;
         _host.Stop();
+        if (_host.UnsavedMessage is { } unsaved) MessageBox.Show(this, unsaved, "最後の進行を保存できません", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         if (mode == ServerMode.Capture && dir != null) DoImport(new[] { dir });
         RefreshStatus();
     }
@@ -504,9 +535,13 @@ public sealed class MainForm : Form
         try
         {
             var r = Importer.Import(dirs, _cfg.GatePort);
-            Log.Info($"記録を取り込みました: リクエスト {r.Requests} 種類 / プレイヤー {r.PlayerName ?? "?"}");
+            Log.Info($"記録を取り込みました: 通信 {r.Packets} 件 / リクエスト {r.Requests} 種類 / プレイヤー {r.PlayerName ?? "?"}");
         }
-        catch (Exception e) { Log.Warn($"取り込み: {e.Message}"); }
+        catch (Exception e)
+        {
+            Log.Warn($"取り込み: {e.Message}");
+            MessageBox.Show(this, e.Message, "記録の取り込み", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
         RefreshStatus();
     }
 

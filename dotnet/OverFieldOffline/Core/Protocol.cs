@@ -66,11 +66,21 @@ public static class Protocol
         return m;
     }
 
-    public static void SetOk(IMessage m)
+    /// <summary>Empty response with status = StatusCode_FAIL: the request could not be handled (an error in its handler).</summary>
+    public static IMessage FailResponse(string rspName)
+    {
+        var m = (IMessage)Activator.CreateInstance(ByName[rspName].ClrType)!;
+        SetStatus(m, (int)Pb.StatusCode.Fail);
+        return m;
+    }
+
+    public static void SetOk(IMessage m) => SetStatus(m, StatusOk);
+
+    static void SetStatus(IMessage m, int status)
     {
         var f = m.Descriptor.FindFieldByName("status");
         if (f is { FieldType: FieldType.Enum, IsRepeated: false })
-            f.Accessor.SetValue(m, Enum.ToObject(f.EnumType.ClrType, StatusOk));
+            f.Accessor.SetValue(m, Enum.ToObject(f.EnumType.ClrType, status));
     }
 
     public static T ParseOr<T>(byte[]? body) where T : IMessage<T>, new()

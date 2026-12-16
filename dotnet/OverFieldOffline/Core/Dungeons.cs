@@ -185,22 +185,76 @@ public static class Dungeons
         return Field.WithPack(rsp, g, s);
     }
 
-    /// <summary>Sweep (掃討) of a cleared IsCanSweep dungeon: pays ItemID x ItemNum, gives the ShowRewardID pool.</summary>
+    public const uint MultiplierMsgId = 2;
+    const uint MaxMultiplier = 10;
+
+    /// <summary>
+    /// 訓練項目の倍率 ×2 / ×3 (GenericGameAReq 2, params [dungeon, N]). The client (UIMissionCardSystem.OnSelectDungeon)
+    /// checks ItemNum × N of the cost item and sends this only when N is not 1, then enters the dungeon. ≤ 0.5.2 gave the
+    /// generic OK and kept nothing, so the run cost and gave one time only (不具合 2026-12-14).
+    /// </summary>
+    public static List<IMessage> SetMultiplier(PlayerSave s, GenericGameAReq q)
+    {
+        var rsp = new GenericGameARsp { Status = StatusCode.Ok, GenericMsgId = q.GenericMsgId };
+        uint dungeon = q.Params.Count > 0 ? (uint)q.Params[0].IntValue : 0, n = q.Params.Count > 1 ? (uint)q.Params[1].IntValue : 1;
+        if (!Cfg.Value.ContainsKey(dungeon) || n == 0) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
+        s.Ext.MultDungeon = dungeon; s.Ext.MultPending = Math.Min(n, MaxMultiplier);
+        Log.Info($"ダンジョン {dungeon} の倍率 ×{s.Ext.MultPending}");
+        return new() { rsp };
+    }
+
+    /// <summary>Entering a dungeon: the multiplier chosen for it applies, otherwise ×1 (no request is sent for ×1).</summary>
+    public static void TakeMultiplier(PlayerSave s, uint dungeon)
+    {
+        s.Ext.MultActive = s.Ext.MultDungeon == dungeon && s.Ext.MultPending > 1 ? s.Ext.MultPending : 1;
+        s.Ext.MultPending = 0; s.Ext.MultDungeon = 0;
+    }
+
+    /// <summary>The multiplier of the run in the current dungeon (訓練項目の報酬箱).</summary>
+    public static uint Multiplier(PlayerSave s) => s.DungeonId != 0 && Field.PaidChest(s.DungeonId) != null ? Math.Max(1, s.Ext.MultActive) : 1;
+
+    /// <summary>
+    /// Sweep (掃討 / クイッククリア) of a cleared IsCanSweep dungeon: pays ItemID × ItemNum and gives what a cleared run's
+    /// chest gives. The 142 training rows (paid chest) show their rewards through ShowRewardID (Manual.ManualShowReward)
+    /// only: as a reward pool it is unknown (112 rows) or 999999999 (30 rows, Roll gives nothing), so ≤ 0.5.2 took the
+    /// stamina and gave nothing (不具合 2026-12-14). Now the chest contents (Field.TrainingContents); the cost is checked
+    /// before anything changes, and a row with nothing to give fails without paying. A multiplier chosen for the dungeon
+    /// (GenericGameAReq 2) applies once.
+    /// </summary>
     public static List<IMessage> Sweep(PlayerSave s, DungeonSweepReq req)
     {
         if (!Cfg.Value.TryGetValue(req.DungeonId, out var c) || !c.IsCanSweep) return new() { new DungeonSweepRsp { Status = StatusCode.CfgNotFound } };
         if (!s.Field.Dungeons.TryGetValue(req.DungeonId, out var d) || d.Finish == 0) return new() { new DungeonSweepRsp { Status = StatusCode.DungeonUnlock } };
+        uint mult = s.Ext.MultDungeon == req.DungeonId && s.Ext.MultPending > 1 ? s.Ext.MultPending : 1;
+        var items = new List<ItemCount>();
+        bool training = Field.PaidChest(req.DungeonId) != null;
+        for (int i = 0; i < mult; i++)
+        {
+            if (training) items.AddRange(DropRoll.Apply(s, Field.TrainingContents(s, c.ShowRewardID)));
+            else foreach (var (id, n) in Field.Roll(s, c.ShowRewardID != 0 ? c.ShowRewardID : c.RewardID)) items.Add(new ItemCount { Id = id, Num = n });
+        }
+        if (items.Count == 0)
+        {
+            Log.Warn($"ダンジョン {req.DungeonId} の掃討：報酬の設定が見つからないため、消費せずに中止しました");
+            return new() { new DungeonSweepRsp { Status = StatusCode.CfgNotFound } };
+        }
         var changes = new List<ItemDetail>();
-        if (c.ItemID != 0 && !Account.Consume(s, (uint)c.ItemID, c.ItemNum, changes)) return new() { new DungeonSweepRsp { Status = StatusCode.ItemNotEnough } };
+        if (c.ItemID != 0)
+        {
+            Activities.RegenVitality(s, changes);
+            if (!Account.Consume(s, (uint)c.ItemID, Math.Max(1, c.ItemNum) * mult, changes)) return new() { new DungeonSweepRsp { Status = StatusCode.ItemNotEnough } };
+        }
+        if (mult > 1) { s.Ext.MultPending = 0; s.Ext.MultDungeon = 0; }
         var g = new Field.Grants();
         g.Pack.AddRange(changes);
-        foreach (var (id, n) in Field.Roll(s, c.ShowRewardID != 0 ? c.ShowRewardID : c.RewardID)) Field.Give(s, id, n, g);
-        d.Finish++;
-        var quests = Account.Progress(s, EAchieveCondition.DungeonPass, req.DungeonId, requireParam: true);
-        Log.Info($"ダンジョン {req.DungeonId} を掃討");
+        foreach (var it in items) Field.Give(s, it, g);
+        d.Finish += mult;
+        var quests = new List<QuestSave>();
+        for (int i = 0; i < mult; i++) quests.AddRange(Account.Progress(s, EAchieveCondition.DungeonPass, req.DungeonId, requireParam: true));
+        Log.Info($"ダンジョン {req.DungeonId} を掃討{(mult > 1 ? $"（×{mult}）" : "")}：{string.Join("、", items.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
         var rsp = new DungeonSweepRsp { Status = StatusCode.Ok };
         rsp.Rewards.AddRange(g.Shown);
-        return Field.WithPack(rsp, g, s, quests);
+        return Field.WithPack(rsp, g, s, quests.Distinct());
     }
 
     /// <summary>Play the current (or last) dungeon again without leaving.</summary>

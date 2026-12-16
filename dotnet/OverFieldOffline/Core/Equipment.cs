@@ -15,6 +15,10 @@ public static class Equipment
     static readonly Lazy<M.AllArmorDatas> ArmorTables = new(() => GameData.LoadTable<M.AllArmorDatas>("Armor"));
     static readonly Lazy<M.AllPosterDatas> PosterTables = new(() => GameData.LoadTable<M.AllPosterDatas>("Poster"));
     static readonly Lazy<M.AllInscriptionDatas> InscriptionTables = new(() => GameData.LoadTable<M.AllInscriptionDatas>("Inscription"));
+
+    /// <summary>Highest level of a chip (刻印): its last InscriptionGroupInfo row (1 when unknown).</summary>
+    internal static uint InscriptionMaxLevel(uint id) =>
+        (uint)Math.Max(1, InscriptionTables.Value.Inscription.Datas.FirstOrDefault(x => x.ID == id || x.ItemID == id)?.InscriptionGroupInfo.Max(g => g.Level) ?? 1);
     static readonly Lazy<M.AllPetDatas> PetTables = new(() => GameData.LoadTable<M.AllPetDatas>("Pet"));
     static readonly Lazy<Dictionary<int, M.ArmorConfigure>> Armors = new(() =>
     {
@@ -80,7 +84,7 @@ public static class Equipment
         {
             // a preset not in use only remembers the choice
             c.Presets.RemoveAll(p => p.Index == np.PresetIndex); c.Presets.Add(target); c.Presets.Sort((a, b) => a.Index.CompareTo(b.Index));
-            rsp.Character.Add(Account.CharacterPb(c));
+            rsp.Character.Add(Account.CharacterPb(c, s));
             return new() { rsp };
         }
 
@@ -94,8 +98,8 @@ public static class Equipment
         c.Presets.RemoveAll(p => p.Index == np.PresetIndex); c.Presets.Add(target); c.Presets.Sort((a, b) => a.Index.CompareTo(b.Index));
         target.Weapon = c.WeaponInstance;
 
-        rsp.Character.Add(Account.CharacterPb(c));
-        foreach (var o in others.Values) rsp.Character.Add(Account.CharacterPb(o));
+        rsp.Character.Add(Account.CharacterPb(c, s));
+        foreach (var o in others.Values) rsp.Character.Add(Account.CharacterPb(o, s));
         rsp.Items.AddRange(changed.Values);
         Log.Info($"{GameData.ItemName((int)c.Id)} の装備を変更（武器 #{c.WeaponInstance}、モジュール {target.Armors.Count}、ポスター {target.Posters.Count}）");
         return WithPack(rsp, changed.Values);
@@ -352,13 +356,51 @@ public static class Equipment
         p.Star = (uint)Math.Min(max, p.Star + used.Count);
         var rsp = new PosterStarUpRsp { Status = StatusCode.Ok, PosterInstanceId = p.Instance, Star = p.Star };
         rsp.CostPosterInstanceId.AddRange(used);
-        if (p.Wearer != 0 && s.Characters.FirstOrDefault(c => c.Id == p.Wearer) is { } w) rsp.Character.Add(Account.CharacterPb(w));
+        if (p.Wearer != 0 && s.Characters.FirstOrDefault(c => c.Id == p.Wearer) is { } w) rsp.Character.Add(Account.CharacterPb(w, s));
         Achievements.Track(s, EAchieveCondition.PosterStarUpnum, p.PosterId, (uint)used.Count);
         Log.Info($"ポスター {GameData.ItemName((int)p.PosterId)}（#{p.Instance}）★{p.Star}（素材 {used.Count} 枚）");
         return WithPack(rsp, new[] { Account.PosterDetail(p) });
     }
 
     // ------------------------------------------------------------ inscriptions (刻印)
+    /// <summary>Chips a reward pool always gives (the chip pools of the client's tables hold one chip ×1 each).</summary>
+    static IEnumerable<uint> PoolChips(int poolId)
+    {
+        if (poolId == 0 || !GameData.RewardPools.TryGetValue(poolId, out var p)) yield break;
+        foreach (var g in p.RewardPoolGroup)
+            if (GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip) && ip.RewardItemPoolGroup.Count == 1
+                && GameData.Tag(ip.RewardItemPoolGroup[0].ItemID) == (int)EBagItemTag.Inscription)
+                yield return (uint)ip.RewardItemPoolGroup[0].ItemID;
+    }
+
+    /// <summary>
+    /// Chips received before copies raised the level (≤ 0.5.2, 不具合 2026-12-15). Every source of a chip is a one-time
+    /// one that the save remembers: finished quests (Reward / FirstReward; サブクエスト also SideFirstClaimed, as they are
+    /// offered again) and opened chests (BoxSave.BoxId). The level is raised to the number of copies those gave, never
+    /// lowered, so it can run at every login. A chip still lying in a chest is not counted: its pickup raises the level.
+    /// </summary>
+    public static void CatchUpInscriptions(PlayerSave s)
+    {
+        var copies = new Dictionary<uint, uint>();
+        void Add(int pool) { foreach (var c in PoolChips(pool)) copies[c] = copies.GetValueOrDefault(c) + 1; }
+        var finished = s.Quests.Where(q => q.Status == (int)QuestStatus.Finish).Select(q => q.Id).ToHashSet();
+        foreach (var id in finished.Union(s.Ext.SideFirstClaimed))
+            if (GameData.Quests.TryGetValue((int)id, out var q)) { if (finished.Contains(id)) Add(q.Reward); Add(q.FirstReward); }
+        foreach (var b in s.Field.Boxes.Values)
+            if (b.Opened && !b.Rewards.Any(r => GameData.Tag((int)r.Id) == (int)EBagItemTag.Inscription))
+                Add(Field.ByWorldLevel(s, Field.BoxPool(b.BoxId)));
+        foreach (var (id, n) in copies)
+        {
+            var to = Math.Min(n, InscriptionMaxLevel(id));
+            var ins = s.Inscriptions.FirstOrDefault(x => x.Id == id);
+            if (ins != null && ins.Level >= to) continue;
+            Log.Info($"チップ {GameData.ItemName((int)id)} Lv{ins?.Level ?? 0} → Lv{to}（以前の重複入手 {n} 枚分の補填）");
+            if (ins == null) s.Inscriptions.Add(ins = new InscriptionSave { Id = id });
+            s.ObtainedIds.Add(id);
+            ins.Level = to;
+        }
+    }
+
     /// <summary>
     /// WeaponInscriptionInlaidReq{weaponInstanceId, inscriptionId}: one inscription per weapon. The inscription
     /// leaves the weapon it was on, the weapon's old inscription is freed. Cost: the inscription's current level row

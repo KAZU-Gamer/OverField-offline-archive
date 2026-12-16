@@ -258,7 +258,7 @@ public sealed class FieldSave
     /// <summary>Encounter battles by ID -> pb.BattleState.</summary>
     public Dictionary<uint, int> Encounters { get; set; } = new();
     public Dictionary<uint, DungeonSave> Dungeons { get; set; } = new();
-    /// <summary>Wish moons collected (one-time).</summary>
+    /// <summary>Wish moons collected today (World.DailyMoons clears them and the 祈願奇跡 at 05:00).</summary>
     public HashSet<uint> Moons { get; set; } = new();
     public HashSet<uint> EmotionMoons { get; set; } = new();
     /// <summary>Map flags removed for good (finished battle missions, finished quests' battle entrances).</summary>
@@ -448,8 +448,7 @@ public sealed class Store
             catch (Exception e) { Log.Warn($"記録の取り込み直しに失敗: {e.Message}"); }
             finally { _reimporting = false; }
         }
-        try { if (File.Exists(SavePath)) Save = JsonSerializer.Deserialize<PlayerSave>(File.ReadAllText(SavePath)) ?? new(); }
-        catch (Exception e) { Log.Error($"save.json 読込失敗: {e.Message}"); Save = new(); }
+        LoadSave();
         if (HasCapture && !Save.CaptureSeeded)
         {
             CaptureSeed.Apply(Save, Replay); // captured account -> local state (once)
@@ -490,27 +489,146 @@ public sealed class Store
             Persist();
         }
         if (Save.Version < PlayerSave.CurrentVersion) { Save.Version = PlayerSave.CurrentVersion; Persist(); }
-        if (!File.Exists(SavePath)) Persist(); // fix the generated UID immediately
+        if (!File.Exists(SavePath) && !SaveLocked) Persist(); // fix the generated UID immediately
     }
 
-    public void Persist()
+    /// <summary>save.json could not be read and no good copy was found: nothing is written over it.</summary>
+    public bool SaveLocked { get; private set; }
+    string PrevPath => SavePath + ".prev";
+
+    /// <summary>
+    /// A missing save.json starts a new account; a save.json that cannot be read does not. ≤ 0.5.2 replaced an unreadable
+    /// (cut off, empty, locked) save with a new account and the next Persist wrote the Lv1 state over it (不具合 2026-12-14).
+    /// Now the broken file is copied aside (save_broken_*.json), the last good copy (save.json.prev, kept at every good
+    /// load) is used when it reads, and otherwise the save is locked: the server runs on a new account in memory but never
+    /// writes save.json, so the original stays for repair.
+    /// </summary>
+    void LoadSave()
     {
+        SaveLocked = false;
+        if (!File.Exists(SavePath)) return;
+        Exception? err = null;
+        try
+        {
+            var text = File.ReadAllText(SavePath);
+            Save = JsonSerializer.Deserialize<PlayerSave>(text) ?? throw new InvalidDataException("空のセーブ");
+            try { File.WriteAllText(PrevPath, text); } catch (Exception e) { Log.Warn($"セーブの控えを書けません: {e.Message}"); }
+            return;
+        }
+        catch (Exception e) { err = e; }
+        Log.Error($"save.json を読み込めません: {err.Message}");
+        var broken = Path.Combine(AppConfig.DataDir, $"save_broken_{DateTime.Now:yyyyMMdd_HHmmss}.json");
+        try { File.Copy(SavePath, broken, true); Log.Warn($"読めないセーブを {Path.GetFileName(broken)} に退避しました"); }
+        catch (Exception e) { Log.Warn($"読めないセーブの退避に失敗: {e.Message}"); }
+        try
+        {
+            if (File.Exists(PrevPath) && JsonSerializer.Deserialize<PlayerSave>(File.ReadAllText(PrevPath)) is { } prev)
+            {
+                Save = prev;
+                Log.Warn("直前に正常に読めたセーブ（save.json.prev）で続けます");
+                return;
+            }
+        }
+        catch (Exception e) { Log.Warn($"save.json.prev も読めません: {e.Message}"); }
+        Save = new();
+        SaveLocked = true;
+        Log.Error("セーブを保護するため、このあいだの進行は保存しません。save.json を直すか退避してから起動し直してください");
+    }
+
+    /// <summary>Why save.json is not up to date (shown by the GUI), null = saved.</summary>
+    public string? SaveProblem { get; private set; }
+    /// <summary>A write failed (the first time) or works again. Raised on the thread that saves.</summary>
+    public static event Action<Store>? SaveProblemChanged;
+    /// <summary>The running server's store: failed writes are repeated in the background until they work.</summary>
+    public bool AutoRetry { get; set; }
+    const int RetryMs = 3000;
+
+    /// <summary>
+    /// Write save.json. Another process (GUI, anti-virus, sync software) may hold it for a moment, so it is tried a few
+    /// times; when it still fails the game goes on and SaveProblem says so until a later write works. ≤ 0.5.2 only
+    /// logged it: progress after the last good write was lost without a word when the tool was closed (不具合 2026-12-14).
+    /// </summary>
+    public bool Persist()
+    {
+        if (SaveLocked) return false;
+        bool changed = false;
         lock (_lock)
         {
-            // another process (GUI, anti-virus, sync software) may hold save.json for a moment: retry, and when it still
-            // fails warn and go on (the next save writes it) instead of losing the answer (2.31, report C1)
             var tmp = SavePath + ".tmp";
-            var json = JsonSerializer.Serialize(Save, Opt);
-            for (int i = 0; ; i++)
+            int tries = SaveProblem == null ? 5 : 1; // known to fail: do not hold up every request
+            for (int i = 1; ; i++)
             {
-                try { File.WriteAllText(tmp, json); File.Move(tmp, SavePath, true); return; }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                try
                 {
-                    if (i >= 4) { Log.Warn($"セーブの書き込みに失敗（次の保存で再試行）: {e.Message}"); return; }
-                    Thread.Sleep(50 * (i + 1));
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(Save, Opt));
+                    File.Move(tmp, SavePath, true);
+                    if (SaveProblem != null) { SaveProblem = null; changed = true; Log.Info("セーブを書き込めるようになりました。ここまでの進行を保存しました"); }
+                    break;
+                }
+                catch (Exception e)
+                {
+                    if (i < tries) { Thread.Sleep(50 * i); continue; }
+                    if (SaveProblem == null)
+                    {
+                        changed = true;
+                        SaveProblem = $"{DateTime.Now:HH:mm} からセーブを書き込めていません（{e.Message.Trim()}）";
+                        Log.Error("セーブの書き込みに失敗: " + e.Message);
+                    }
+                    if (AutoRetry) _ = Task.Delay(RetryMs).ContinueWith(_ => Retry());
+                    break;
                 }
             }
         }
+        if (changed) try { SaveProblemChanged?.Invoke(this); } catch { }
+        return SaveProblem == null;
+    }
+
+    int _retrying;
+    void Retry()
+    {
+        // one at a time: every failed request asks for a retry
+        if (!AutoRetry || SaveProblem == null || Interlocked.Exchange(ref _retrying, 1) == 1) return;
+        try { lock (Save) { if (AutoRetry && SaveProblem != null) Persist(); } }
+        finally { Interlocked.Exchange(ref _retrying, 0); }
+    }
+
+    /// <summary>
+    /// The server stops: no more retries (another slot may be switched to now). When the last progress could not be
+    /// written, one more try, then a copy beside it (save_unsaved_*.json). Returns a message for the player, or null.
+    /// </summary>
+    public string? Close()
+    {
+        AutoRetry = false;
+        if (SaveProblem == null) return null;
+        lock (Save)
+        {
+            if (Persist()) return null;
+            var name = $"save_unsaved_{DateTime.Now:yyyyMMdd_HHmmss}.json";
+            try { File.WriteAllText(Path.Combine(AppConfig.DataDir, name), JsonSerializer.Serialize(Save, Opt)); }
+            catch (Exception e)
+            {
+                Log.Error($"最後の進行を保存できません: {e.Message}");
+                return $"最後の進行を保存できませんでした。{SaveProblem}";
+            }
+            Log.Error($"save.json に書き込めないため、最後の進行を {name} に保存しました");
+            return $"save.json に書き込めないため、最後の進行を data フォルダの {name} に保存しました。\n続きから遊ぶには、save.json を別の場所に移してから、このファイルの名前を save.json に変えてください。";
+        }
+    }
+
+    /// <summary>The save as it is now (before a request), for Rollback.</summary>
+    public string Snapshot() => JsonSerializer.Serialize(Save);
+
+    static readonly System.Reflection.PropertyInfo[] SavedProps = typeof(PlayerSave).GetProperties()
+        .Where(p => p.CanRead && p.CanWrite && !p.IsDefined(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), false)).ToArray();
+
+    /// <summary>Put a snapshot back into the same object (it is the lock of the save). Notices not sent yet go with it.</summary>
+    public static void Rollback(PlayerSave s, string snapshot)
+    {
+        var old = JsonSerializer.Deserialize<PlayerSave>(snapshot)!;
+        foreach (var p in SavedProps) p.SetValue(s, p.GetValue(old));
+        s.PendingPack.Clear(); s.PendingUnlocks.Clear(); s.PendingNotices.Clear(); s.PendingQuests.Clear();
+        s.PendingFlagAdd.Clear(); s.PendingFlagRemove.Clear();
+        s.LevelDirty = false; s.TempPickup = false;
     }
 
     public List<OutMsg>? SequenceFor(string req)

@@ -213,7 +213,7 @@ finally:
 # ---------------------------------------------------------------- 祈願クエスト (日課の 4 つ, 2026-12-06: none was handed out before)
 SAVE = os.path.join(home, "data", "save.json")
 WISH_OK = set(range(521001, 521009)) | set(range(522001, 522008)) | set(range(523001, 523019)) | set(range(524001, 524009))
-WISH_NO = {522003, 522004}
+WISH_NO = {522002, 522003, 522004, 524008}
 p = start()
 try:
     c = Client()
@@ -264,6 +264,31 @@ try:
     bp = missions([x for m in r["_all"].get("QuestNotice", []) for x in m.quests])
     check("wish: claiming it gives its reward and counts 祈願クエストを2回完了する (80200105 1/2)",
           cr and cr.status == 1 and len(cr.items) > 0 and bp.get(80200105) == (1, 1), (r["_order"], cr and len(cr.items), bp))
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# a set drawn before 2026-12-16 may hold チャンネルを1回切り替え / 家具加工1回: both can be finished
+make = (5042901, [20200002, 5052018, 11])  # a level 1 recipe and its materials
+sv = json.load(open(SAVE, encoding="utf-8"))
+old = {"1": 522001, "2": 522002, "3": 524008, "4": 524001}
+sv["Ext"]["WishTasks"] = old
+sv["Quests"] = [q for q in sv["Quests"] if not 520000 <= q["Id"] < 530000] + [
+    {"Id": v, "Status": 1, "Conds": [{"Id": int("15" + str(v)[1:] + "1"), "Progress": 0, "Status": 1}]} for v in old.values()]
+for i in make[1] + [11]: sv["Items"][str(i)] = 9999
+sv["SceneId"] = 9999
+json.dump(sv, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+p = start()
+try:
+    c = Client(); login(c)
+    at = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=2))["ChangeSceneChannelRsp"].channel_id
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=9999, channel_label=3))
+    sv = json.load(open(SAVE, encoding="utf-8")); st = {q["Id"]: q["Status"] for q in sv["Quests"]}
+    check("wish: another channel in ガーデン・ロータ completes 522002, not the stamp one (<= 0.5.2: nothing)", st.get(522002) == 2 and st.get(522001) == 1, (at, {k: v for k, v in st.items() if k // 1000 in (522, 524)}))
+    for _ in range(20):
+        r = c.call(P.new("MakePropReq", make_id=make[0]))
+        if r["MakePropRsp"].lifeCommonResult.isSuccess: break
+    check("wish: making furniture completes 524008 (<= 0.5.2: impossible)", notice(r).get(524008) == 2, (r["MakePropRsp"].status, r["_order"], notice(r)))
     c.close()
 finally:
     p.kill(); p.wait()

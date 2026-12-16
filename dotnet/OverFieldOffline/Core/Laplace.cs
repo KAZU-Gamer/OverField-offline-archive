@@ -154,7 +154,7 @@ public static class Laplace
             EAchieveCondition.Challenge12 => f.Challenges.Count(x => Field.Cleared(x.Value) && Field.SceneOfChallenge(x.Key) == scene),
             EAchieveCondition.Riddle12 => f.Riddles.Count(x => Field.Cleared(x.Value) && Field.SceneOfRiddle(x.Key) == scene),
             EAchieveCondition.CollectArea12 => f.Areas.Values.Count(x => x.SceneId == scene && x.State >= 1),
-            EAchieveCondition.SideQuest12 => s.Quests.Count(q => q.Status >= (int)QuestStatus.Completed && SideQuestScene(q.Id) == scene),
+            EAchieveCondition.SideQuest12 => s.Quests.Count(q => (q.Status >= (int)QuestStatus.Completed || s.Ext.SideFirstClaimed.Contains(q.Id)) && SideQuestScene(q.Id) == scene), // a quest offered again still counts
             _ => null,
         };
     }
@@ -366,8 +366,10 @@ public static class Laplace
         var pg = Page(s, q.Page);
         if (pg.Boxes.Contains(q.BoxId)) return new() { Fail(StatusCode.BadReq) };
         if (!PageOpen(s, area!)) return new() { Fail(StatusCode.BadReq) };
-        // a box is opened after the box it hangs from (StoneUnlockData.RelateBoxIDs, e.g. 1-2 after 1-1)
-        if (box.RelateBoxIDs.Any(r => !pg.Boxes.Contains((uint)r))) return new() { Fail(StatusCode.BadReq) };
+        // a box is opened next to an open one: StoneUnlockData.RelateBoxIDs lists the neighbours (1-2 after 1-1). ≤ 0.5.2
+        // wanted all of them open, but neighbours list each other (page 2: 14 -> 11 / 15 / 18, 15 -> 12 / 14 / 18 / 19),
+        // so 14, 15, 18 and 19 (会心ダメージ…) could never be opened (不具合 2026-12-14). One open neighbour is enough.
+        if (box.RelateBoxIDs.Count > 0 && !box.RelateBoxIDs.Any(r => pg.Boxes.Contains((uint)r))) return new() { Fail(StatusCode.BadReq) };
         foreach (var aid in box.UnlockAchieveID)
             if (GameData.Achieves.TryGetValue(aid, out var ac) && AchieveCount(s, ac) < Math.Max(1, ac.CountParam)) return new() { Fail(StatusCode.BadReq) };
         var used = new List<ItemDetail>();

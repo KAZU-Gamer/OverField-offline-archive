@@ -45,7 +45,7 @@ try:
     r = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=0, loc_type=1))
     o = r.get("TreasureBoxOpenRsp"); got = items(o) if o else {}
     check("報酬箱を開ける：スタミナ 25 → 5", o and o.status == 1 and stamina() == 5, (o and o.status, stamina()))
-    check("中身は画面の報酬（経験値 200・初級斬撃マニュアル）", got.get(1) == 200 and got.get(1000, 0) >= 1, got)
+    check("中身は画面の報酬（経験値 200 の 2 倍で 400・初級斬撃マニュアル）", got.get(1) == 400 and got.get(1000, 0) >= 1, got)
     check("仮の中身（コイン・無償晶石）ではない", 101 not in got and 102 not in got, got)
     c.call(P.new("TreasureBoxPickupReq", boxType=0, boxIndex=0, pickIndex=-1, loc_type=1))
     c.call(P.new("DungeonFinishReq"))
@@ -72,13 +72,14 @@ FAMILIES = [1101003, 1101006, 1102002, 1102003, 1103003, 1103004, 1302002, 13020
 fam = lambda i: i - (i // 100 % 10) * 100            # 1101403 -> 1101003
 HIDDEN = {f + r * 100 for f in FAMILIES for r in (2, 3, 4)}
 RUNS = 40
+GEAR = []   # weapons / modules per opened chest (8 since ユーザー指定 2026-12-15)
 
 def runs(c):
     seen = set()
     for _ in range(RUNS):
         c.call(P.new("DungeonEnterReq", char1=CHIEF, dungeon_id=SIM), wait=0.4)
         o = c.call(P.new("TreasureBoxOpenReq", boxType=0, treasureBoxIndex=0, loc_type=1), wait=0.4).get("TreasureBoxOpenRsp")
-        if o: seen |= set(items(o))
+        if o: seen |= set(items(o)); GEAR.append(sum(1 for x in o.items if x.mainItem.itemId >= 1000000))
         c.call(P.new("DungeonExitReq"), wait=0.3)
     return seen
 
@@ -100,6 +101,7 @@ finally:
 gear = {i for i in seen if i >= 1000000}
 check(f"未発見：{RUNS} 回で、一覧で「?」の武器は出ない（発見済みの系統だけ）", gear and all(fam(i) in found0 for i in gear & HIDDEN), (sorted(found0 & set(FAMILIES)), sorted(gear & HIDDEN)))
 check("最初から一覧に出ている武器は出る", gear & OPEN, sorted(gear & OPEN))
+check("武器・モジュールは 1 回で合計 8 個", GEAR and all(n == 8 for n in GEAR), sorted(set(GEAR)))
 
 # one rarity of a family found (e.g. ★1 1101103) -> the whole family (1101203 / 303 / 403) drops
 set_save(lambda d: d.__setitem__("ObtainedIds", sorted(set(d.get("ObtainedIds", [])) | {f + 100 for f in FAMILIES})))

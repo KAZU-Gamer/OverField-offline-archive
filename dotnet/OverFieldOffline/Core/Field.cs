@@ -35,11 +35,14 @@ public static class Field
         var d = new Dictionary<uint, AreaInfo>();
         foreach (var sc in t.AreaData.Datas)
             foreach (var a in sc.AreaDataGroup)
-                d[(uint)a.AreaID] = new AreaInfo
+                // first scene wins: AreaData 6 (SceneBattle003_V7_night, not released: Para1 9001 / ShowPara1 999) repeats
+                // 3001..3008 of Scene 3 桜庭・夜. ≤ 0.5.2 let 6 overwrite 3, so night landmarks were saved under scene 6
+                // and came back undiscovered on re-entry (不具合 2026-12-14)
+                d.TryAdd((uint)a.AreaID, new AreaInfo
                 {
                     Scene = (uint)sc.ID, Area = (uint)a.AreaID, UnlockPool = a.UnlockPoolID, LevelId = a.AreaLevelID,
                     Levels = lv.TryGetValue(a.AreaLevelID, out var l) ? l : new() { (1, 0) },
-                };
+                });
         return d;
     });
 
@@ -353,8 +356,12 @@ public static class Field
 
     internal static uint SceneOfCollection(uint id)
     {
+        // the DLC maps number their collectibles 51 / 52 / 53 (AreaRelationData: 10851xxx belong to the areas of
+        // Scene 1001 クリスマス, 10852xxx to 1002 火鍋, 10853xxx to 1003 学園). ≤ 0.5.2 took the region as the scene,
+        // so DLC pick-ups were never listed on re-entry, showed up again and the map's progress stayed put
+        // (不具合 2026-12-14)
         var region = id / 1000 % 100;
-        return region switch { 0 => Account.TutorialScene, 99 => Account.HomeScene, _ => region };
+        return region switch { 0 => Account.TutorialScene, 99 => Account.HomeScene, 51 => 1001, 52 => 1002, 53 => 1003, _ => region };
     }
 
     internal static uint CollectionType(uint id) => CollectionTypes.Value.GetValueOrDefault(id);
@@ -384,6 +391,7 @@ public static class Field
     {
         var f = s.Field;
         var scene = s.SceneId;
+        FixAreaScenes(s);
         foreach (var (id, a) in f.Areas.Where(x => x.Value.SceneId == scene).OrderBy(x => x.Key))
             d.Areas.Add(AreaPb(id, a));
         foreach (var grp in f.Collected.Where(x => SceneOfCollection(x.Key) == scene).GroupBy(x => CollectionType(x.Key)).Where(g => g.Key != 0).OrderBy(g => g.Key))
@@ -399,6 +407,19 @@ public static class Field
     }
 
     // ------------------------------------------------------------ landmarks (エリア)
+    /// <summary>
+    /// Landmarks saved under another scene than their own (≤ 0.5.2: 桜庭・夜 3001..3008 under scene 6) are moved back,
+    /// level and reward state kept. Returns how many were moved.
+    /// </summary>
+    internal static int FixAreaScenes(PlayerSave s)
+    {
+        var n = 0;
+        foreach (var (id, a) in s.Field.Areas)
+            if (Areas.Value.TryGetValue(id, out var info) && info.Scene != a.SceneId) { a.SceneId = info.Scene; n++; }
+        if (n > 0) Log.Info($"ランドマーク {n} か所の所属マップを修正しました");
+        return n;
+    }
+
     static Pb.AreaData AreaPb(uint id, AreaSave a) => new()
     {
         AreaId = id, AreaState = (Pb.AreaData.Types.AreaState)a.State, Level = Math.Max(1, a.Level),
@@ -702,7 +723,22 @@ public static class Field
         return GameData.RewardPools.ContainsKey(id) ? id : pool;
     }
 
+    static readonly Lazy<Dictionary<uint, uint>> BoxRelate = new(() =>
+        BoxTables.Value.TreasureBox.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => (uint)g.First().RelateID));
+
+    /// <summary>
+    /// Reward pool of a chest; a chest without its own pool takes the one of its RelateID. The DLC supply boxes have
+    /// pools only for 15101 (1512010) and 15201 (1522010), and 15102.. / 15202.. point there (the base fields have one
+    /// pool per chest, 1012010..1012090). ≤ 0.5.2 looked for 1512020 … only, so about 80 % of the DLC chests fell back to
+    /// 10 coins (不具合 2026-12-14).
+    /// </summary>
     internal static int BoxPool(uint boxId)
+    {
+        var own = OwnBoxPool(boxId);
+        return own == 0 && BoxRelate.Value.TryGetValue(boxId, out var rel) && rel != 0 && rel != boxId ? OwnBoxPool(rel) : own;
+    }
+
+    static int OwnBoxPool(uint boxId)
     {
         var s = boxId.ToString();
         int P(int id) => GameData.RewardPools.ContainsKey(id) ? id : 0;
@@ -877,10 +913,25 @@ public static class Field
     /// <summary>
     /// Contents of a training chest. The pools are server-side; the client only has the list shown on the dungeon screen
     /// (Manual.ManualShowReward[ShowRewardID]), with a count for some entries (経験値 300 / 200, コイン 1200). Estimate for
-    /// the rest: listed counts as they are; materials by quality (★1 3-5, ★2 1-3, ★3 1 in 2 runs, higher 1 in 4);
-    /// equipment lists (模擬フィールド: modules / weapons): 2 pieces drawn from the list, without the fixed-chest weapons
+    /// the rest, everything but equipment doubled (ユーザー指定 2026-12-15): listed counts ×2; materials by quality
+    /// (★1 6-10, ★2 2-6, ★3 2 in 1 of 2 runs, higher 2 in 1 of 4); equipment lists (模擬フィールド: modules / weapons):
+    /// 8 pieces in all (ユーザー指定 2026-12-15; was 2), each entry once before any repeats, without the fixed-chest weapons
     /// not found yet (36 of the lists' weapons; they join the draw once obtained).
     /// </summary>
+    /// <summary>Stackable items of several draws added up; weapons / modules (instances) stay one per entry.</summary>
+    static List<ItemCount> Merge(List<ItemCount> items)
+    {
+        var o = new List<ItemCount>();
+        foreach (var x in items)
+        {
+            var same = x.Raw == null && GameData.Tag((int)x.Id) is not ((int)EBagItemTag.Weapon or (int)EBagItemTag.Armor) ? o.FirstOrDefault(y => y.Id == x.Id && y.Raw == null) : null;
+            if (same != null) same.Num += x.Num; else o.Add(x);
+        }
+        return o;
+    }
+
+    const int TrainingGearPieces = 8, TrainingCountScale = 2;
+
     internal static List<ItemCount> TrainingContents(PlayerSave s, int showReward)
     {
         var o = new List<ItemCount>();
@@ -899,9 +950,14 @@ public static class Field
                 3 => Random.Shared.Next(2) == 0 ? 1 : 0,
                 _ => Random.Shared.Next(4) == 0 ? 1 : 0,
             };
-            if (n > 0) o.Add(new ItemCount { Id = (uint)r.ItemID, Num = n });
+            if (n > 0) o.Add(new ItemCount { Id = (uint)r.ItemID, Num = n * TrainingCountScale });
         }
-        foreach (var id in gear.OrderBy(_ => Random.Shared.Next()).Take(2)) o.Add(new ItemCount { Id = (uint)id, Num = 1 });
+        if (gear.Count > 0)
+        {
+            var order = new List<int>();
+            while (order.Count < TrainingGearPieces) order.AddRange(gear.OrderBy(_ => Random.Shared.Next()));
+            foreach (var id in order.Take(TrainingGearPieces)) o.Add(new ItemCount { Id = (uint)id, Num = 1 });
+        }
         return o;
     }
 
@@ -958,15 +1014,18 @@ public static class Field
             // ItemNum (スタミナ 20 / 30) and holds the ShowRewardID pool; it closes again at the next entry (2.32: the
             // tool gave the placeholder 101 / 102 for free and kept the chest open for good, 不具合 2026-12-09)
             Activities.RegenVitality(s, paid.Pack);
-            if (!Account.Consume(s, (uint)pc.ItemID, Math.Max(1, pc.ItemNum), paid.Pack))
+            var mult = Dungeons.Multiplier(s); // ×2 / ×3 chosen before entering (GenericGameAReq 2): cost and contents × N
+            if (!Account.Consume(s, (uint)pc.ItemID, Math.Max(1, pc.ItemNum) * mult, paid.Pack))
             {
                 Log.Info($"ダンジョン {s.DungeonId} の報酬箱：{GameData.ItemName(pc.ItemID)}が {pc.ItemNum} 足りません");
                 return new() { new TreasureBoxOpenRsp { Status = StatusCode.ItemNotEnough } };
             }
-            b = new BoxSave { BoxId = boxId != 0 ? boxId : 3001, Opened = true, Rewards = DropRoll.Apply(s, TrainingContents(s, pc.ShowRewardID)) };
+            var contents = new List<ItemCount>();
+            for (int i = 0; i < mult; i++) contents.AddRange(DropRoll.Apply(s, TrainingContents(s, pc.ShowRewardID)));
+            b = new BoxSave { BoxId = boxId != 0 ? boxId : 3001, Opened = true, Rewards = Merge(contents) };
             s.Field.Boxes[key] = b;
             quests.AddRange(Account.Progress(s, EAchieveCondition.OpenBox, s.SceneId));
-            Log.Info($"ダンジョン {s.DungeonId} の報酬箱を開封（{GameData.ItemName(pc.ItemID)} ×{pc.ItemNum}）：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
+            Log.Info($"ダンジョン {s.DungeonId} の報酬箱を開封（{GameData.ItemName(pc.ItemID)} ×{pc.ItemNum * mult}）：{string.Join("、", b.Rewards.Select(r => $"{GameData.ItemName((int)r.Id)}×{r.Num}"))}");
         }
         if (b == null)
         {
@@ -1325,20 +1384,23 @@ public static class Field
         GatherNodes.Value.TryGetValue(it.Reward, out var node);
         // the client chose this ロータ reward by its season / day-night / rain (GetMainCityRewardID); a mismatch with
         // this server's state means the client has not taken a change yet (nodes already spawned keep their reward)
-        if (MainCityPeriods.Value.TryGetValue(it.Reward, out var periods) && !periods.Contains(GardenEnv.Period(s)))
+        bool room = GatherFields.Is(s.DungeonId); // 採集フィールド: its own count, the day's is left alone
+        var scene = room ? GatherFields.Scene(s.DungeonId) : s.SceneId;
+        if (!room && MainCityPeriods.Value.TryGetValue(it.Reward, out var periods) && !periods.Contains(GardenEnv.Period(s)))
             Log.Info($"ロータの採取 {it.Reward}: 区分 {string.Join("/", periods.Order())} の品（サーバーの現在: {GardenEnv.Describe(s)}）");
         var type = GatherType(node.WeaponType);
-        var (limit, luckyLimit) = GatherLimit(type);
+        var limit = room ? GatherFields.Limit(s.DungeonId) : GatherLimit(type).Normal;
         foreach (var k in s.Field.GatherDaily.Keys.Where(k => !k.StartsWith(Today + ":")).ToList()) s.Field.GatherDaily.Remove(k);
         var key = $"{Today}:{type}";
-        var count = s.Field.GatherDaily.GetValueOrDefault(key);
+        var count = room ? s.Ext.FieldGathers.GetValueOrDefault(type) : s.Field.GatherDaily.GetValueOrDefault(key);
         var g = new Grants();
         // over the daily limit the node still breaks, but gives nothing (GATHER_LIMIT)
         if (limit > 0 && count >= limit)
             return new() { new GatherRsp { Status = StatusCode.GatherLimit, Index = it.Index } };
-        s.Field.GatherDaily[key] = ++count;
-        if (it.IsLucky) s.Field.GatherDaily[$"{Today}:L{type}"] = s.Field.GatherDaily.GetValueOrDefault($"{Today}:L{type}") + 1;
-        var tk = $"{s.SceneId}:{type}";
+        if (room) s.Ext.FieldGathers[type] = ++count;
+        else s.Field.GatherDaily[key] = ++count;
+        if (it.IsLucky && !room) s.Field.GatherDaily[$"{Today}:L{type}"] = s.Field.GatherDaily.GetValueOrDefault($"{Today}:L{type}") + 1;
+        var tk = $"{scene}:{type}";
         s.Field.GatherTotal[tk] = s.Field.GatherTotal.GetValueOrDefault(tk) + 1;
         // 通行証の日課「採取を3回行う」(EAchieveCondition.ExploreNum): 実ゲームでは木材・岩・ロータの貝など、どの採取でも進む（2026-12-06 ユーザー確認）
         Account.Progress(s, EAchieveCondition.ExploreNum, 0);
@@ -1353,12 +1415,13 @@ public static class Field
         // gather count per tool (EAchieveCondition 61..66) and gains per item (67..72)
         var gq = Account.Progress(s, (EAchieveCondition)(61 + type), 0);
         foreach (var e in entries) gq.AddRange(Account.Progress(s, (EAchieveCondition)(67 + type), (uint)e.ItemID, (uint)Math.Max(1, e.Count), requireParam: true));
-        var gl = GatherLimitPb(s, s.SceneId, type);
+        var gl = GatherLimitPb(s, scene, type);
+        if (room) { gl.GatherLimitNum = count; gl.LuckyGatherLimitNum = 0; }
         var rsp = new GatherRsp
         {
             Status = StatusCode.Ok, Index = it.Index, ItemLevel = entries.Count > 0 ? NextItemLevel(s, (uint)entries[0].ItemID) : 0,
-            GroupGatherLimit = new GroupGatherLimit { GatherGroupId = node.Group, GatherLimit = gl },
-            SceneGatherLimit = new SceneGatherLimit { SceneId = s.SceneId },
+            GroupGatherLimit = new GroupGatherLimit { GatherGroupId = room ? 0 : node.Group, GatherLimit = gl },
+            SceneGatherLimit = new SceneGatherLimit { SceneId = scene },
         };
         // only the gathered type, like the live server: the client (GatheringSystem.OnGatheringCallback) plays
         // GatheringVoice(gatherType, gatherNum) for every entry of this list, so listing all six types made a rock or

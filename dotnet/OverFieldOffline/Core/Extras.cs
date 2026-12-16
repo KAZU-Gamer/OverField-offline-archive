@@ -277,6 +277,7 @@ public static class Extras
             Field.Give(s, r.Product, 1, g);
             res.ResultItems.AddRange(g.Shown);
             quests.AddRange(Account.Progress(s, r.Process ? k.Process : k.Success, 0));
+            if (k.Type == LifeType.Making) foreach (var c in WishQuests.FurnitureConditions) quests.AddRange(Account.ProgressCondition(s, c));
             quests.AddRange(Account.Progress(s, k.Num, r.Id, requireParam: true));
             if (r.Product != r.Id) quests.AddRange(Account.Progress(s, k.Num, r.Product, requireParam: true));
         }
@@ -312,6 +313,10 @@ public static class Extras
     public static List<IMessage> Disassemble(PlayerSave s, EquipDisassembleReq q)
     {
         var rsp = new EquipDisassembleRsp { Status = StatusCode.Ok };
+        // nothing chosen, or the same piece twice: refused. ≤ 0.5.2 removed a doubled weapon once but rolled and answered
+        // twice, and an empty choice still counted as a disassembly (不具合 2026-12-14)
+        if (q.WeaponIds.Count + q.ArmorIds.Count == 0 || q.WeaponIds.Distinct().Count() != q.WeaponIds.Count || q.ArmorIds.Distinct().Count() != q.ArmorIds.Count)
+            return new() { new EquipDisassembleRsp { Status = StatusCode.BadReq } };
         var weapons = q.WeaponIds.Select(id => s.Weapons.FirstOrDefault(w => w.Instance == id)).ToList();
         var armors = q.ArmorIds.Select(id => s.Armors.FirstOrDefault(a => a.Instance == id)).ToList();
         if (weapons.Any(w => w == null || w.Wearer != 0 || w.Lock) || armors.Any(a => a == null || a.Wearer != 0 || a.Lock)
@@ -381,6 +386,9 @@ public static class Extras
                 o.AddRange(Core.Activities.LoginNotices(s));
                 return o;
             }
+            case EBagItemTag.TeleportKey: // 四季の鍵: the client opens the entry card of the field
+                return new() { GatherFields.Use(s, q.ItemId) is > 0 and var field
+                    ? new ItemUseRsp { Status = StatusCode.Ok, DungeonId = field } : new ItemUseRsp { Status = StatusCode.CfgNotFound } };
             case EBagItemTag.Energy:
                 Account.Consume(s, q.ItemId, num, used);
                 Field.Give(s, 11, (long)item.RelateID * num, g);
@@ -402,10 +410,22 @@ public static class Extras
                 }
                 break;
             }
-            case EBagItemTag.Food:
             case EBagItemTag.Agentia:
+            {
+                // 女装の魂 / 薔薇の心 / かくれんぼポーション: a GLOBAL buff (GlobalBuff 481 / 491 / 471) for the time in the
+                // item's name, sent as PlayerBuffNotice like the cooking buffs. ≤ 0.5.2 only took the item (不具合 2026-12-14)
+                if (AgentiaBuff(q.ItemId) is not { } ab) return new() { new ItemUseRsp { Status = StatusCode.CfgNotFound } };
+                Account.Consume(s, q.ItemId, num, used);
+                var gb = StartGlobalBuff(s, ab.Buff, ab.Seconds * num);
+                foreach (var c in used) g.Pack.Insert(0, c);
+                Log.Info($"アイテム使用 {GameData.ItemName((int)q.ItemId)}×{num}：効果は {DateTimeOffset.FromUnixTimeSeconds(gb.EndTime).ToLocalTime():yyyy-MM-dd HH:mm} まで");
+                var ao = Field.WithPack(new ItemUseRsp { Status = StatusCode.Ok }, g, s);
+                ao.Add(new PlayerBuffNotice { Status = StatusCode.Ok, PlayerBuffs = { GlobalBuffs(s) } });
+                return ao;
+            }
+            case EBagItemTag.Food:
                 Account.Consume(s, q.ItemId, num, used); // the effect itself is applied by the client
-                if (tag == EBagItemTag.Food) Account.Progress(s, EAchieveCondition.EatFood, q.ItemId, num); // 食べ物を使う（通行証のミッションなど）
+                Account.Progress(s, EAchieveCondition.EatFood, q.ItemId, num); // 食べ物を使う（通行証のミッションなど）
                 buff = FoodBuff(s, q.ItemId);
                 break;
             default:
@@ -436,6 +456,40 @@ public static class Extras
         var end = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)(a.FoodEffectTypeParam * (1 + (double)add) + 1e-6);
         s.Ext.FoodBuffs[(uint)a.BuffID] = end;
         return new Buff { BuffId = (uint)a.BuffID, EndTime = end };
+    }
+
+    /// <summary>
+    /// Agentia item -> GlobalBuff (NewGlobalBuffDefineType 1 FashionBecomeFemale 481 女装の魂, 2 FashionBecomeMale 491 薔薇の心,
+    /// 4 471 かくれんぼ) and its time, which only the item name gives (女装の魂（1日間）/（3日間）/（7日間）/（30日間）/（15日間）,
+    /// かくれんぼポーション（10分）).
+    /// </summary>
+    static (uint Buff, long Seconds)? AgentiaBuff(uint item)
+    {
+        uint buff = item / 10 * 10 + 1;
+        if (buff is not (471 or 481 or 491)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(GameData.ItemName((int)item), @"[（(](\d+)\s*(日間|日|時間|分)[）)]");
+        if (!m.Success) return null;
+        long n = long.Parse(m.Groups[1].Value);
+        return (buff, m.Groups[2].Value switch { "分" => n * 60, "時間" => n * 3600, _ => n * 86400 });
+    }
+
+    /// <summary>A global buff runs on from its current end when used again.</summary>
+    static Buff StartGlobalBuff(PlayerSave s, uint id, long seconds)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var from = s.Ext.GlobalBuffs.TryGetValue(id, out var end) && end > now ? end : now;
+        s.Ext.GlobalBuffs[id] = from + seconds;
+        return new Buff { BuffId = id, EndTime = from + seconds };
+    }
+
+    /// <summary>The global buffs still running (PlayerLoginRsp.playerBuffs GLOBAL, PlayerBuffNotice).</summary>
+    public static PlayerBuff GlobalBuffs(PlayerSave s)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var k in s.Ext.GlobalBuffs.Where(x => x.Value <= now).Select(x => x.Key).ToList()) s.Ext.GlobalBuffs.Remove(k);
+        var p = new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global };
+        foreach (var (id, end) in s.Ext.GlobalBuffs.OrderBy(x => x.Key)) p.BuffLst.Add(new Buff { BuffId = id, EndTime = end });
+        return p;
     }
 
     /// <summary>The food buffs still running (PlayerLoginRsp.playerBuffs LIFE, as the live server lists it before GLOBAL).</summary>
@@ -542,12 +596,33 @@ public static class Extras
         return res;
     }
 
-    /// <summary>A character's paid-reward shop was bought (through the unlock request or ShopBuyReq).</summary>
-    internal static void OnCharBpBought(PlayerSave s, uint shopId)
+    /// <summary>
+    /// A character's paid-reward shop was bought (through the unlock request or ShopBuyReq). The MASTER button of the
+    /// achievement page sends ShopBuyReq (UICharacterSystem.OnActiveReward → ShopSystem.Pay → ReqShopBuyMsg); the client
+    /// opens the paid row only on GetCharacterAchievementUnlockPaymentRsp (PlayerSystem.OnCharacterAchievementPayToUnlock
+    /// sets the model's flag and shows 「Tips_Character_Pay_Success」), so that answer goes out after the purchase.
+    /// ≤ 0.5.2 sent none and the paid row stayed locked (不具合 2026-12-15).
+    /// </summary>
+    internal static GetCharacterAchievementUnlockPaymentRsp OnCharBpBought(PlayerSave s, uint shopId)
     {
         var ch = shopId - CharBpShopBase;
         CharAch(s.Ext, ch).Payment = true;
         Log.Info($"{GameData.ItemName((int)ch)} のキャラ実績の有償報酬を解放");
+        return new GetCharacterAchievementUnlockPaymentRsp { Status = StatusCode.Ok, CharacterId = ch, IsUnlock = true };
+    }
+
+    /// <summary>
+    /// The character data of the login (and of every character update) carries the achievement state:
+    /// CharacterModel.InitModel takes isUnlockPayment from it (the achievement list's isUnlockedPayment is not read),
+    /// with the badges and rewards taken. ≤ 0.5.2 left them as recorded (false for a new account), so a MASTER bought
+    /// earlier showed locked again after the next login (不具合 2026-12-15).
+    /// </summary>
+    internal static void FillCharAch(PlayerSave s, Character ch)
+    {
+        if (!s.Ext.CharAch.TryGetValue(ch.CharacterId, out var c)) return;
+        ch.IsUnlockPayment = ch.IsUnlockPayment || c.Payment;
+        foreach (var id in c.RewardedIds.OrderBy(x => x)) if (!ch.RewardedAchievementIdLst.Contains(id)) ch.RewardedAchievementIdLst.Add(id);
+        foreach (var i in c.RewardedIndex.OrderBy(x => x)) if (!ch.RewardIndexLst.Contains(i)) ch.RewardIndexLst.Add(i);
     }
 
     // ------------------------------------------------------------ 図鑑 posters
@@ -591,6 +666,55 @@ public static class Extras
             EAchieveCondition.DungeonPass => a.Param.Count > 0 && s.Field.Dungeons.TryGetValue((uint)a.Param[0], out var d) && d.Finish > 0 ? 1 : s.AchieveCounts.GetValueOrDefault(achieveId),
             _ => s.AchieveCounts.GetValueOrDefault(achieveId),
         };
+    }
+
+    /// <summary>
+    /// 究極チャレンジ quests (900101..900105): per world level row, the player level of its PlayerLv condition, the dungeon
+    /// of its DungeonPass condition, and the quest whose condition is that DungeonPass (19001011: 950001 …). The quest's
+    /// QuestResource is the entrance flag (9001011: 15401 in scene 1, IconID 7), so the entrance is on the map while the
+    /// quest runs (World.ActiveQuestFlags) and leaves when it is done.
+    /// </summary>
+    static readonly Lazy<List<(uint Quest, uint Level, uint Dungeon)>> ChallengeQuestRows = new(() =>
+    {
+        var o = new List<(uint, uint, uint)>();
+        foreach (var w in WorldLevelRows.Value)
+        {
+            var conds = w.WorldLevelInfo.Select(i => GameData.Achieves.GetValueOrDefault(i.AchieveID)).Where(a => a != null).Select(a => a!).ToList();
+            var lv = conds.Where(a => a.NewAchieveCondition == (int)EAchieveCondition.PlayerLv).Select(a => (uint)Math.Max(1, a.CountParam)).DefaultIfEmpty(1u).Max();
+            foreach (var d in conds.Where(a => a.NewAchieveCondition == (int)EAchieveCondition.DungeonPass && a.Param.Count > 0).Select(a => (uint)a.Param[0]))
+            {
+                var quest = GameData.Quests.Values.Where(q => q.ID is >= 900000 and < 901000).FirstOrDefault(q =>
+                    (GameData.QuestConditions.GetValueOrDefault(q.ConditionSetGroupID) ?? new()).Any(c =>
+                        GameData.Achieves.TryGetValue(c, out var a) && a.NewAchieveCondition == (int)EAchieveCondition.DungeonPass && a.Param.Contains((int)d)));
+                if (quest != null) o.Add(((uint)quest.ID, lv, d));
+            }
+        }
+        return o;
+    });
+
+    public static bool IsChallengeQuest(uint questId) => ChallengeQuestRows.Value.Any(x => x.Quest == questId);
+
+    /// <summary>
+    /// 究極チャレンジ: the live server hands out the quest of each world level once the player level is reached (recording
+    /// 2026-12-03, Lv50: 900101..900103 Finish, 900104 / 900105 InProgress) and the entrance flag comes and goes with
+    /// the quest (Lv50 with 950001 cleared: 15401 not in 桜庭・昼's flags). A dungeon already cleared finishes its quest
+    /// at once. ≤ 0.5.2 never listed the entrance; the first fix (不具合 2026-12-14) showed it without the quest and
+    /// kept it after the clear (ユーザー指定 2026-12-15: as the live server). Called at login and on every level change.
+    /// </summary>
+    public static void GrantChallengeQuests(PlayerSave s)
+    {
+        foreach (var (id, lv, dungeon) in ChallengeQuestRows.Value)
+        {
+            if (s.Level < lv || s.Quests.Any(q => q.Id == id)) continue;
+            var q = Account.AddQuest(s, id);
+            if (q == null) continue;
+            Log.Info($"究極チャレンジのクエスト {id} を開始（ダンジョン {dungeon}）");
+            if (q.Status == (int)QuestStatus.InProgress && s.Field.Dungeons.TryGetValue(dungeon, out var d) && d.Finish > 0)
+            {
+                foreach (var c in q.Conds) c.Progress = 1;
+                Account.Complete(s, q, null);
+            }
+        }
     }
 
     static List<uint> UnlockedWorldLevels(PlayerSave s)
@@ -1204,34 +1328,42 @@ public static class Extras
     }
 
     /// <summary>
-    /// OutfitDyeUnlockIndexReq: buy a slot (Fashion_ColoringPlan_Price, 102 ×100). The client
-    /// (UIFashionSystem.OnColoringPlanButton) sends it for a slot that is not listed (state 0 of FashionData, which makes
-    /// Fashion_ColoringPlan_Count slots and marks the listed ones), with index = the number of open slots. ≤ 0.5.1 took
-    /// only listed slots, so buying the next slot failed (不具合 2026-12-13).
+    /// OutfitDyeUnlockIndexReq {outfit, index}. The client (UIFashionSystem.OnColoringPlanButton, unpatched) sends it
+    /// for a slot listed locked (ColoringPlanState.CanUnLock: a slot gained from a duplicate) after
+    /// Text_Fashion_Plan_CanUnLock, without a price: such a slot opens free. An index beyond the listed slots is
+    /// bought as before (Fashion_ColoringPlan_Price).
     /// </summary>
     public static List<IMessage> DyeUnlockIndex(PlayerSave s, OutfitDyeUnlockIndexReq q)
     {
         if (!s.Outfits.Contains(q.OutfitId) || q.Index >= DyeSlotMax)
             return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock } };
         if (DyeSlotOpen(s, q.OutfitId, q.Index)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.OutfitSchemeIndexHasUnlocked } };
-        var (item, num) = GameData.ConfigItem("Fashion_ColoringPlan_Price", 102, 100);
         var g = new Field.Grants();
-        if (!Account.Pay(s, item, num, g.Pack)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.ItemNotEnough } };
-        if (!s.Ext.DyeSlotOpen.TryGetValue(q.OutfitId, out var open)) s.Ext.DyeSlotOpen[q.OutfitId] = open = new();
-        open.Add(q.Index);
+        bool listed = q.Index < DyeSlotCount(s, q.OutfitId);
+        var (item, num) = GameData.ConfigItem("Fashion_ColoringPlan_Price", 102, 100);
+        if (!listed && !Account.Pay(s, item, num, g.Pack)) return new() { new OutfitDyeUnlockIndexRsp { Status = StatusCode.ItemNotEnough } };
+        OpenDyeSlot(s, q.OutfitId, q.Index);
         g.Pack.Add(Account.OutfitDetail(q.OutfitId, s));
-        Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色スロット {q.Index} を解放（{GameData.ItemName((int)item)}×{num}）");
+        Log.Info($"衣装 {GameData.ItemName((int)q.OutfitId)} の染色スロット {q.Index} を解放（{(listed ? "重複で増えた枠" : $"{GameData.ItemName((int)item)}×{num}")}）");
         return Field.WithPack(new OutfitDyeUnlockIndexRsp { Status = StatusCode.Ok }, g, s);
+    }
+
+    static void OpenDyeSlot(PlayerSave s, uint outfit, uint idx)
+    {
+        if (!s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open)) s.Ext.DyeSlotOpen[outfit] = open = new();
+        open.Add(idx);
+        if (idx + 1 > s.Ext.DyeSlots.GetValueOrDefault(outfit, 1u)) s.Ext.DyeSlots[outfit] = idx + 1;
     }
 
     public const uint DyeUnlockFreeMsgId = 5;
 
     /// <summary>
-    /// 重複で増えた枠の解放 (GenericGameAReq 5, params[0] = outfit id; Text_Fashion_Plan_CanUnLock
-    /// 「現在のカラーリングを解除しますか？」, no price). The client sends it for the first listed, locked slot (state 1 of
-    /// FashionData: listed with isUnLock false) and on OK marks that slot open itself. ≤ 0.5.1 gave the generic OK and kept
-    /// nothing: the slot looked open, dyeing it failed (OUTFIT_SCHEME_INDEX_NOT_UNLOCK) and it was locked again after a
-    /// restart (不具合 2026-12-13).
+    /// カラープランの購入 (GenericGameAReq 5, params[0] = outfit id). In the client (UIFashionSystem.OnColoringPlanButton)
+    /// a slot not listed (ColoringPlanState.Lock) shows Fashion_ColoringPlan_Price, checks the 晶石
+    /// (ItemUtils.OnCheckEnoughStarItem) and then sends this request; the server takes the price and lists one more
+    /// open slot. ≤ 0.5.2 read it as the free unlock of a duplicate slot, so with every listed slot open each purchase
+    /// failed with OUTFIT_SCHEME_INDEX_HAS_UNLOCKED (「重複解除」) on every outfit (不具合 2026-12-14). A slot still listed
+    /// locked (saves of ≤ 0.5.1) is opened first, without a charge.
     /// </summary>
     public static List<IMessage> DyeUnlockFree(PlayerSave s, GenericGameAReq q)
     {
@@ -1240,12 +1372,15 @@ public static class Extras
         if (!s.Outfits.Contains(outfit)) { rsp.Status = StatusCode.BadReq; return new() { rsp }; }
         uint n = DyeSlotCount(s, outfit), idx = 0;
         while (idx < n && DyeSlotOpen(s, outfit, idx)) idx++;
-        if (idx >= n) { rsp.Status = StatusCode.OutfitSchemeIndexHasUnlocked; return new() { rsp }; }
-        if (!s.Ext.DyeSlotOpen.TryGetValue(outfit, out var open)) s.Ext.DyeSlotOpen[outfit] = open = new();
-        open.Add(idx);
-        var item = Account.OutfitDetail(outfit, s);
-        Log.Info($"衣装 {GameData.ItemName((int)outfit)} の染色スロット {idx} を解放（重複で増えた枠）");
-        return new() { rsp, new PackNotice { Status = StatusCode.Ok, Items = { item } } };
+        if (idx >= DyeSlotMax) { rsp.Status = StatusCode.OutfitSchemeIndexHasUnlocked; return new() { rsp }; }
+        var g = new Field.Grants();
+        var (item, num) = GameData.ConfigItem("Fashion_ColoringPlan_Price", 102, 100);
+        bool buy = idx >= n;
+        if (buy && !Account.Pay(s, item, num, g.Pack)) { rsp.Status = StatusCode.ItemNotEnough; return new() { rsp }; }
+        OpenDyeSlot(s, outfit, idx);
+        g.Pack.Add(Account.OutfitDetail(outfit, s));
+        Log.Info($"衣装 {GameData.ItemName((int)outfit)} の染色スロット {idx} を{(buy ? $"購入（{GameData.ItemName((int)item)}×{num}）" : "解放（重複で増えた枠）")}");
+        return Field.WithPack(rsp, g, s);
     }
 }
 
@@ -1264,6 +1399,26 @@ public sealed class ExtraSave
     public string DailyDay { get; set; } = "";
     /// <summary>祈願クエスト（日課の 4 つ）: the day drawn and slot -> quest ID (WishQuests).</summary>
     public string WishDay { get; set; } = "";
+    /// <summary>祈りの欠片の行動カウント (WishShards: MoonQuest condition -> count toward its CountParam).</summary>
+    public Dictionary<uint, uint> MoonQuest { get; set; } = new();
+    /// <summary>Day (05:00) of the wish moons and 祈願奇跡 collected (World: they come back every day).</summary>
+    public string MoonDay { get; set; } = "";
+    /// <summary>すきま offered or running (Intervals).</summary>
+    public IntervalSave? Interval { get; set; }
+    /// <summary>採集フィールド (GatherFields): the key used and the field it opens until the entry; gathers by type of this visit.</summary>
+    public uint FieldKey { get; set; }
+    public uint FieldKeyDungeon { get; set; }
+    public Dictionary<uint, uint> FieldGathers { get; set; } = new();
+    /// <summary>訓練項目の倍率 (GenericGameAReq 2 [dungeon, ×N] before entering): pending until the entry, then active in it.</summary>
+    public uint MultDungeon { get; set; }
+    public uint MultPending { get; set; }
+    public uint MultActive { get; set; } = 1;
+    /// <summary>Shop goods bought with ≤ 0.5.2 got their AddItemID once (Commerce.MigrateShopAddItems).</summary>
+    public bool ShopAddItemsFixed { get; set; }
+    /// <summary>サブクエスト whose first reward (FirstReward) was given: offered again they pay the normal reward only.</summary>
+    public HashSet<uint> SideFirstClaimed { get; set; } = new();
+    /// <summary>サブクエスト: how many times each was finished (the row offers the least done one next).</summary>
+    public Dictionary<uint, int> SideDone { get; set; } = new();
     public Dictionary<uint, uint> WishTasks { get; set; } = new();
     public uint DailyConverted { get; set; }
     public List<MailSave> Mails { get; set; } = new();
@@ -1285,6 +1440,8 @@ public sealed class ExtraSave
     public Dictionary<uint, long> ChannelLikes { get; set; } = new();
     /// <summary>Food buffs: buff id -> end (unix seconds).</summary>
     public Dictionary<uint, long> FoodBuffs { get; set; } = new();
+    /// <summary>Global buffs (女装の魂 481 / 薔薇の心 491 / かくれんぼ 471): buff id -> end (unix seconds).</summary>
+    public Dictionary<uint, long> GlobalBuffs { get; set; } = new();
     /// <summary>ラプラスツリー (Laplace.cs): pages by scene, collection achievements counted / rewarded.</summary>
     public bool BadgeSeeded { get; set; }
     public bool BlessSeeded { get; set; }

@@ -185,6 +185,10 @@ public static class BattlePass
     {
         var season = Find(req.ActivityBattlePassId);
         if (season == null) return Fail(new ActivityBattlePassBuyExpRsp { Status = StatusCode.Fail, ActivityBattlePassId = req.ActivityBattlePassId });
+        // at the top level nothing can be bought: ≤ 0.5.2 took the 晶石 and the level stayed (不具合 2026-12-14)
+        long cap = season.Levels.Where(l => l.Lv < season.MaxLevel).Sum(l => (long)l.Exp);
+        if (State(s, season).TotalExp >= cap)
+            return Fail(new ActivityBattlePassBuyExpRsp { Status = StatusCode.Fail, ActivityBattlePassId = req.ActivityBattlePassId });
         var changes = new List<ItemDetail>();
         if (!Account.Consume(s, BuyExpCurrency, BuyExpPrice, changes))
             return Fail(new ActivityBattlePassBuyExpRsp { Status = StatusCode.ItemNotEnough, ActivityBattlePassId = req.ActivityBattlePassId });

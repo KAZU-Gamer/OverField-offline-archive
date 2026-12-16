@@ -204,8 +204,18 @@ public static class Life
                 {
                     if (cts.IsCancellationRequested) return;
                     if (sess != null) lock (Pending) if (Pending.TryGetValue(sess, out var cur) && cur == cts) Pending.Remove(sess);
-                    outList = Finish(s, costItem, cost, fish, rod, bait, wear, extra ? 2 : 1).Select(OutMsg.Of).ToList();
-                    Handlers.Flush(s, outList);
+                    var before = sess?.Store.Snapshot();
+                    try
+                    {
+                        outList = Finish(s, costItem, cost, fish, rod, bait, wear, extra ? 2 : 1).Select(OutMsg.Of).ToList();
+                        Handlers.Flush(s, outList);
+                    }
+                    catch (Exception e) // nothing half done: no bait / energy taken without the result (不具合 2026-12-14)
+                    {
+                        Log.Error($"釣りの結果の処理に失敗したため、変更を取り消しました: {e}");
+                        if (before != null) Store.Rollback(s, before);
+                        return;
+                    }
                     persist?.Invoke();
                 }
                 try { await push(outList); } catch (Exception e) { Log.Warn("釣りの結果を送れません: " + e.Message); }
@@ -235,6 +245,10 @@ public static class Life
         var g = new Field.Grants();
         if (Account.Payable(s, costItem) < cost)
             return new() { new FishingResultNotice { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
+        // the bait is checked again when the catch is decided: ≤ 0.5.2 ignored a failed bait payment and still took the
+        // energy and gave the fish (不具合 2026-12-14)
+        if (bait != 0 && Account.Have(s, bait) < 1)
+            return new() { new FishingResultNotice { Status = StatusCode.ItemNotEnough } };
         if (bait != 0) Account.Consume(s, bait, 1, g.Pack);
         Account.Consume(s, costItem, cost, g.Pack);
         // the live notice lists the bait and the energy left, then the catch (recording 2026-12-03: 5021004 6774, 11 799,
@@ -258,6 +272,9 @@ public static class Life
             Field.Give(s, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), count, g);
             notice.Items.AddRange(g.Shown);
             quests.AddRange(Account.Progress(s, EAchieveCondition.FishingSuccess1, (uint)fish.ID));
+            // 釣り依頼 401401..401464: 「〇〇を N 匹釣る」 (FishingSpecialTimesNum12, Param = the fish item). ≤ 0.5.2 never
+            // counted it, so none of the 64 requests could be finished (不具合 2026-12-14)
+            quests.AddRange(Account.Progress(s, EAchieveCondition.FishingSpecialTimesNum12, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), (uint)count, requireParam: true));
             Log.Info($"釣り結果: {GameData.ItemName(fish.ItemID != 0 ? fish.ItemID : fish.ID)}");
         }
         else

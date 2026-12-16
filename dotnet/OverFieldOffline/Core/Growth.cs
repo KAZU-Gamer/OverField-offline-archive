@@ -56,8 +56,19 @@ public static class Growth
             costs.Add((ExpItems[i], req.Nums[i]));
             exp += req.Nums[i] * (ItemRows.Value.TryGetValue((int)ExpItems[i], out var it) ? it.RelateID : 0);
         }
+        // nothing to raise at the level cap (ascension needed): refuse before paying. ≤ 0.5.2 took the drinks at Lv20/20
+        // and nothing changed (不具合 2026-12-14). Below the cap exp held back by the player level is kept.
+        if (exp <= 0 || c.Level >= c.MaxLevel) return new() { new CharacterLevelUpRsp { Status = StatusCode.Fail, CharId = req.CharId, Level = c.Level, Exp = c.Exp } };
         var changes = new List<ItemDetail>();
         if (!Pay(s, costs, changes)) return new() { new CharacterLevelUpRsp { Status = StatusCode.ItemNotEnough, CharId = req.CharId } };
+        AddExp(s, c, exp);
+        Log.Info($"{GameData.ItemName((int)c.Id)} Lv{c.Level}（経験値 {c.Exp}）");
+        return WithPack(new CharacterLevelUpRsp { Status = StatusCode.Ok, CharId = c.Id, Level = c.Level, Exp = c.Exp }, changes);
+    }
+
+    /// <summary>Character exp along its curve (Character.Level[GrowthLevelID]), up to the level cap and the player level each level needs.</summary>
+    static void AddExp(PlayerSave s, CharSave c, long exp)
+    {
         var growth = GameData.Characters.TryGetValue((int)c.Id, out var cfg) ? cfg.GrowthLevelID : 1;
         var curve = CharTables.Value.Level.Datas.FirstOrDefault(x => x.ID == growth) ?? CharTables.Value.Level.Datas.First();
         long cur = c.Exp + exp;
@@ -69,8 +80,30 @@ public static class Growth
         }
         if (c.Level >= c.MaxLevel) cur = 0; // the bar is full at the cap (ascension needed)
         c.Exp = (uint)Math.Min(uint.MaxValue, cur);
-        Log.Info($"{GameData.ItemName((int)c.Id)} Lv{c.Level}（経験値 {c.Exp}）");
-        return WithPack(new CharacterLevelUpRsp { Status = StatusCode.Ok, CharId = c.Id, Level = c.Level, Exp = c.Exp }, changes);
+    }
+
+    static readonly Lazy<Dictionary<uint, int>> SceneMinLevels = new(() =>
+        GameData.LoadTable<M.AllSceneDatas>("Scene").Scene.Datas.GroupBy(x => x.ID).ToDictionary(g => (uint)g.Key, g => g.First().SceneMonsterMinLevel));
+
+    /// <summary>
+    /// Exp of an encounter won, for every member of the field team: the live server answers the encounter's Finish with
+    /// TeamCharExpUpdateNotice {charLevels: the 3 members} (recordings 2026-12-02 / 12-03, all at Lv100, so the amount is
+    /// not seen). Estimate: 500 + 100 × the field's SceneMonsterMinLevel (桜庭・昼 600, 夜桜 2000, ベハイム・DLC 2500), about an
+    /// エナジードリンクS (1000) or two. ≤ 0.5.2 gave none (不具合 2026-12-14).
+    /// </summary>
+    public static TeamCharExpUpdateNotice? EncounterExp(PlayerSave s)
+    {
+        var team = s.Team.Where(x => x != 0).Distinct().Select(id => s.Characters.FirstOrDefault(c => c.Id == id)).Where(c => c != null).ToList();
+        if (team.Count == 0) return null;
+        long exp = 500 + 100L * Math.Max(0, SceneMinLevels.Value.GetValueOrDefault(s.SceneId));
+        var n = new TeamCharExpUpdateNotice { Status = StatusCode.Ok };
+        foreach (var c in team)
+        {
+            AddExp(s, c!, exp);
+            n.CharLevels.Add(new CharacterLevelInfo { CharacterId = c!.Id, Level = c.Level, Exp = c.Exp });
+        }
+        Log.Info($"エンカウント勝利：キャラ経験値 +{exp}（{string.Join("、", team.Select(c => $"{GameData.ItemName((int)c!.Id)} Lv{c.Level}"))}）");
+        return n;
     }
 
     public static List<IMessage> LevelBreak(PlayerSave s, CharacterLevelBreakReq req)
@@ -107,7 +140,6 @@ public static class Growth
     {
         var c = s.Characters.FirstOrDefault(x => x.Id == req.CharId);
         if (c == null) return new() { new CharacterSkillLevelUpRsp { Status = StatusCode.CharNotExist, CharId = req.CharId } };
-        if (!c.Spells.Contains(req.SkillId)) c.Spells.Add(req.SkillId);
         var lv = c.SkillLevels.GetValueOrDefault(req.SkillId, 1u);
         var spell = SpellTables.Value.SpellInfo.Datas.FirstOrDefault(x => x.ID == req.SkillId);
         var max = spell?.SpellConfigureItems.Count ?? 10;
@@ -117,7 +149,10 @@ public static class Growth
         var row = SpellTables.Value.SpellLevelUpInfo.Datas.FirstOrDefault(x => x.ID == (ex ? 30000 : 10000) + (int)lv)?.SpellLevelUpInfoItem.FirstOrDefault();
         var costs = row == null ? new List<(uint, long)>() : row.ItemID.Zip(row.Num, (i, n) => ((uint)i, (long)n)).ToList();
         var changes = new List<ItemDetail>();
+        if (spell == null) return new() { Rsp(StatusCode.CfgNotFound) };
         if (!Pay(s, costs, changes)) return new() { Rsp(StatusCode.ItemNotEnough) };
+        // the skill joins the list only once the raise is paid: ≤ 0.5.2 added it before, also on a refused raise (不具合 2026-12-14)
+        if (!c.Spells.Contains(req.SkillId)) c.Spells.Add(req.SkillId);
         c.SkillLevels[req.SkillId] = lv + 1;
         var rsp = Rsp(StatusCode.Ok);
         Log.Info($"{GameData.ItemName((int)c.Id)} スキル {req.SkillId} Lv{lv + 1}");

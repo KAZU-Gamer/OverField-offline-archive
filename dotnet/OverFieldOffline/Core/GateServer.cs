@@ -101,6 +101,41 @@ public sealed class GateSession
         }
     }
 
+    /// <summary>For tests: the handler of this request fails after it did its work (OF_TEST_THROW=ShopBuyReq).</summary>
+    static readonly string? TestThrow = Environment.GetEnvironmentVariable("OF_TEST_THROW");
+
+    /// <summary>
+    /// Run a handler. When it fails, the save goes back to what it was before the request and the answer is FAIL.
+    /// ≤ 0.5.2 went on to the recorded answer or an empty OK and kept the changes made so far (a price paid, nothing
+    /// given; 不具合 2026-12-14). Positions and pings (several per second, nothing to undo) are only logged.
+    /// </summary>
+    List<OutMsg>? Handle(string name, Handlers.Handler h, Packet pkt, Google.Protobuf.IMessage req)
+    {
+        if (name is "PlayerSceneRecordReq" or "PlayerPingReq")
+        {
+            try { return h(this, pkt, req); }
+            catch (Exception e) { Log.Error($"[{Id}] {name}: {e}"); return null; }
+        }
+        var sv = Save;
+        lock (sv)
+        {
+            var before = Store.Snapshot();
+            try
+            {
+                var o = h(this, pkt, req);
+                if (name == TestThrow) throw new InvalidOperationException("OF_TEST_THROW");
+                return o;
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[{Id}] {name} の処理に失敗したため、変更を取り消して失敗を返します: {e}");
+                try { Store.Rollback(sv, before); Store.Persist(); }
+                catch (Exception e2) { Log.Error($"[{Id}] {name} の変更を取り消せません: {e2.Message}"); }
+                return Protocol.RspNameFor(name) is { } rsp ? new() { OutMsg.Of(Protocol.FailResponse(rsp)) } : new();
+            }
+        }
+    }
+
     async Task DispatchAsync(Packet pkt)
     {
         var name = pkt.Name;
@@ -112,11 +147,7 @@ public sealed class GateSession
         if (name != "PlayerPingReq" && name != "PlayerSceneRecordReq") Log.Info($"[{Id}] <- {name}");
 
         List<OutMsg>? outList = null;
-        if (Handlers.Map.TryGetValue(name, out var h))
-        {
-            try { outList = h(this, pkt, req); }
-            catch (Exception e) { Log.Error($"[{Id}] handler {name}: {e.Message}"); }
-        }
+        if (Handlers.Map.TryGetValue(name, out var h)) outList = Handle(name, h, pkt, req);
         // not generated: the recorded answer to this very request if there is one, else the last recorded one
         outList ??= Store.PairFor(name, pkt.Body) ?? Store.SequenceFor(name);
         if (outList == null)

@@ -319,10 +319,10 @@ try:
     r = c.call(P.new("CookingFoodReq", food_id=5012001))
     check("without ingredients cooking fails (ITEM_NOT_ENOUGH)", r["CookingFoodRsp"].status != 1, r["CookingFoodRsp"].status)
 
-    # ---------------- wish moons (one-time)
+    # ---------------- wish moons (once a day)
     r = c.call(P.new("CollectMoonReq", moonId=11001001))
     m = r["CollectMoonRsp"]
-    check("wish moon 11001001: 祈願のかけら ×5", m.status == 1 and pack(r).get(124) == 5, (m, pack(r)))
+    check("wish moon 11001001: 祈りの欠片 ×5", m.status == 1 and sum(x.mainItem.baseItem.num for x in m.rewards if x.mainItem.itemId == 124) == 5, (m, pack(r)))
     r = c.call(P.new("CollectMoonReq", moonId=11001001))
     check("the same moon again -> BAD_REQ, nothing granted", r["CollectMoonRsp"].status == 3 and "PackNotice" not in r)
     r = c.call(P.new("GetCollectMoonInfoReq", sceneId=1))
@@ -370,8 +370,11 @@ try:
     check("relogin: what was left in present boxes is in the bag (無償晶石 +50, コイン +400)", items_after.get("102", 0) - items_before.get("102", 0) == 50 and items_after.get("101", 0) - items_before.get("101", 0) == 400, (items_before.get("102"), items_after.get("102"), items_before.get("101"), items_after.get("101")))
     check("... and no present box is left in the save", not any(k.startswith("dyn:") for k in sv["Field"]["Boxes"]))
     sd = r["SceneDataNotice"].data
-    check("scene data carries finished missions / encounters / dungeons", any(f.battleId == 110210 and f.state == 1 for f in sd.flags) and any(e.battleId == 1078 for e in sd.encounterData) and any(d.dungeonId == 11110 for d in sd.dungeons))
-    check("... and the finished battle's flag stays removed", 11021 not in sd.flagIds)
+    # missions are listed for the field they belong to (不具合 2026-12-14: every field's missions made the counts 18/6)
+    check("home scene data: encounters / dungeons kept, 桜庭's mission 110210 not listed", not any(f.battleId == 110210 for f in sd.flags) and any(e.battleId == 1078 for e in sd.encounterData) and any(d.dungeonId == 11110 for d in sd.dungeons), [f.battleId for f in sd.flags][:10])
+    sd1 = c.call(P.new("ChangeSceneChannelReq", scene_id=1, channel_label=1), wait=1.5)["SceneDataNotice"].data
+    check("桜庭 scene data carries the finished mission 110210", any(f.battleId == 110210 and f.state == 1 for f in sd1.flags), [f.battleId for f in sd1.flags][:10])
+    check("... and the finished battle's flag stays removed", 11021 not in sd1.flagIds)
     r = c.call(P.new("GetArchiveInfoReq", key="GuideStep"))
     check("client archive survives relogin", r["GetArchiveInfoRsp"].value == "7", r["GetArchiveInfoRsp"])
     r = c.call(P.new("GetArchiveInfoReq", key="引导图片_引导界面-不完全空间引导一"))

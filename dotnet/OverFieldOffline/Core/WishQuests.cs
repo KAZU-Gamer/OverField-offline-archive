@@ -20,7 +20,16 @@ public static class WishQuests
     {
         522003, // 他人の庭園に「いいね」(GardenLike)
         522004, // 新しい友達を作る (AddFriend)
+        // チャンネルを1回切り替え: its condition is the one of 522001 (Emotion 74, a stamp) instead of ChangeChannelNum 156, so
+        // a channel change cannot have completed it on the live server; not known from there either. No longer drawn.
+        522002,
+        524008, // 家具加工1回 (MakeProcess1): none of the 704 Make recipes is a processing one, so it cannot be done at all
     };
+
+    /// <summary>Condition of 522002: a channel change counts for a set drawn before it was left out (Handlers.ChangeScene).</summary>
+    public const uint ChannelCondition = 15220021;
+    /// <summary>Conditions of 524008 and 500118 (家具加工): making furniture counts (Extras.Craft), nothing else could.</summary>
+    public static readonly uint[] FurnitureConditions = { 15240081, 15001181 };
 
     /// <summary>The pool: quest ID and, for the 523xxx field quests, the field of the condition (Achieve.Param).</summary>
     static readonly Lazy<List<(uint Id, uint Field)>> Pool = new(() => GameData.Quests.Values

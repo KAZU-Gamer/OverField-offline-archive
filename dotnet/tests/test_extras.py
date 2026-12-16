@@ -46,15 +46,17 @@ try:
 
     # ------------------------------------------------------------ crafting
     e0 = save()["Items"].get(str(ENERGY), 0)
-    ok = 0
+    ok = 0; made = 0; mk0 = save()["Items"].get(str(MAKE), 0)
     for _ in range(3):
         r = c.call(P.new("MakePropReq", make_id=MAKE)); m = r.get("MakePropRsp")
-        if m and m.status == 1: ok += 1
+        if m and m.status == 1:
+            ok += 1
+            if m.lifeCommonResult.isSuccess: made += sum(x.mainItem.baseItem.num for x in m.lifeCommonResult.resultItems if x.mainItem.itemId == MAKE) or 1
     sv = save()
     check("制作: 3 回とも OK（成功・失敗は確率）", ok == 3, ok)
     check("制作: エネルギー 50×3 と素材 9×3 を消費", sv["Items"].get(str(ENERGY), 0) == e0 - 150 and sv["Items"].get(str(MAKE_MAT)) == 100 - 27,
           (e0, sv["Items"].get(str(ENERGY)), sv["Items"].get(str(MAKE_MAT))))
-    check("制作: 成功分の品を入手", sv["Items"].get(str(MAKE), 0) >= 1 or True, sv["Items"].get(str(MAKE), 0))
+    check("制作: 成功した分だけ品が増える", sv["Items"].get(str(MAKE), 0) - mk0 == made, (mk0, made, sv["Items"].get(str(MAKE), 0)))
     m = c.call(P.new("MakePropReq", make_id=1)).get("MakePropRsp")
     check("制作: 存在しないレシピは失敗", m and m.status != 1, m and m.status)
     m = c.call(P.new("HandicraftReq", handicraftId=5052001)).get("HandicraftRsp") if "handicraftId" in str(P.new("HandicraftReq").DESCRIPTOR.fields_by_name) else None
@@ -89,8 +91,9 @@ try:
     check("アイテム使用: 使えない品（コイン）は失敗・消費なし", u and u.status != 1, u and u.status)
 
     # ------------------------------------------------------------ daily exchange
+    s124 = save()["Items"].get("124", 0)  # 1000 plus what play dropped (WishShards)
     x = c.call(P.new("DailyTaskExchangeReq", exchange_all=False)); xr = x.get("DailyTaskExchangeRsp")
-    check("日課交換: 1 回目 124 を 60 消費して 125 を 1", xr and xr.status == 1 and xr.today_converted == 1 and save()["Items"].get("124") == 940 and save()["Items"].get("125") == 1,
+    check("日課交換: 1 回目 124 を 60 消費して 125 を 1", xr and xr.status == 1 and xr.today_converted == 1 and save()["Items"].get("124") == s124 - 60 and save()["Items"].get("125") == 1,
           xr and (xr.status, xr.today_converted, save()["Items"].get("124"), save()["Items"].get("125")))
     x = c.call(P.new("DailyTaskExchangeReq", exchange_all=True)).get("DailyTaskExchangeRsp")
     check("日課交換: まとめて交換は払える分だけ", x and x.status == 1 and x.today_converted > 1 and save()["Items"].get("124") >= 0,
@@ -236,7 +239,7 @@ cid = sv["Characters"][0]["Id"]
 def dye_slot_save(d):
     d["Characters"][0]["Level"] = 60; d["Level"] = 25; d["Items"]["108"] = 600
     if outfit:  # a duplicate: slot 1 listed locked; crystals for one bought slot
-        d["Ext"].setdefault("DyeSlots", {})[str(outfit)] = 2; d["Items"]["102"] = d["Items"].get("102", 0) + 100
+        d["Ext"].setdefault("DyeSlots", {})[str(outfit)] = 2; d["Items"]["102"] = d["Items"].get("102", 0) + 200
 edit_save(dye_slot_save)
 p = start()
 try:
@@ -259,11 +262,16 @@ try:
         d1 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=1)).get("OutfitDyeRsp")
         c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=1, pos=1))  # 破棄
         check("染色: 解放した枠 1 を染められる", d1 and d1.status == 1, d1 and d1.status)
-        f2 = c.call(P.new("GenericGameAReq", generic_msg_id=5, params=[P.new("CommonParam", int_value=outfit)])).get("GenericGameARsp")
-        check("染色: 開ける枠が残っていなければ番号 5 は失敗", f2 and f2.status != 1, f2 and f2.status)
-        bu = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=2)); bur = bu.get("OutfitDyeUnlockIndexRsp")
-        check("染色: 一覧に無い次の枠 2 を 102 ×100 で買える",
-              bur and bur.status == 1 and save()["Items"].get("102", 0) == c102 - 100 and schemes(bu) == {0: True, 1: True, 2: True},
+        # 不具合 2026-12-14: with every listed slot open, 番号 5 is the purchase of the next plan (the client checks the
+        # 晶石 and sends it after the price dialog); ≤ 0.5.2 answered OUTFIT_SCHEME_INDEX_HAS_UNLOCKED
+        f2 = c.call(P.new("GenericGameAReq", generic_msg_id=5, params=[P.new("CommonParam", int_value=outfit)]))
+        f2r = f2.get("GenericGameARsp")
+        check("染色: 開いた枠しかなければ番号 5 で次の枠 2 を 102 ×100 で買う",
+              f2r and f2r.status == 1 and save()["Items"].get("102", 0) == c102 - 100 and schemes(f2) == {0: True, 1: True, 2: True},
+              (f2r and f2r.status, save()["Items"].get("102"), schemes(f2)))
+        bu = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=3)); bur = bu.get("OutfitDyeUnlockIndexRsp")
+        check("染色: 一覧に無い次の枠 3 を OutfitDyeUnlockIndexReq でも 102 ×100 で買える",
+              bur and bur.status == 1 and save()["Items"].get("102", 0) == c102 - 200 and schemes(bu) == {0: True, 1: True, 2: True, 3: True},
               (bur and bur.status, save()["Items"].get("102"), schemes(bu)))
         bx = c.call(P.new("OutfitDyeUnlockIndexReq", outfitId=outfit, index=5)).get("OutfitDyeUnlockIndexRsp")
         check("染色: 上限（5 枠）を超える枠は買えない", bx and bx.status == 1401, bx and bx.status)
@@ -312,7 +320,7 @@ try:
         d2 = c.call(P.new("OutfitDyeReq", outfitId=outfit, pos=1, schemeIndex=2)).get("OutfitDyeRsp")
         c.call(P.new("OutFitDyeSaveReq", outfitId=outfit, schemeIndex=2, pos=1))  # 破棄
         check("染色: 解放・購入した枠は再起動の後も開いたまま（ログインの一覧・染色）",
-              d2 and d2.status == 1 and (not sl or sl == {0: True, 1: True, 2: True}), (d2 and d2.status, sl))
+              d2 and d2.status == 1 and sl == {0: True, 1: True, 2: True, 3: True}, (d2 and d2.status, sl))
     u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
     check("世界レベル: Lv25＋ダンジョンで 2 を解放", u and u.status == 1, u and u.status)
     ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")

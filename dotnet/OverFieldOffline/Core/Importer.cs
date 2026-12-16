@@ -37,6 +37,28 @@ public static class Importer
 
     public sealed record Result(int Packets, int Requests, int Responses, string? PlayerName, uint UserId);
 
+    /// <summary>
+    /// The gate port of a recording: the configured one when the file has named packets on it, otherwise the port that
+    /// carried the login (PlayerMainDataRsp / VerifyLoginTokenReq), so a recording made before a port change still imports.
+    /// </summary>
+    static int RecordedGatePort(string file, int gatePort)
+    {
+        var named = new Dictionary<int, int>();
+        int? login = null;
+        foreach (var line in ReadShared(file))
+        {
+            JsonElement r;
+            try { r = JsonDocument.Parse(line).RootElement; } catch { continue; }
+            if (!r.TryGetProperty("port", out var pe) || !r.TryGetProperty("name", out var nm) || nm.ValueKind != JsonValueKind.String) continue;
+            var port = pe.GetInt32();
+            if (port == gatePort) return gatePort;
+            named[port] = named.GetValueOrDefault(port) + 1;
+            var name = nm.GetString();
+            if (login == null && (name == "PlayerMainDataRsp" || name == "VerifyLoginTokenReq" || name == "PlayerLoginReq")) login = port;
+        }
+        return login ?? gatePort;
+    }
+
     public static Result Import(IEnumerable<string> captureDirs, int gatePort)
     {
         var files = captureDirs.SelectMany(d => Directory.Exists(d) ? Directory.GetFiles(d, "packets*.jsonl") : Array.Empty<string>()).OrderBy(f => f).ToList();
@@ -49,11 +71,13 @@ public static class Importer
         foreach (var fp in files)
         {
             var conns = new Dictionary<int, List<JsonElement>>();
+            var port = RecordedGatePort(fp, gatePort);
+            if (port != gatePort) Log.Warn($"{Path.GetFileName(Path.GetDirectoryName(fp))}: 記録時のゲートポート {port} で取り込みます（設定は {gatePort}）");
             foreach (var line in ReadShared(fp))
             {
                 JsonElement r;
                 try { r = JsonDocument.Parse(line).RootElement; } catch { continue; }
-                if (r.GetProperty("port").GetInt32() != gatePort) continue;
+                if (r.GetProperty("port").GetInt32() != port) continue;
                 if (!r.TryGetProperty("name", out var nm) || nm.ValueKind != JsonValueKind.String) continue;
                 var c = r.GetProperty("conn").GetInt32();
                 if (!conns.TryGetValue(c, out var l)) conns[c] = l = new();
@@ -113,6 +137,9 @@ public static class Importer
                 }
             }
         }
+        // nothing of the game's traffic: stop before anything is written. ≤ 0.5.2 wrote an empty replay.json and reported
+        // success (不具合 2026-12-14: the gate port had been changed after the recording)
+        if (n == 0) throw new InvalidDataException("記録からゲームの通信を 1 件も取り込めませんでした（既存のデータは変更していません）");
         foreach (var (k, v) in all) replay.All[k] = v; // the latest recording's answers replace older ones
         replay.Meta["format"] = JsonSerializer.SerializeToElement(Format);
         if (playerName != null) replay.Meta["player_name"] = JsonSerializer.SerializeToElement(playerName);

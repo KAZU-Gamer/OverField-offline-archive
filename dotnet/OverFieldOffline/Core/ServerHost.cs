@@ -30,7 +30,7 @@ public sealed class ServerHost
         {
             if (mode == ServerMode.Offline)
             {
-                Store = new Store();
+                Store = new Store { AutoRetry = true };
                 try { Log.Info(PayPatch.Apply(cfg.GameDir)); }
                 catch (Exception e) { Log.Warn("課金の一時停止を解除できません（「setup offline」を管理者で実行すると解除されます）: " + e.Message); }
                 try { Log.Info(FireworksPatch.Apply(cfg.GameDir)); }
@@ -116,12 +116,17 @@ public sealed class ServerHost
         return new { status = true, period = what, offsetSeconds = Commerce.OffsetSeconds(sv) };
     }
 
+    /// <summary>Progress that could not be written when the server stopped (Store.Close), for the GUI.</summary>
+    public string? UnsavedMessage { get; private set; }
+
     public void Stop()
     {
+        UnsavedMessage = null;
         if (_cts == null) return;
         _cts.Cancel();
         foreach (var s in _stops) s();
         _stops.Clear();
+        if (Mode == ServerMode.Offline) UnsavedMessage = Store?.Close();
         _plog?.Dispose(); _plog = null;
         _cts = null;
         // never leave the official client with the purchase pause removed (real payments on the official servers)

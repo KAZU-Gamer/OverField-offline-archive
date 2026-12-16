@@ -403,6 +403,36 @@ public static class Achievements
         return WithPack(rsp, changes);
     }
 
+    /// <summary>
+    /// 生活図鑑 counts, per entry (recipe / product / fish / gathered item): the entry's achievements
+    /// (XxxQuestRewards / XxxAchieveRewards: CookingNum01, MakeNum01, …, Param = the entry) grouped by that Param.
+    /// </summary>
+    static readonly Lazy<Dictionary<int, Dictionary<uint, List<M.AchieveConfigure>>>> BookEntries = new(() =>
+        Lifes.Value.ToDictionary(x => x.Key, x => x.Value.Rewards.Keys
+            .Select(id => GameData.Achieves.GetValueOrDefault((int)id))
+            .Where(a => a != null && a.Param.Count > 0)
+            .GroupBy(a => (uint)a!.Param[0])
+            .ToDictionary(g => g.Key, g => g.Select(a => a!).ToList())));
+
+    /// <summary>
+    /// GetOneTypeLifePictorialBookCountReq (opening the 生活図鑑): how many times each entry was made / caught, as
+    /// LifeAchieveCount {id = the entry (CookFood.ID = its item), count}. The book shows 「制作回数」 and the progress of the
+    /// entry's achievements (お酢を5回加工 0/5 …) from this, and offers their rewards once reached. Recording 2026-12-03:
+    /// only entries made at least once, the count stops at the last achievement's CountParam (80). ≤ 0.5.2 did not
+    /// answer, so every entry showed 0 and no reward could be taken although the counts were kept (不具合 2026-12-15).
+    /// </summary>
+    public static List<IMessage> PictorialBookCount(PlayerSave s, GetOneTypeLifePictorialBookCountReq req)
+    {
+        var rsp = new GetOneTypeLifePictorialBookCountRsp { Status = StatusCode.Ok };
+        foreach (var (entry, list) in (BookEntries.Value.GetValueOrDefault(TypeOf(req.LifeType)) ?? new()).OrderBy(x => x.Key))
+        {
+            var n = list.Max(a => s.AchieveCounts.GetValueOrDefault((uint)a.ID));
+            if (n <= 0) continue;
+            rsp.LifeAchieveCountLst.Add(new LifeAchieveCount { Id = entry, Count = (ulong)Math.Min(n, list.Max(a => Math.Max(1, a.CountParam))) });
+        }
+        return new() { rsp };
+    }
+
     /// <summary>GetLifeAchievementRewardReq: the life tables' XxxAchieveRewards RewardID, once the achievement is reached.</summary>
     public static List<IMessage> LifeAchieveReward(PlayerSave s, GetLifeAchievementRewardReq req)
     {

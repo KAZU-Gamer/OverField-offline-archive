@@ -169,9 +169,10 @@ public static class Handlers
         ["PlayerEnergyInfoReq"] = Gen((s, p, r) => Out(Life.EnergyInfo(s.Save))),
         ["PlayerEnergyBuyReq"] = Gen((s, p, r) => Out(Life.EnergyBuy(s.Save))),
         ["FishingReq"] = Gen((s, p, r) => Out(Life.Fishing(s, s.Save, (FishingReq)r,
-            async l => { foreach (var m in l) await s.SendAsync(m, 0); }, s.Store.Persist))),
+            async l => { foreach (var m in l) await s.SendAsync(m, 0); }, () => s.Store.Persist()))),
         ["CookingFoodReq"] = Gen((s, p, r) => Out(World.Cooking(s.Save, (CookingFoodReq)r))),
         ["SceneProcessListReq"] = Gen((s, p, r) => Out(World.SceneProcessList(s.Save))),
+        ["GenericGameBReq"] = Gen((s, p, r) => r is GenericGameBReq { GenericMsgId: World.MiracleFieldsMsgId } q ? Out(World.MiracleFields(s.Save, q)) : null),
         ["CollectMoonReq"] = Gen((s, p, r) => Out(World.CollectMoon(s.Save, (CollectMoonReq)r))),
         ["GetCollectMoonInfoReq"] = Gen((s, p, r) => Out(World.CollectMoonInfo(s.Save, (GetCollectMoonInfoReq)r))),
         ["EmotionMoonInteractReq"] = Gen((s, p, r) => Out(World.EmotionMoon(s.Save, (EmotionMoonInteractReq)r))),
@@ -214,6 +215,7 @@ public static class Handlers
         ["LifeLeveUpReq"] = Gen((s, p, r) => Out(Achievements.LifeLevelUp(s.Save, (LifeLeveUpReq)r))),
         ["LifeSkillLevelUpReq"] = Gen((s, p, r) => Out(Achievements.LifeSkillLevelUp(s.Save, (LifeSkillLevelUpReq)r))),
         ["GetLifeAchievementRewardReq"] = Gen((s, p, r) => Out(Achievements.LifeAchieveReward(s.Save, (GetLifeAchievementRewardReq)r))),
+        ["GetOneTypeLifePictorialBookCountReq"] = Gen((s, p, r) => Out(Achievements.PictorialBookCount(s.Save, (GetOneTypeLifePictorialBookCountReq)r))),
         ["GetAchieveGroupListReq"] = Gen((s, p, r) => Out(Achievements.GroupList(s.Save))),
         ["GetAchieveOneGroupReq"] = Gen((s, p, r) => Out(Achievements.OneGroup(s.Save, (GetAchieveOneGroupReq)r))),
         ["GetOneAchieveAwardReq"] = Gen((s, p, r) => Out(Achievements.OneAward(s.Save, (GetOneAchieveAwardReq)r))),
@@ -241,6 +243,11 @@ public static class Handlers
         ["ExploreReq"] = Gen((s, p, r) => Out(Extras.ExploreStart(s.Store, (ExploreReq)r))),
         ["ExploreCancelReq"] = Gen((s, p, r) => Out(Extras.ExploreCancel(s.Store, (ExploreCancelReq)r))),
         ["ExploreQuickFinishReq"] = Gen((s, p, r) => Out(Extras.ExploreQuick(s.Store, (ExploreQuickFinishReq)r))),
+        ["ItemSweepReq"] = Gen((s, p, r) => Out(ItemSweep.Sweep(s.Save, (ItemSweepReq)r))),
+        ["SelfIntervalInitReq"] = Gen((s, p, r) => Out(Intervals.Init(s.Save, NameOf(s, null)))),
+        ["IntervalStartReq"] = Gen((s, p, r) => Out(Intervals.Start(s.Save))),
+        ["IntervalQuickReq"] = Gen((s, p, r) => Out(Intervals.Quick(s.Save))),
+        ["IntervalRewardReq"] = Gen((s, p, r) => Out(Intervals.Reward(s.Save, (IntervalRewardReq)r))),
         ["ExploreRewardReq"] = Gen((s, p, r) => Out(Extras.ExploreReward(s.Store, ((ExploreRewardReq)r).ExploreId, false))),
         ["ExploreCollectRewardReq"] = Gen((s, p, r) => Out(Extras.ExploreReward(s.Store, ((ExploreCollectRewardReq)r).ExploreId, true))),
         // mail, garden layouts / placed characters / camp fires, dyeing
@@ -257,12 +264,13 @@ public static class Handlers
         ["OutfitColorantSelectReq"] = Gen((s, p, r) => Out(Extras.ColorantSelect(s.Save, (OutfitColorantSelectReq)r))),
         ["OutfitDyeReq"] = Gen((s, p, r) => Out(Extras.Dye(s.Save, (OutfitDyeReq)r))),
         // GenericGameAReq 7 [outfit id]: ランダム染色剤のリセット (UIFashionSystem.OnRefresh); the client then sends
-        // OutfitColorantSelectReq again and draws the new swatches. 5 [outfit id]: 重複で増えた染色の枠を解放
-        // (OnColoringPlanButton). Other ids: the generic answer.
+        // OutfitColorantSelectReq again and draws the new swatches. 5 [outfit id]: カラープランの購入
+        // (OnColoringPlanButton). 2 [dungeon, ×N]: 訓練項目の倍率 (UIMissionCardSystem.OnSelectDungeon). Other ids: the generic answer.
         ["GenericGameAReq"] = Gen((s, p, r) => r switch
         {
             GenericGameAReq { GenericMsgId: Extras.DyeRefreshMsgId } q => Out(Extras.DyeRefresh(s.Save, q)),
             GenericGameAReq { GenericMsgId: Extras.DyeUnlockFreeMsgId } q => Out(Extras.DyeUnlockFree(s.Save, q)),
+            GenericGameAReq { GenericMsgId: Dungeons.MultiplierMsgId } q => Out(Dungeons.SetMultiplier(s.Save, q)),
             _ => null,
         }),
         ["OutFitDyeSaveReq"] = Gen((s, p, r) => Out(Extras.DyeSave(s.Save, (OutFitDyeSaveReq)r, NameOf(s, null)))),
@@ -532,7 +540,12 @@ public static class Handlers
             Account.MigrateUnlockItems(sv);
             Extras.OnLogin(s.Store); // log-in days of the log-in bonuses, daily rewards reset
             Safe(() => Activities.OnLogin(sv));
-        Safe(() => Account.GrantDefaultOrnaments(sv)); // スタミナの回復、パックのログイン日数 (2.31)
+            Safe(() => Field.FixAreaScenes(sv)); // 桜庭・夜 landmarks saved under scene 6 (≤ 0.5.2)
+            Safe(() => Commerce.MigrateShopAddItems(sv, new List<ItemDetail>())); // ショップ購入品の付属品（≤ 0.5.2 は付かなかった）
+            sv.Items.Remove(0); // ≤ 0.5.2 put an item 0 in the bag for a character MASTER purchase
+            Safe(() => Equipment.CatchUpInscriptions(sv)); // 以前の版で重複入手したチップのレベル (≤ 0.5.2 は Lv1 のまま)
+            Safe(() => Extras.GrantChallengeQuests(sv)); // 究極チャレンジのクエスト（saves at the level before the quests existed）
+            Safe(() => Account.GrantDefaultOrnaments(sv)); // スタミナの回復、パックのログイン日数 (2.31)
             Safe(() => Field.MigrateCrystals(sv, s.Store.HasCapture ? CaptureSeed.RecordedCollected(s.Store.Replay) : new HashSet<uint>())); // 拾ったクリスタルの 103 (2.32)
             Safe(() => Commerce.MigrateGachaDuplicates(sv, s.Store.HasCapture ? CaptureSeed.RecordedOwned(s.Store.Replay) : new HashSet<uint>())); // v0.4.9 以前の募集の補填 (2.32)
             BattlePass.OnLogin(sv); // 通行証: the client takes the pass of the clock given at login; missions count there only
@@ -550,12 +563,13 @@ public static class Handlers
             rsp.ChannelId = sv.ChannelId;
             rsp.ChannelLabel = Garden.LabelOf(sv, sv.ChannelId);
             rsp.Characters.Clear();
-            foreach (var c in sv.Characters) rsp.Characters.Add(Account.CharacterPb(c));
+            foreach (var c in sv.Characters) rsp.Characters.Add(Account.CharacterPb(c, sv));
             rsp.Team = new Team { Char1 = sv.Team.ElementAtOrDefault(0), Char2 = sv.Team.ElementAtOrDefault(1), Char3 = sv.Team.ElementAtOrDefault(2) };
             BattlePass.EnsureUnlocked(sv); // older saves past the tutorial
             // functions the finished quests should have opened (外伝クエスト, rewards missed by older saves); they go out in
             // this answer's unlockFunctions, so no separate notice
             foreach (var id in Unlocks.CatchUp(sv)) sv.PendingUnlocks.Remove(id);
+            World.RestoreScenicFlags(sv); // 景勝地のマーカー（≤ 0.5.2 は達成後に消していた）
             World.CatchUpScenicPhotos(sv); // 写真 of scenic spots finished before the fix (they open the 文献 collectibles)
             rsp.UnlockFunctions.Clear();
             rsp.UnlockFunctions.AddRange(sv.UnlockFunctions);
@@ -565,7 +579,7 @@ public static class Handlers
             rsp.QuestDetail.Quests.AddRange(BattlePass.Quests(sv)); // 通行証のミッション（quest ID なし・activityId 付き）
             rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
             rsp.PlayerBuffs.Add(Extras.LifeBuffs(sv)); // 料理のバフ（残り時間のあるもの）
-            rsp.PlayerBuffs.Add(new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global });
+            rsp.PlayerBuffs.Add(Extras.GlobalBuffs(sv)); // 女装の魂・薔薇の心など（残り時間のあるもの）
             rsp.UnSaveOutfitDyeScheme = new UnSaveOutfitDyeScheme();
             rsp.TotalGuaranteeDyeNum = sv.Ext.DyeCount; // 染色の保証までの回数
             rsp.PlayerDropRateInfo = new PlayerDropRateInfo { KillDropRate = 100, TreasureDropRate = 100 };
@@ -692,6 +706,7 @@ public static class Handlers
             sv.TutorialDone = true;
             Log.Info("チュートリアル完了 → ガーデン・ロータへ移動");
         }
+        bool switched = scene == prevScene && channel != sv.ChannelId;
         sv.SceneId = scene;
         sv.ChannelId = channel;
         if (scene != prevScene)
@@ -701,6 +716,11 @@ public static class Handlers
             else Account.SetBorn(sv, scene);
         }
         var changed = Account.Progress(sv, EAchieveCondition.GoSomeScene, scene);
+        if (switched) // another channel of the same field; ≤ 0.5.2 not counted (不具合 2026-12-16)
+        {
+            changed.AddRange(Account.Progress(sv, EAchieveCondition.ChangeChannelNum, 0));
+            changed.AddRange(Account.ProgressCondition(sv, WishQuests.ChannelCondition));
+        }
         var passUnlock = BattlePass.EnsureUnlocked(sv);
         bool clock = Garden.ApplyChannelClock(s.Cfg, sv);
         s.Store.Persist();
@@ -708,6 +728,15 @@ public static class Handlers
         if (clock) outList.Add(ClockUpdate(sv)); // must arrive before the scene loads its stage
         // back in ガーデン・ロータ the 探索バッグ is emptied into the bag (recording: PackNotice isClearTempPack right after the request)
         if (Garden.IsHome(scene) && Laplace.ClearNotice(sv) is { } clear) outList.Add(OutMsg.Of(clear));
+        // サブクエスト: offered on entering a field, before the answer (recording 2026-12-03: FlagUnlockAddNotice, QuestNotice, Rsp)
+        var side = SideQuests.Offer(sv, scene);
+        if (side.Quests.Count > 0)
+        {
+            if (side.Flags.Count > 0) { var fn = new FlagUnlockAddNotice { Status = StatusCode.Ok }; fn.FlagIds.AddRange(side.Flags); outList.Add(OutMsg.Of(fn)); }
+            outList.Add(QuestNotice(side.Quests));
+            foreach (var q in side.Quests) sv.PendingQuests.Remove(q.Id);
+            s.Store.Persist();
+        }
         outList.AddRange(Out(new ChangeSceneChannelRsp { Status = StatusCode.Ok, SceneId = scene, ChannelId = channel })); // the live answer has no channel_label (SceneDataNotice carries it)
         outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, NameOf(s, null))));
         if (changed.Count > 0) outList.Add(QuestNotice(changed));
@@ -807,8 +836,16 @@ public static class Handlers
         // the story screen claims with a Story.ID (1000001), which is not a Quest.ID
         if (!GameData.Quests.ContainsKey((int)req.QuestId) && Growth.Story(req.QuestId) is { } story)
             return Out(Growth.ClaimStory(sv, story));
-        var q = sv.Quests.FirstOrDefault(x => x.Id == req.QuestId) ?? Account.AddQuest(sv, req.QuestId);
-        if (q == null) return Out(new ClaimQuestRewardRsp { Status = StatusCode.Fail });
+        var q = sv.Quests.FirstOrDefault(x => x.Id == req.QuestId);
+        // A quest pays only once its conditions are met. Every claim in the recordings (live and local) came for a quest
+        // already Completed; quests that end on a talk (main story, 外伝) are IsImmedReward and are never claimed, and the
+        // server counts every condition of the others (サブクエスト, 依頼, アルバイト, 祈願クエスト). ≤ 0.5.2 accepted and
+        // paid any quest claimed, also one never taken (不具合 2026-12-14; not only サブクエスト since 2026-12-16).
+        if (q == null || (q.Status != (int)QuestStatus.Finish && q.Status != (int)QuestStatus.Completed && !Account.Done(q)))
+        {
+            Log.Info($"クエスト {req.QuestId} の報酬は受け取れません（{(q == null ? "受けていない" : "条件が未達")}）");
+            return Out(new ClaimQuestRewardRsp { Status = StatusCode.QuestNotFinish, Quest = q == null ? null : Account.QuestPb(q) });
+        }
         var got = new List<ItemDetail>();
         var had = new Dictionary<uint, long>(sv.Items);
         if (q.Status != (int)QuestStatus.Finish)
@@ -823,7 +860,10 @@ public static class Handlers
                 // アルバイト: the reward × the quest's multiplier (×20 / ×10 / ×5 while the week has some left)
                 int times = PartTime.IsPartTime(q.Id) ? PartTime.Claim(sv, q) : 1;
                 for (int i = 0; i < times; i++) if (cfg.Reward != 0) Account.GrantRewardPool(sv, cfg.Reward, got);
-                if (cfg.FirstReward != 0) Account.GrantRewardPool(sv, cfg.FirstReward, got);
+                // サブクエスト come again: their first reward is given once (SideFirstClaimed), the normal reward every time
+                bool sideQ = SideQuests.IsSide(q.Id);
+                if (cfg.FirstReward != 0 && (!sideQ || sv.Ext.SideFirstClaimed.Add(q.Id))) Account.GrantRewardPool(sv, cfg.FirstReward, got);
+                if (sideQ) sv.Ext.SideDone[q.Id] = sv.Ext.SideDone.GetValueOrDefault(q.Id) + 1;
             }
             Account.AddNext(sv, q, null);
         }
