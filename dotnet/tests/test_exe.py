@@ -216,10 +216,10 @@ o = upd()
 check("update: an older / same release is not reported", "最新" in o, o.strip())
 _Rel.tag = "v0.5"
 o = upd()
-check("update: an older release (v0.5) is not reported for 0.5.2, shown as v0.5.2", "v0.5.2 は最新" in o, o.strip())
-_Rel.tag = "v0.5.2.1"
+check("update: an older release (v0.5) is not reported for 0.5.2.1, shown as v0.5.2.1", "v0.5.2.1 は最新" in o, o.strip())
+_Rel.tag = "v0.5.2.2"
 o = upd()
-check("update: the 4th part counts (v0.5.2.1 is newer than 0.5.2)", "新しいバージョン v0.5.2.1" in o, o.strip())
+check("update: the 4th part counts (v0.5.2.2 is newer than 0.5.2.1)", "新しいバージョン v0.5.2.2" in o, o.strip())
 envu["OF_UPDATE_URL"] = "http://127.0.0.1:1/none"
 o = upd()
 check("update: no network -> no error, nothing reported", "最新" in o, o.strip())
