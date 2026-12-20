@@ -153,6 +153,7 @@ try:
     # ---- 究極チャレンジ entrance at Lv25
     d = scene(c, 1)
     check("Lv24: no 究極チャレンジ entrance (15401)", d and 15401 not in d.flagIds, d and 15401 in d.flagIds)
+    check("Lv24: no ワールドレベル解放 yet", 100000032 not in save()["UnlockFunctions"], sorted(save()["UnlockFunctions"]))
     c.close()
 finally:
     p.terminate(); p.wait()
@@ -160,7 +161,12 @@ finally:
 sv = save(); sv["Level"] = 25; write(sv)
 p = start()
 try:
-    c = Client(); login(c)
+    c = Client(); r = login(c)
+    md = r.get("PlayerMainDataRsp")
+    check("Lv25: ワールドレベル解放 (100000032) opened, in the login's functions and the bag (<= 0.5.2.1: never given, the screen stayed shut)",
+          md is not None and 100000032 in md.unlockFunctions and save()["Items"].get("100000032") == 1, md and sorted(f for f in md.unlockFunctions if f >= 100000030))
+    check("past the tutorial: デイリークエスト (needed for 祈願奇跡), ゲームセンター, フォトウォール, 広場コーデ保存, 連合演算 opened at login (<= 0.5.2.1: never given)",
+          md is not None and all(f in md.unlockFunctions and save()["Items"].get(str(f)) == 1 for f in (100000043, 100000044, 100000046, 100000047, 100000048)), md and sorted(f for f in md.unlockFunctions if f >= 100000040))
     d = scene(c, 1)
     check("Lv25: entrance 15401 in 桜庭・昼 (→ 950001)", d and 15401 in d.flagIds, d and len(d.flagIds))
     qs = {q["Id"]: q["Status"] for q in save()["Quests"]}
@@ -438,6 +444,19 @@ try:
     c.close()
 finally:
     p.terminate(); p.wait()
+# ---- 不具合 2026-12-17: a MASTER paid before the fix (the shop counted it, the row stayed locked) is opened at login,
+# not refused with 「ショップ購入数が最大値に達しました」
+sv = save(); ca = sv["Ext"]["CharAch"]; k = next(k for k in ca if int(k) == CH); ca[k]["Payment"] = False; write(sv)
+p = start()
+try:
+    c = Client(); r = login(c)
+    md = r.get("PlayerMainDataRsp") if isinstance(r, dict) else None
+    if md is None: md = c.call(P.new("PlayerMainDataReq")).get("PlayerMainDataRsp")
+    ch = next((x for x in md.characters if x.characterId == CH), None) if md else None
+    check("MASTER bought with <= 0.5.2 (counted, still locked): opened at login without paying again", ch is not None and ch.isUnlockPayment and save()["Items"].get("108") == 100, (ch and ch.isUnlockPayment, save()["Items"].get("108")))
+    c.close()
+finally:
+    p.terminate(); p.wait()
 
 # ---- chips received again with <= 0.5.2 (stayed Lv1): the level is made up at login from finished quests and opened chests
 sv = save()
@@ -544,14 +563,16 @@ try:
     check("四季の鍵: each opens its own field, the key is kept until the entry", fields == {711: (1, 9710301), 712: (1, 9720301), 713: (1, 9730301), 714: (1, 9740301)} and [num(k) for k in (711, 712, 713, 714)] == [1] * 4, fields)
     v = c.call(P.new("DungeonViewReq", dungeon_id=9720301)).get("DungeonViewRsp")
     check("... the entry card gets its data", v and v.status == 1, v and v.status)
+    groups = []
     for k, (_, d) in fields.items():
         e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=d)).get("DungeonEnterRsp")
-        check(f"... {d} entered for key {k}, with a character and fresh counts (group 0 = no daily limit)", e.status == 1 and num(k) == 0 and len(e.team.char1.SerializeToString()) > 0 and e.currentGatherGroupId == 0 and [(x.gatherType, x.gatherLimitNum) for x in e.gatherLimits] == [(t, 0) for t in range(6)], (e.status, num(k)))
+        groups.append(e.currentGatherGroupId)
+        check(f"... {d} entered for key {k}, with a character, fresh counts and a gather group 1-6 (0.5.2.1: 0, no gather node appeared)", e.status == 1 and num(k) == 0 and len(e.team.char1.SerializeToString()) > 0 and 1 <= e.currentGatherGroupId <= 6 and [(x.gatherType, x.gatherLimitNum) for x in e.gatherLimits] == [(t, 0) for t in range(6)], (e.status, num(k)))
         if k != 714: c.call(P.new("DungeonExitReq"))
     day = dict(save()["Field"].get("GatherDaily", {}))
     got = [c.call(P.new("GatherReq", gatherItem={"Index": n, "Reward": 100100003}))["GatherRsp"] for n in range(201)]
     last = got[199]
-    check("... 200 flowers there, more than any day's limit; the 201st is refused", all(x.status == 1 for x in got[:200]) and got[200].status != 1 and last.sceneGatherLimit.sceneId == 40301 and last.groupGatherLimit.gatherGroupId == 0 and last.groupGatherLimit.gatherLimit.gatherLimitNum == 200, ([x.status for x in got[198:]], last.sceneGatherLimit.sceneId))
+    check("... 200 flowers there, more than any day's limit; the 201st is refused", all(x.status == 1 for x in got[:200]) and got[200].status != 1 and last.sceneGatherLimit.sceneId == 40301 and last.groupGatherLimit.gatherGroupId == groups[-1] and last.groupGatherLimit.gatherLimit.gatherLimitNum == 200, ([x.status for x in got[198:]], last.sceneGatherLimit.sceneId))
     check("... in the bag, and the day's gathers are not used", save()["Field"].get("GatherDaily", {}) == day and len(got[0].items) == 1 and num(got[0].items[0].mainItem.itemId) >= 200, (day, num(got[0].items[0].mainItem.itemId)))
     x = c.call(P.new("DungeonExitReq"))["DungeonExitRsp"]
     e = c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=9740301)).get("DungeonEnterRsp")
@@ -588,15 +609,49 @@ try:
         ends.append(c.call(P.new("SelfIntervalInitReq"))["SelfIntervalInitRsp"].interval.finishTime / 1000 - off / 1000 - time.time())
         if off == 0: c.close(); p.terminate(); p.wait()
     check("... the game's date moved 200 days back: still three hours left in the game's time", all(abs(e - 3 * 3600) < 60 for e in ends), ends)
+    nb = c.call(P.new("SupplyBoxInfoReq"))["SupplyBoxInfoRsp"].nextRewardTime - (-200 * 86400) - time.time()
+    check("... the phone box's next time too is on the game's clock: 10-30 min ahead there (0.5.2.1: real time, the box never came)", 0 < nb <= 1810, nb)
 
     fields = [x.int_value for x in c.call(P.new("GenericGameBReq", generic_msg_id=6))["GenericGameBRsp"].params]
     moons = {f: list(c.call(P.new("GetCollectMoonInfoReq", sceneId=f))["GetCollectMoonInfoRsp"].emotionMoons) for f in (1, 2, 3, 4, 5, 9999)}
     check("祈願奇跡: two fields marked on the world map, six moons in each, none elsewhere (<= 0.5.2: none at all)", len(fields) == 2 and all(len(moons[f]) == (6 if f in fields else 0) for f in moons) and not any(m.interacted for v in moons.values() for m in v), (fields, {f: [m.moonId for m in v] for f, v in moons.items()}))
+    check("... never ベハイム・逆 (4, not released; 0.5.2.2 beta drew it)", 4 not in fields and not moons[4], fields)
     f = fields[0]
     for m in moons[f]: c.call(P.new("EmotionMoonInteractReq", emotionMoonId=m.moonId))
     again = c.call(P.new("GetCollectMoonInfoReq", sceneId=f))["GetCollectMoonInfoRsp"].emotionMoons
     check("... all taken: listed as taken, the field is no longer marked", len(again) == 6 and all(m.interacted for m in again) and [x.int_value for x in c.call(P.new("GenericGameBReq", generic_msg_id=6))["GenericGameBRsp"].params] == fields[1:])
     check("... a moon not of today gives nothing", c.call(P.new("EmotionMoonInteractReq", emotionMoonId=1))["EmotionMoonInteractRsp"].status != 1)
+    c.close()
+finally:
+    p.terminate(); p.wait()
+
+# ---- sweep of a training dungeon: its gear follows the dungeon's MonsterLv (220101: 15 -> 9..19), not the field's
+sv = save(); sv["Field"]["Dungeons"]["220101"] = {"Finish": 1}
+sv["ObtainedIds"] = sorted(set(sv.get("ObtainedIds", [])) | {1101405, 1102404, 1103402, 1104401, 1302403, 1201402, 1303403})
+sv["Items"]["10"] = 1000; write(sv)
+p = start()
+try:
+    c = Client(); login(c); scene(c, 1)
+    lvs = []
+    for _ in range(4):
+        r = c.call(P.new("DungeonSweepReq", dungeon_id=220101)).get("DungeonSweepRsp")
+        lvs += [x.mainItem.weapon.level if x.mainItem.HasField("weapon") else x.mainItem.armor.level for x in (r.rewards if r else []) if x.mainItem.HasField("weapon") or x.mainItem.HasField("armor")]
+    check("quick clear 220101: weapons and modules at the dungeon's MonsterLv 15 ±, not the field's (<= 0.5.2.2 beta: the field's)", lvs and all(9 <= v <= 19 for v in lvs), lvs)
+    c.close()
+finally:
+    p.terminate(); p.wait()
+
+# ---- field gear at Lv50, フィールドLv3: the client's monster level min(PlayerLevel.MonsterLevel 100, WL 75) = 75 -> 69..79
+sv = save(); sv["Level"] = 50; sv["WorldLevel"] = 3; sv.setdefault("Ext", {})["WorldLevels"] = [1, 2, 3]; write(sv)
+p = start()
+try:
+    c = Client(); login(c); scene(c, 1)
+    lvs = []
+    for i in range(0, 40):
+        r = c.call(P.new("TreasureBoxOpenReq", treasureBoxIndex=i, loc_type=0)).get("TreasureBoxOpenRsp")
+        lvs += [x.mainItem.weapon.level if x.mainItem.HasField("weapon") else x.mainItem.armor.level for x in (r.items if r else []) if x.mainItem.HasField("weapon") or x.mainItem.HasField("armor")]
+        if len(lvs) >= 3: break
+    check("field chests at Lv50 / フィールドLv3: gear Lv 69-79 like the recording (<= 0.5.2.2 beta: up to 54)", lvs and all(69 <= v <= 79 for v in lvs), lvs)
     c.close()
 finally:
     p.terminate(); p.wait()

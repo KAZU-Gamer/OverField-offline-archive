@@ -4,11 +4,12 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>OverFieldOffline</AssemblyName>
     <RootNamespace>OverFieldOffline</RootNamespace>
-    <Version>0.5.2.1</Version>
+    <Version>0.5.2.3</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -43,6 +44,7 @@
     <EmbeddedResource Include="Resources\laplace_rewards.json" LogicalName="laplace_rewards.json" />
     <EmbeddedResource Include="Resources\swirlnoise2.rgb" LogicalName="swirlnoise2.rgb" />
     <EmbeddedResource Include="Resources\tables\*.bytes" LogicalName="tables.%(Filename).bytes" />
+    <EmbeddedResource Include="Resources\fieldmap\*.json" LogicalName="fieldmap.%(Filename).json" />
   </ItemGroup>
 
 </Project>

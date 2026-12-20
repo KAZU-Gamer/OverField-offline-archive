@@ -72,7 +72,7 @@ FAMILIES = [1101003, 1101006, 1102002, 1102003, 1103003, 1103004, 1302002, 13020
 fam = lambda i: i - (i // 100 % 10) * 100            # 1101403 -> 1101003
 HIDDEN = {f + r * 100 for f in FAMILIES for r in (2, 3, 4)}
 RUNS = 40
-GEAR = []   # weapons / modules per opened chest (8 since ユーザー指定 2026-12-15)
+GEAR = []   # weapons / modules per opened chest (8 since 仕様 2026-12-15)
 
 def runs(c):
     seen = set()

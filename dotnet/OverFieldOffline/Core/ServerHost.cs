@@ -79,12 +79,39 @@ public sealed class ServerHost
         }
     }
 
+    /// <summary>The save of the one game in play on this offline server; null otherwise (not for the recorded account).</summary>
+    public PlayerSave? PlayingSave
+    {
+        get
+        {
+            if (!Running || Mode != ServerMode.Offline || Gate is not { } gate || Store is not { ReplayOnly: false, SaveLocked: false } store) return null;
+            lock (gate.Sessions) return gate.Sessions.Count(x => x.InGame) == 1 ? store.Save : null;
+        }
+    }
+
+    PlayerSave NeedPlaying() => PlayingSave ?? throw new InvalidOperationException("「オフラインで遊ぶ」からゲームを起動し、ログインしてから使ってください。");
+
+    /// <summary>Travel to a field without a normal way in (FieldTravel.Destinations; point: one of FieldTravel.Points), or back (0).</summary>
+    public async Task TravelAsync(uint scene, FieldMapMarker? point = null)
+    {
+        var sv = NeedPlaying();
+        List<OutMsg> m;
+        lock (sv) m = FieldTravel.Prepare(sv, scene, Store!.Snapshot(), point);
+        await Gate!.PushAsync(m);
+    }
+
+    /// <summary>Open the original screen of a collectible in the running game (CollectionReader).</summary>
+    public async Task OpenCollectionAsync(uint id) => await Gate!.PushAsync(CollectionReader.Open(NeedPlaying(), id));
+
     /// <summary>
     /// GET http://127.0.0.1:&lt;dispatch&gt;/offline/period?gacha=ID | pass=ID | bless=ID | event=NPC/ダンジョンID | at=yyyy-MM-ddTHH:mm | reset
     /// Same as the GUI period buttons: moves the server clock and pushes it to the running game.
     /// </summary>
     object OfflineControl(AppConfig cfg, string path, Dictionary<string, string> q)
     {
+        // /offline/travel?scene=4 | 1000 | 0 (back) | 4&point=<ワープストップ / ランドマーク / 異変フィールド ID>, /offline/collection?id=...: same as the GUI buttons
+        if (path == "/offline/travel") { TravelAsync(uint.Parse(q["scene"]), q.TryGetValue("point", out var pt) ? FieldTravel.Points.First(x => x.Id == uint.Parse(pt)) : null).GetAwaiter().GetResult(); return new { status = true }; }
+        if (path == "/offline/collection") { OpenCollectionAsync(uint.Parse(q["id"])).GetAwaiter().GetResult(); return new { status = true }; }
         if (path is not ("/offline/period" or "/offline/fireworks") || Store == null || Gate == null) throw new ArgumentException("unknown: " + path);
         if (Store.ReplayOnly) throw new InvalidOperationException("記録アカウントでは使えません");
         var sv = Store.Save;

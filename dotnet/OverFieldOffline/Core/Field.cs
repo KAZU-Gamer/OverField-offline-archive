@@ -913,9 +913,9 @@ public static class Field
     /// <summary>
     /// Contents of a training chest. The pools are server-side; the client only has the list shown on the dungeon screen
     /// (Manual.ManualShowReward[ShowRewardID]), with a count for some entries (経験値 300 / 200, コイン 1200). Estimate for
-    /// the rest, everything but equipment doubled (ユーザー指定 2026-12-15): listed counts ×2; materials by quality
+    /// the rest, everything but equipment doubled (仕様 2026-12-15): listed counts ×2; materials by quality
     /// (★1 6-10, ★2 2-6, ★3 2 in 1 of 2 runs, higher 2 in 1 of 4); equipment lists (模擬フィールド: modules / weapons):
-    /// 8 pieces in all (ユーザー指定 2026-12-15; was 2), each entry once before any repeats, without the fixed-chest weapons
+    /// 8 pieces in all (仕様 2026-12-15; was 2), each entry once before any repeats, without the fixed-chest weapons
     /// not found yet (36 of the lists' weapons; they join the draw once obtained).
     /// </summary>
     /// <summary>Stackable items of several draws added up; weapons / modules (instances) stay one per entry.</summary>
@@ -1420,7 +1420,7 @@ public static class Field
         var rsp = new GatherRsp
         {
             Status = StatusCode.Ok, Index = it.Index, ItemLevel = entries.Count > 0 ? NextItemLevel(s, (uint)entries[0].ItemID) : 0,
-            GroupGatherLimit = new GroupGatherLimit { GatherGroupId = room ? 0 : node.Group, GatherLimit = gl },
+            GroupGatherLimit = new GroupGatherLimit { GatherGroupId = room ? GatherFields.Group(s) : node.Group, GatherLimit = gl },
             SceneGatherLimit = new SceneGatherLimit { SceneId = scene },
         };
         // only the gathered type, like the live server: the client (GatheringSystem.OnGatheringCallback) plays

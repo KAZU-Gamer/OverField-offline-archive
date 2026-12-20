@@ -1,0 +1,36 @@
+syntax = "proto3";
+package protocol;
+
+// The parts of the client's String_Japanese / Voice_Japanese tables that CollectedLibrary reads from the installed game.
+message CollectTexts {
+  protocol.CollectTextRows ItemName = 1;
+  protocol.CollectTextRows File = 19;
+  protocol.CollectTextRows Data = 20;
+  protocol.CollectTextRows Item = 21;
+  protocol.CollectTextRows Tape = 22;
+  protocol.CollectTextRows Book = 23;
+}
+
+message CollectTextRows {
+  repeated protocol.CollectTextRow datas = 1;
+}
+
+message CollectTextRow {
+  int32 ID = 1;
+  repeated string Text = 2;
+}
+
+message CollectVoices {
+  protocol.CollectVoiceRows Tape = 5;
+}
+
+message CollectVoiceRows {
+  repeated protocol.CollectVoiceRow datas = 1;
+}
+
+message CollectVoiceRow {
+  int32 ID = 1;
+  repeated string TextSpeaker = 4;
+  repeated string TextContent = 5;
+  repeated float TextStartTime = 6;
+}

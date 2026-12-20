@@ -290,7 +290,8 @@ public sealed class PlayerSave
     public string? Birthday { get; set; }
     public uint Level { get; set; } = 1;
     public uint Exp { get; set; }
-    public uint WorldLevel { get; set; } = 1;
+    /// <summary>フィールドLv 0..5 = Level.WorldLevel.Level (not its ID 1..6). ≤ 0.5.2.2 beta started at 1.</summary>
+    public uint WorldLevel { get; set; }
     public uint SceneId { get; set; } = 100;
     public uint ChannelId { get; set; } = 1;
     public Vec3? Pos { get; set; }
@@ -402,6 +403,10 @@ public sealed class PlayerSave
     [System.Text.Json.Serialization.JsonIgnore] public bool TempPickup { get; set; }
     /// <summary>Quests changed or added; sent as QuestNotice unless the handler already did.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingQuests { get; set; } = new();
+    /// <summary>Life skills: changed level tasks / life achievements (Achieve.ID) and life types with new proficiency (Achievements.LifeNotices).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingLifeTasks { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingLifeAchieves { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<int> PendingLifeTypes { get; set; } = new();
 
     static uint NewUid() => (uint)Random.Shared.Next(100_000_000, 999_999_999);
 }
@@ -627,6 +632,7 @@ public sealed class Store
         var old = JsonSerializer.Deserialize<PlayerSave>(snapshot)!;
         foreach (var p in SavedProps) p.SetValue(s, p.GetValue(old));
         s.PendingPack.Clear(); s.PendingUnlocks.Clear(); s.PendingNotices.Clear(); s.PendingQuests.Clear();
+        s.PendingLifeTasks.Clear(); s.PendingLifeAchieves.Clear(); s.PendingLifeTypes.Clear();
         s.PendingFlagAdd.Clear(); s.PendingFlagRemove.Clear();
         s.LevelDirty = false; s.TempPickup = false;
     }

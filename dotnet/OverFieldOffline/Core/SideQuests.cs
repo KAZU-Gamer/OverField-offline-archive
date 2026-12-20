@@ -15,7 +15,7 @@ namespace OverFieldOffline.Core;
 /// Not known: how many run at once, how they are drawn, how often they change. The live account had two running in
 /// 桜庭・昼 and two in ベハイム・正, so here a field keeps up to two running; each entry tops it up from the event rows
 /// (3010x1 → 3010x2 → …, one quest per row at a time): the least played row, and in it the least done quest, first.
-/// Finished quests come again (ユーザー指定 2026-12-14); the first reward (FirstReward) is given only the first time
+/// Finished quests come again (仕様 2026-12-14); the first reward (FirstReward) is given only the first time
 /// (ExtraSave.SideFirstClaimed), the normal reward every time.
 /// </summary>
 public static class SideQuests

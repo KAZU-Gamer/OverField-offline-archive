@@ -628,6 +628,10 @@ public static class Commerce
             return new() { Fail(StatusCode.ModuleClose) };
         if (!InSale(s, it.OpeningTime, it.ClosingTime)) return new() { Fail(StatusCode.ModuleClose) };
         var counter = Counter(s, req.ShopId, gi);
+        // a character MASTER paid with ≤ 0.5.2 counted as bought but stayed locked: open it without paying again
+        // (不具合 2026-12-17: 「ショップ購入数が最大値に達しました」)
+        if (shop?.NewShopType == (int)EShopType.CharacterBp && counter.Times > 0 && !Extras.CharBpOpen(s, req.ShopId))
+            return new() { new ShopBuyRsp { Status = StatusCode.Ok, ShopId = req.ShopId, Grids = GridPb(s, req.ShopId, gi, counter.Times) }, Extras.OnCharBpBought(s, req.ShopId) };
         if (gi.BuyMaxCount > 0 && counter.Times + times > gi.BuyMaxCount)
             return new() { Fail(counter.Times >= gi.BuyMaxCount ? StatusCode.ShopGridBuyNumLimit : StatusCode.ShopSingleBuyNumLimit) };
         if (!it.IsRepeatedInBag && Owned(s, (uint)it.ItemID)) return new() { Fail(StatusCode.ShopItemAlreadyInBag) };

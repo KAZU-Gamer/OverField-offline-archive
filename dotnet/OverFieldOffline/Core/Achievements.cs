@@ -20,6 +20,8 @@ public sealed class LifeSave
     public Dictionary<uint, LifeSkillSave> Skills { get; set; } = new();
     /// <summary>Level task (XxxLevelQuest) completions already turned into proficiency: Achieve.ID -> times.</summary>
     public Dictionary<uint, uint> TaskDone { get; set; } = new();
+    /// <summary>Steps towards the next completion of a task whose CountParam is above 1: Achieve.ID -> count.</summary>
+    public Dictionary<uint, uint> TaskPart { get; set; } = new();
     /// <summary>Life achievements whose reward was taken.</summary>
     public HashSet<uint> Rewarded { get; set; } = new();
 }
@@ -31,6 +33,11 @@ public sealed class LifeSave
 ///    ascension / star, items owned) are recomputed by <see cref="Refresh"/>.
 ///  * Life proficiency: a life level task (CookLevelQuest etc. of the current level: AchieveConditionID,
 ///    Proficiency, CompleteLimit) adds its proficiency each time its count reaches CountParam, up to CompleteLimit.
+///    The tasks of a level start at 0 when the level is reached. The client shows 「(0/20)」 from Quest.completeCount
+///    of a quest without ID whose condition is the task (recordings 2026-12-02..04): all tasks up to the current level
+///    are in PlayerMainDataRsp.questDetail (<see cref="TaskQuests"/>), and each completion sends LifeProficiencyNotice
+///    (before the response), AchieveNotice (life achievements) and QuestNotice (<see cref="LifeNotices"/>). ≤ 0.5.2.2
+///    sent neither, so every task stayed at 0 on the screen (不具合 2026-12-20).
 ///    LifeLeveUpReq needs UpgradeLevelByProficiency and the level row's item cost.
 ///  * Rewards: AchieveQuestGroup.RewardID per achievement, AchieveQuest.RewardID per group, the life tables'
 ///    XxxAchieveRewards per life achievement.
@@ -148,7 +155,8 @@ public static class Achievements
             var after = next(before);
             if (after == before) continue;
             s.AchieveCounts[id] = after;
-            if (Idx.Value.LifeTask.TryGetValue(id, out var t)) LifeTaskProgress(s, a, t, after);
+            if (Idx.Value.LifeTask.TryGetValue(id, out var t)) LifeTaskProgress(s, a, t, after - before);
+            if (Idx.Value.LifeReward.ContainsKey(id) && before < Math.Max(1, a.CountParam)) s.PendingLifeAchieves.Add(id);
         }
     }
 
@@ -158,16 +166,103 @@ public static class Achievements
         return l;
     }
 
-    static void LifeTaskProgress(PlayerSave s, M.AchieveConfigure a, (int Life, uint Proficiency, uint Limit, uint Level) t, long count)
+    static void LifeTaskProgress(PlayerSave s, M.AchieveConfigure a, (int Life, uint Proficiency, uint Limit, uint Level) t, long amount)
     {
         var life = Life(s, t.Life);
         if (Lifes.Value[t.Life].Levels.Count > 1 && t.Level != life.Level) return; // a task of another level
-        var done = (uint)Math.Min(t.Limit == 0 ? uint.MaxValue : t.Limit, count / Math.Max(1, a.CountParam));
-        var before = life.TaskDone.GetValueOrDefault((uint)a.ID);
-        if (done <= before) return;
-        life.TaskDone[(uint)a.ID] = done;
+        var id = (uint)a.ID; var limit = t.Limit == 0 ? uint.MaxValue : t.Limit;
+        var before = life.TaskDone.GetValueOrDefault(id);
+        if (before >= limit || amount <= 0) return;
+        var target = Math.Max(1, a.CountParam);
+        var steps = life.TaskPart.GetValueOrDefault(id) + amount;
+        var done = (uint)Math.Min(limit, before + steps / target);
+        if (target > 1) life.TaskPart[id] = done >= limit ? 0 : (uint)(steps % target);
+        s.PendingLifeTasks.Add(id);
+        if (done == before) return;
+        life.TaskDone[id] = done;
         life.Proficiency += (done - before) * t.Proficiency;
+        s.PendingLifeTypes.Add(t.Life);
         Log.Info($"生活スキル {t.Life} の熟練度 +{(done - before) * t.Proficiency}（{life.Proficiency}）");
+    }
+
+    // ------------------------------------------------------------ life level tasks on the screen
+    /// <summary>
+    /// One level task as the live server sends it: no quest ID, completeCount = times done, bonusTimes 1. In progress
+    /// until CompleteLimit is reached; all tasks of a lower level are Finish with the count they had.
+    /// </summary>
+    static Quest TaskQuest(PlayerSave s, uint id)
+    {
+        var t = Idx.Value.LifeTask[id]; var life = Life(s, t.Life);
+        var target = (uint)Math.Max(1, GameData.Achieves.GetValueOrDefault((int)id)?.CountParam ?? 1);
+        var old = t.Level < Math.Max(1, life.Level);
+        // only the current level's counts are kept; a level passed shows its tasks as done
+        var done = old ? t.Limit : life.TaskDone.GetValueOrDefault(id);
+        var full = old || (t.Limit != 0 && done >= t.Limit);
+        var st = full ? QuestStatus.Finish : QuestStatus.InProgress;
+        return new Quest
+        {
+            Status = st, CompleteCount = done, BonusTimes = 1,
+            Conditions = { new Condition { ConditionId = id, Progress = full ? target : life.TaskPart.GetValueOrDefault(id), Status = st } },
+        };
+    }
+
+    /// <summary>PlayerMainDataRsp.questDetail: the tasks of every life type up to its current level.</summary>
+    public static IEnumerable<Quest> TaskQuests(PlayerSave s)
+    {
+        s.PendingLifeTasks.Clear(); s.PendingLifeTypes.Clear(); s.PendingLifeAchieves.Clear();
+        return Idx.Value.LifeTask.Where(x => x.Value.Level <= Math.Max(1, Life(s, x.Value.Life).Level)).OrderBy(x => x.Key).Select(x => TaskQuest(s, x.Key)).ToList();
+    }
+
+    /// <summary>After every request: what changed. First go before the response, Last after it (order of the recording 2026-12-03).</summary>
+    public static (List<IMessage> First, List<IMessage> Last) LifeNotices(PlayerSave s)
+    {
+        var first = new List<IMessage>(); var last = new List<IMessage>();
+        foreach (var t in s.PendingLifeTypes.OrderBy(x => x))
+            first.Add(new LifeProficiencyNotice { Status = StatusCode.Ok, LifeProficiency = new LifeProficiency { LifeType = (LifeType)t, ProficiencyValue = Life(s, t).Proficiency } });
+        if (s.PendingLifeAchieves.Count > 0)
+        {
+            var n = new AchieveNotice { Status = StatusCode.Ok };
+            n.Achieves.AddRange(s.PendingLifeAchieves.OrderBy(x => x).Select(id => AchieveOne(s, id)));
+            last.Add(n);
+        }
+        if (s.PendingLifeTasks.Count > 0)
+        {
+            var n = new QuestNotice { Status = StatusCode.Ok };
+            n.Quests.AddRange(s.PendingLifeTasks.OrderBy(x => x).Select(id => TaskQuest(s, id)));
+            last.Add(n);
+        }
+        s.PendingLifeTypes.Clear(); s.PendingLifeAchieves.Clear(); s.PendingLifeTasks.Clear();
+        return (first, last);
+    }
+
+    /// <summary>The count stops at CountParam, as in the recordings.</summary>
+    static Achieve AchieveOne(PlayerSave s, uint id) => new()
+    {
+        AchieveId = id,
+        Count = (ulong)Math.Clamp(s.AchieveCounts.GetValueOrDefault(id), 0, Math.Max(1, GameData.Achieves.GetValueOrDefault((int)id)?.CountParam ?? 1)),
+    };
+
+    /// <summary>
+    /// Login. ≤ 0.5.2.2 filled the tasks of a new level with what had been done before it, without proficiency, so the
+    /// level could run out of tasks before the next one. Such counts are cut back to what the proficiency stands for.
+    /// Task quests copied from a recording (quest ID 0) are dropped; <see cref="TaskQuests"/> sends them.
+    /// </summary>
+    public static void RepairLife(PlayerSave s)
+    {
+        s.Quests.RemoveAll(q => q.Id == 0 && q.Conds.Any(c => Idx.Value.LifeTask.ContainsKey(c.Id)));
+        foreach (var (type, l) in s.Life)
+        {
+            var tasks = l.TaskDone.Where(x => Idx.Value.LifeTask.TryGetValue(x.Key, out var t) && t.Life == type && t.Level == l.Level).OrderBy(x => x.Key).ToList();
+            if (l.Level <= 1 || tasks.Sum(x => (long)x.Value * Idx.Value.LifeTask[x.Key].Proficiency) <= l.Proficiency) continue;
+            long rest = l.Proficiency;
+            foreach (var (id, n) in tasks)
+            {
+                var each = Math.Max(1, Idx.Value.LifeTask[id].Proficiency);
+                var keep = (uint)Math.Min(n, rest / each);
+                l.TaskDone[id] = keep; rest -= (long)keep * each;
+            }
+            Log.Info($"生活スキル {type} Lv{l.Level} のミッションの回数を熟練度 {l.Proficiency} に合わせました");
+        }
     }
 
     static int LevelRuleBreaks(uint charId, uint maxLevel)
@@ -285,8 +380,9 @@ public static class Achievements
     static LifeAchieve AchievePb(PlayerSave s, int type)
     {
         var la = new LifeAchieve { LifeType = (LifeType)type };
+        var level = Math.Max(1, Life(s, type).Level);
         foreach (var id in (Idx.Value.LifeAchieves.GetValueOrDefault(type) ?? new()).Where(id => s.AchieveCounts.GetValueOrDefault(id) > 0).OrderBy(x => x))
-            la.LifeAchieve_.Add(new Achieve { AchieveId = id, Count = (ulong)Math.Max(0, s.AchieveCounts[id]) });
+            if (!Idx.Value.LifeTask.TryGetValue(id, out var t) || t.Level == level) la.LifeAchieve_.Add(AchieveOne(s, id)); // level tasks: the current level only
         la.RewardedLifeAchieveIdLst.AddRange(Life(s, type).Rewarded.OrderBy(x => x));
         return la;
     }
@@ -332,12 +428,11 @@ public static class Achievements
         var changes = new List<ItemDetail>();
         if (costId != 0 && costNum > 0 && !Account.Consume(s, costId, costNum, changes))
             return new() { new LifeLeveUpRsp { Status = StatusCode.ItemNotEnough, LifeBaseInfo = BasePb(s, t) } };
-        l.Level++; l.Proficiency = 0; l.TaskDone.Clear();
-        // tasks of the new level count from what was already done
-        if (LevelRow(d, l.Level) is { } nextRow)
-            foreach (var (id, _, limit) in Tasks(nextRow))
-                if (GameData.Achieves.TryGetValue((int)id, out var a))
-                    l.TaskDone[id] = (uint)Math.Min(limit == 0 ? uint.MaxValue : limit, s.AchieveCounts.GetValueOrDefault(id) / Math.Max(1, a.CountParam));
+        // the tasks of the new level start at 0 (recording 2026-12-02: 料理 Lv2 「失敗」 2/10 after 10/10 at Lv1). The notice
+        // ends the old ones and opens the new ones.
+        foreach (var r in new[] { row, LevelRow(d, l.Level + 1) })
+            if (r != null) foreach (var (id, _, _) in Tasks(r)) if (Idx.Value.LifeTask.ContainsKey(id)) s.PendingLifeTasks.Add(id);
+        l.Level++; l.Proficiency = 0; l.TaskDone.Clear(); l.TaskPart.Clear();
         Log.Info($"生活スキル {t} が Lv{l.Level} に上昇");
         return WithPack(new LifeLeveUpRsp { Status = StatusCode.Ok, LifeBaseInfo = BasePb(s, t) }, changes);
     }
@@ -366,6 +461,12 @@ public static class Achievements
         foreach (var n in names) if (m.Descriptor.FindFieldByName(n)?.Accessor.GetValue(m) is { } v) return Convert.ToSingle(v);
         return 0;
     }
+
+    static readonly Dictionary<int, EAchieveCondition> SkillLearned = new()
+    {
+        [1] = EAchieveCondition.AccumulativeCookingSkill01, [2] = EAchieveCondition.AccumulativeFishingSkill, [3] = EAchieveCondition.AccumulativeMakeSkill,
+        [4] = EAchieveCondition.AccumulativeHandicraftSkill, [5] = EAchieveCondition.AccumulativeSpinSkill,
+    };
 
     /// <summary>LifeSkillLevelUpReq: XxxSpell level rows (Need…Level, NeedCurrency, Xxx NeedItem, NeedTime of study).</summary>
     public static List<IMessage> LifeSkillLevelUp(PlayerSave s, LifeSkillLevelUpReq req)
@@ -399,6 +500,7 @@ public static class Achievements
         k.Start = now; k.Until = req.IsForceStudy || time <= 0 ? 0 : now + time;
         var rsp = Rsp(StatusCode.Ok);
         rsp.Items.AddRange(changes);
+        if (SkillLearned.TryGetValue(t, out var cond)) Account.Progress(s, cond, 0); // 「スキルを1回学習する」 (counted when the study starts: estimate)
         Log.Info($"生活スキル {t} の技能 {req.SkillId} を Lv{k.Lv} に（習得 {(k.Until == 0 ? "完了" : $"{time} 秒")}）");
         return WithPack(rsp, changes);
     }
@@ -461,10 +563,17 @@ public static class Achievements
         foreach (var a in r.LifeAchieve?.LifeAchieve_ ?? new Google.Protobuf.Collections.RepeatedField<Achieve>())
         {
             s.AchieveCounts[a.AchieveId] = Math.Max(s.AchieveCounts.GetValueOrDefault(a.AchieveId), (long)a.Count);
-            if (Idx.Value.LifeTask.TryGetValue(a.AchieveId, out var task) && GameData.Achieves.TryGetValue((int)a.AchieveId, out var cfg))
-                l.TaskDone[a.AchieveId] = (uint)Math.Min(task.Limit == 0 ? uint.MaxValue : task.Limit, (long)a.Count / Math.Max(1, cfg.CountParam));
         }
         foreach (var id in r.LifeAchieve?.RewardedLifeAchieveIdLst ?? new Google.Protobuf.Collections.RepeatedField<uint>()) l.Rewarded.Add(id);
+    }
+
+    /// <summary>Level task counts from the recorded quests (completeCount), after the levels are known.</summary>
+    public static void SeedTasks(PlayerSave s, IEnumerable<Quest> quests)
+    {
+        foreach (var q in quests.Where(q => q.QuestId == 0))
+            foreach (var c in q.Conditions)
+                if (Idx.Value.LifeTask.TryGetValue(c.ConditionId, out var t) && Life(s, t.Life) is var l && t.Level == l.Level)
+                    l.TaskDone[c.ConditionId] = t.Limit == 0 ? q.CompleteCount : Math.Min(t.Limit, q.CompleteCount);
     }
 
     public static void SeedGroup(PlayerSave s, GetAchieveOneGroupRsp r)

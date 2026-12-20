@@ -262,7 +262,7 @@ public static class BattlePass
 
     /// <summary>
     /// An event of the player (Account.Progress): the missions of that condition go up in the open pass only (Current).
-    /// Each pass keeps its own progress and claims (ユーザー指定 2026-12-07: 通行証 A の課題は A でのみ進行・受け取り).
+    /// Each pass keeps its own progress and claims (仕様 2026-12-07: 通行証 A の課題は A でのみ進行・受け取り).
     /// The 2026-12-06 report (progress in 10001, claims for 26031970) came from the server clock being moved while the
     /// client kept the pass of its login; PassActive now keeps the pass the client has open.
     /// </summary>

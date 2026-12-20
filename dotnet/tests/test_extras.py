@@ -38,6 +38,7 @@ run("grant", "170", "2"); run("grant", str(GIFT), "1"); run("grant", "124", "100
 run("grant", str(WEAPON))
 run("grant", "401", "60")  # a colourant (recording: 401)
 run("grant", "405", "1")  # a fixed-colour colourant (DyeStuff 405 = 255,0,0)
+edit_save(lambda d: d.update(TutorialDone=True))  # 祈願石 are converted only past the tutorial
 p = start()
 try:
     c = Client(); r = login(c)
@@ -91,13 +92,16 @@ try:
     check("アイテム使用: 使えない品（コイン）は失敗・消費なし", u and u.status != 1, u and u.status)
 
     # ------------------------------------------------------------ daily exchange
-    s124 = save()["Items"].get("124", 0)  # 1000 plus what play dropped (WishShards)
-    x = c.call(P.new("DailyTaskExchangeReq", exchange_all=False)); xr = x.get("DailyTaskExchangeRsp")
-    check("日課交換: 1 回目 124 を 60 消費して 125 を 1", xr and xr.status == 1 and xr.today_converted == 1 and save()["Items"].get("124") == s124 - 60 and save()["Items"].get("125") == 1,
-          xr and (xr.status, xr.today_converted, save()["Items"].get("124"), save()["Items"].get("125")))
+    # 124 ×1000 was converted at login as the live server does (4×60 + 5×80 + 3×120 = 12 stones, ≤ 0.5.2.2 beta3: at the button)
+    w0 = save()["Ext"]["DailyPending"]; n125 = save()["Items"].get("125", 0)
+    check("祈願石: 欠片は自動で変換され受け取り待ちになる", w0 >= 12 and save()["Items"].get("124", 0) < 220, (w0, save()["Items"].get("124")))
+    x = c.call(P.new("DailyTaskExchangeReq", exchange_all=False)).get("DailyTaskExchangeRsp")
+    check("祈願石: 1 個だけ受け取る", x and x.status == 1 and x.exchange_times_left == w0 - 1 and save()["Items"].get("125") == n125 + 1, x)
     x = c.call(P.new("DailyTaskExchangeReq", exchange_all=True)).get("DailyTaskExchangeRsp")
-    check("日課交換: まとめて交換は払える分だけ", x and x.status == 1 and x.today_converted > 1 and save()["Items"].get("124") >= 0,
-          x and (x.today_converted, save()["Items"].get("124")))
+    check("祈願石: まとめて受け取ると待ちは 0", x and x.status == 1 and x.rewards[0].mainItem.baseItem.num == w0 - 1 and x.exchange_times_left == 0 and x.today_converted == w0
+          and save()["Items"].get("125") == n125 + w0, x)
+    x = c.call(P.new("DailyTaskExchangeReq", exchange_all=True)).get("DailyTaskExchangeRsp")
+    check("祈願石: 待ちがなければ失敗", x and x.status != 1 and x.exchange_times_left == 0, x)
 
     # ------------------------------------------------------------ dispatch
     i = c.call(P.new("ExploreInitReq")).get("ExploreInitRsp")
@@ -300,18 +304,24 @@ try:
         a9 = c.call(P.new("GetCharacterAchievementAwardReq", characterId=cid, rewardIndex=9)).get("GetCharacterAchievementAwardRsp")
         check("キャラ実績: 解放後はバッジ 1 個で有償の報酬 1 を受取", a9 and a9.status == 1 and 9 in a9.rewardedIndexLst and len(a9.items) > 0, a9 and a9.status)
     wl = c.call(P.new("WorldLevelAchieveListReq")).get("WorldLevelAchieveListRsp")
-    check("世界レベル: 一覧（解放済み 1）", wl and wl.status == 1 and list(wl.unlockWorldLevels) == [1] and len(wl.achieves) > 0, wl and list(wl.unlockWorldLevels))
-    u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
-    check("世界レベル: ダンジョン未クリアでは 2 を解放できない", u and u.status != 1, u and u.status)
-    ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")
-    check("世界レベル: 未解放の 2 には変更できない", ch and ch.status != 1, ch and ch.status)
+    check("フィールドLv: 新しいデータは 0、解放済みの一覧は空（実サービス: 0 は載らない。<= 0.5.2.2 beta: 1 から始まった）",
+          wl and wl.status == 1 and list(wl.unlockWorldLevels) == [] and len(wl.achieves) > 0 and save().get("WorldLevel", 0) == 0, wl and (list(wl.unlockWorldLevels), save().get("WorldLevel")))
+    u = c.call(P.new("UnlockWorldLevelReq", world_level=1)).get("UnlockWorldLevelRsp")
+    check("フィールドLv: 950001 未クリアでは 1 を解放できない", u and u.status != 1, u and u.status)
+    ch = c.call(P.new("ChangeWorldLevelReq", world_level=1)).get("ChangeWorldLevelRsp")
+    check("フィールドLv: 未解放の 1 には変更できない", ch and ch.status != 1, ch and ch.status)
     c.close()
 finally:
     stop(p)
-edit_save(lambda d: d["Field"]["Dungeons"].__setitem__("950001", {"Finish": 1}))
+def _wl(d):
+    d["Field"]["Dungeons"]["950001"] = {"Finish": 1}
+    d["WorldLevel"] = 1  # as <= 0.5.2.2 beta saved it, never opened
+edit_save(_wl)
 p = start()
 try:
     c = Client(); lg = login(c)
+    md = lg.get("PlayerMainDataRsp")
+    check("フィールドLv: 開けていない 1 のままの古いデータはログインで 0 に戻る", md and md.world_level == 0 and save()["WorldLevel"] == 0, md and md.world_level)
     if outfit:
         sl = {s.schemeIndex: s.isUnLock for k in ("PackNotice", "BagInfoRsp", "PlayerMainDataRsp") for n in lg.get("_all", {}).get(k, [])
               for it in getattr(n, "items", []) if it.mainItem.HasField("outfit") and it.mainItem.outfit.outfitId == outfit
@@ -322,9 +332,15 @@ try:
         check("染色: 解放・購入した枠は再起動の後も開いたまま（ログインの一覧・染色）",
               d2 and d2.status == 1 and sl == {0: True, 1: True, 2: True, 3: True}, (d2 and d2.status, sl))
     u = c.call(P.new("UnlockWorldLevelReq", world_level=2)).get("UnlockWorldLevelRsp")
-    check("世界レベル: Lv25＋ダンジョンで 2 を解放", u and u.status == 1, u and u.status)
-    ch = c.call(P.new("ChangeWorldLevelReq", world_level=2)).get("ChangeWorldLevelRsp")
-    check("世界レベル: 2 に変更して保存", ch and ch.status == 1 and save()["WorldLevel"] == 2, ch and (ch.status, save()["WorldLevel"]))
+    check("フィールドLv: 950002 未クリアでは 2 を解放できない（<= 0.5.2.2 beta: 1 の条件で開いた）", u and u.status != 1, u and u.status)
+    u = c.call(P.new("UnlockWorldLevelReq", world_level=1)).get("UnlockWorldLevelRsp")
+    check("フィールドLv: Lv25＋950001 で 1 を解放", u and u.status == 1, u and u.status)
+    ch = c.call(P.new("ChangeWorldLevelReq", world_level=1)).get("ChangeWorldLevelRsp")
+    check("フィールドLv: 1 に変更して保存", ch and ch.status == 1 and save()["WorldLevel"] == 1, ch and (ch.status, save()["WorldLevel"]))
+    ch = c.call(P.new("ChangeWorldLevelReq", world_level=0)).get("ChangeWorldLevelRsp")
+    check("フィールドLv: 0 に戻せる（<= 0.5.2.2 beta: 戻せなかった）", ch and ch.status == 1 and save()["WorldLevel"] == 0, ch and (ch.status, save()["WorldLevel"]))
+    wl = c.call(P.new("WorldLevelAchieveListReq")).get("WorldLevelAchieveListRsp")
+    check("フィールドLv: 0 に戻しても解放済みの一覧に 1 が残る", wl and list(wl.unlockWorldLevels) == [1], wl and list(wl.unlockWorldLevels))
     c.close()
 finally:
     stop(p)
@@ -567,7 +583,7 @@ try:
 finally:
     stop(p)
 
-# ---------------------------------------------------------------- life skill effects (ユーザー指定 2026-12-07: 習得したスキルの効果が出る)
+# ---------------------------------------------------------------- life skill effects (仕様 2026-12-07: 習得したスキルの効果が出る)
 def learn(d, life, skill, lv):
     l = d.setdefault("Life", {}).setdefault(str(life), {"Level": 1, "Proficiency": 0})
     l.setdefault("Skills", {})[str(skill)] = {"Lv": lv, "Start": 0, "Until": 0}

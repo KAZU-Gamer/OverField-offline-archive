@@ -68,7 +68,9 @@ public sealed class MainForm : Form
         var btnFolder = new Button { Text = "データフォルダを開く", AutoSize = true, Height = 34 };
         var btnImport = new Button { Text = "記録を取り込み直す", AutoSize = true, Height = 34 };
         var btnGame = new Button { Text = "ゲームのみ起動", AutoSize = true, Height = 34 };
-        var tools = Row(_btnStop, btnGame, btnImport, btnFolder, btnRestore);
+        var btnField = new Button { Text = "フィールド移動・地図...", AutoSize = true, Height = 34 };
+        btnField.Click += (_, _) => new FieldTravelForm(_host).Show(this);
+        var tools = Row(_btnStop, btnGame, btnImport, btnFolder, btnRestore, btnField);
         var account = BuildAccountPanel();
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(8) };

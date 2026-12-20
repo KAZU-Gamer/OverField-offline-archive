@@ -239,7 +239,7 @@ public static class Extras
         Life.DailyRefill(s);
         if (needs.TryGetValue(11, out var en) && s.Items.GetValueOrDefault(11u) < en) return (StatusCode.EnergyNotEnough, res, g, quests);
         if (needs.Any(n => Account.Payable(s, n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
-        // 生産スキル（ユーザー指定 2026-12-07: 習得したスキルの効果が実際に出る）: 成功率・加工の成功率・材料の節約・材料の返却・エネルギーの回復
+        // 生産スキル（仕様 2026-12-07: 習得したスキルの効果が実際に出る）: 成功率・加工の成功率・材料の節約・材料の返却・エネルギーの回復
         var fx = SkillKinds[life];
         float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, life, e).P1;
         bool saved = Roll(Fx(fx.Reduce));
@@ -603,6 +603,23 @@ public static class Extras
     /// sets the model's flag and shows 「Tips_Character_Pay_Success」), so that answer goes out after the purchase.
     /// ≤ 0.5.2 sent none and the paid row stayed locked (不具合 2026-12-15).
     /// </summary>
+    internal static bool CharBpOpen(PlayerSave s, uint shopId) => s.Ext.CharAch.TryGetValue(shopId - CharBpShopBase, out var c) && c.Payment;
+
+    /// <summary>Login: a MASTER bought with ≤ 0.5.2 (the shop counted it, the row stayed locked) is opened. Returns how many.</summary>
+    public static int CatchUpCharBp(PlayerSave s)
+    {
+        int n = 0;
+        foreach (var (key, c) in s.ShopBuys.Where(x => x.Value.Times > 0).ToList())
+        {
+            var parts = key.Split(':');
+            if (parts.Length != 2 || !uint.TryParse(parts[0], out var shopId) || !GameData.ShopInfos.TryGetValue((int)shopId, out var shop)
+                || shop.NewShopType != (int)EShopType.CharacterBp || CharBpOpen(s, shopId)) continue;
+            OnCharBpBought(s, shopId);
+            n++;
+        }
+        return n;
+    }
+
     internal static GetCharacterAchievementUnlockPaymentRsp OnCharBpBought(PlayerSave s, uint shopId)
     {
         var ch = shopId - CharBpShopBase;
@@ -656,7 +673,7 @@ public static class Extras
     }
 
     // ------------------------------------------------------------ world level
-    /// <summary>World level n (Level.WorldLevel ID) needs its achievements: player level (36) and a dungeon cleared (6).</summary>
+    /// <summary>World level n (Level.WorldLevel row with Level n) needs its achievements: player level (36) and a dungeon cleared (6).</summary>
     static long WorldAchieveCount(PlayerSave s, uint achieveId)
     {
         if (!GameData.Achieves.TryGetValue((int)achieveId, out var a)) return 0;
@@ -699,10 +716,26 @@ public static class Extras
     /// 2026-12-03, Lv50: 900101..900103 Finish, 900104 / 900105 InProgress) and the entrance flag comes and goes with
     /// the quest (Lv50 with 950001 cleared: 15401 not in 桜庭・昼's flags). A dungeon already cleared finishes its quest
     /// at once. ≤ 0.5.2 never listed the entrance; the first fix (不具合 2026-12-14) showed it without the quest and
-    /// kept it after the clear (ユーザー指定 2026-12-15: as the live server). Called at login and on every level change.
+    /// kept it after the clear (仕様 2026-12-15: as the live server). Called at login and on every level change.
     /// </summary>
+    /// <summary>
+    /// ワールドレベル解放 (100000032, EUnlockFunctionType WorldLevel: the world level screen). Its reward pool 670 is used by
+    /// no quest or table, so the server hands it out itself (the live Lv50 accounts have it; when was not recorded). Given
+    /// at the player level of the first world level row (Lv25, with 究極チャレンジ I), 仕様 2026-12-17.
+    /// ≤ 0.5.2.1 never gave it: the screen stayed shut, so no world level could be unlocked or chosen.
+    /// </summary>
+    public const uint WorldLevelFunction = 100000032;
+
+    static uint WorldLevelOpenLevel => ChallengeQuestRows.Value.Select(x => x.Level).DefaultIfEmpty(25u).Min();
+
     public static void GrantChallengeQuests(PlayerSave s)
     {
+        if (s.Level >= WorldLevelOpenLevel && !s.UnlockFunctions.Contains(WorldLevelFunction))
+        {
+            var got = new List<ItemDetail>();
+            Account.Grant(s, WorldLevelFunction, 1, got); // the function and its bag item (PlayerUnlockFunctionNotice on the next answer)
+            s.PendingPack.AddRange(got);
+        }
         foreach (var (id, lv, dungeon) in ChallengeQuestRows.Value)
         {
             if (s.Level < lv || s.Quests.Any(q => q.Id == id)) continue;
@@ -717,12 +750,23 @@ public static class Extras
         }
     }
 
+    /// <summary>
+    /// フィールドLv: the messages carry Level.WorldLevel.Level 0..5, not the row ID (live 2026-12-03: the dungeons of
+    /// 1, 2, 3 cleared -> unlockWorldLevels 1, 2, 3 and world_level 3; the client asks ChangeWorldLevelReq 0 for Lv0).
+    /// 0 is always open and not listed. ≤ 0.5.2.2 beta read them as row IDs: a new save started at 1 (enemies up to
+    /// 49), Lv0 could not be chosen and each unlock checked the conditions of the level below (不具合 2026-12-18).
+    /// </summary>
     static List<uint> UnlockedWorldLevels(PlayerSave s)
     {
-        var l = s.Ext.WorldLevels.ToList();
-        if (!l.Contains(1)) l.Insert(0, 1);
+        var l = s.Ext.WorldLevels.Where(x => x != 0).ToList();
         if (s.WorldLevel != 0 && !l.Contains(s.WorldLevel)) l.Add(s.WorldLevel);
-        return l.OrderBy(x => x).ToList();
+        return l.Distinct().OrderBy(x => x).ToList();
+    }
+
+    /// <summary>Saves of ≤ 0.5.2.2 beta sat at 1 without having opened it: back to 0 (see UnlockedWorldLevels).</summary>
+    public static void FixWorldLevel(PlayerSave s)
+    {
+        if (s.WorldLevel == 1 && !s.Ext.WorldLevels.Contains(1)) { s.WorldLevel = 0; Log.Info("フィールドLvを 0 に戻しました（未解放の 1 だったため）"); }
     }
 
     public static List<IMessage> WorldLevelList(PlayerSave s)
@@ -737,7 +781,7 @@ public static class Extras
 
     public static List<IMessage> UnlockWorldLevel(PlayerSave s, UnlockWorldLevelReq q)
     {
-        var row = WorldLevelRows.Value.FirstOrDefault(w => w.ID == q.WorldLevel);
+        var row = WorldLevelRows.Value.FirstOrDefault(w => w.Level == q.WorldLevel && w.Level != 0);
         if (row == null) return new() { new UnlockWorldLevelRsp { Status = StatusCode.CfgNotFound, WorldLevel = q.WorldLevel } };
         bool ok = row.WorldLevelInfo.All(i => GameData.Achieves.TryGetValue(i.AchieveID, out var a) && WorldAchieveCount(s, (uint)i.AchieveID) >= Math.Max(1, a.CountParam));
         if (!ok) return new() { new UnlockWorldLevelRsp { Status = StatusCode.BadReq, WorldLevel = q.WorldLevel } };
@@ -748,7 +792,7 @@ public static class Extras
 
     public static List<IMessage> ChangeWorldLevel(PlayerSave s, ChangeWorldLevelReq q)
     {
-        if (!UnlockedWorldLevels(s).Contains(q.WorldLevel)) return new() { new ChangeWorldLevelRsp { Status = StatusCode.BadReq, WorldLevel = s.WorldLevel } };
+        if (q.WorldLevel != 0 && !UnlockedWorldLevels(s).Contains(q.WorldLevel)) return new() { new ChangeWorldLevelRsp { Status = StatusCode.BadReq, WorldLevel = s.WorldLevel } };
         s.WorldLevel = q.WorldLevel;
         Log.Info($"世界レベルを {q.WorldLevel} に変更");
         return new() { new ChangeWorldLevelRsp { Status = StatusCode.Ok, WorldLevel = q.WorldLevel } };
@@ -890,33 +934,46 @@ public static class Extras
     }
 
     /// <summary>
-    /// Daily exchange: each exchange takes the next step's cost of item 124 (DailyTask: step = exchanges done today)
-    /// and gives one item 125; exchangeAll repeats while it can be paid.
+    /// 祈願石 (125) from 祈りの欠片 (124), as the live server does it (recording 2026-12-03): as soon as the shards reach the
+    /// cost of the next step (DailyTask: step = conversions done today) the server converts them by itself, with
+    /// DailyTaskUpdateNotice {todayConverted + 1, exchangeTimesLeft + 1} and a PackNotice of the shards left (60 -> 0,
+    /// 85 -> 25). exchangeTimesLeft is the number of stones waiting, not of exchanges left; the moon button
+    /// (DailyTaskExchangeReq) hands them out, and they stay over 05:00. The client draws the shard gauge (shards / cost)
+    /// only while none is waiting (UIMainSystem.UpdateRandomQuest). ≤ 0.5.2.2 beta3 converted at the button and sent the
+    /// exchanges left: the button kept glowing and answered 不足, and the gauge did not move (不具合 2026-12-19).
     /// </summary>
-    /// <summary>Today's exchanges and how many are left (dailyTask / DailyTaskUpdateNotice).</summary>
-    internal static (uint Done, uint Left) DailyExchangeState(PlayerSave s)
-    {
-        var done = s.Ext.DailyDay == Today ? s.Ext.DailyConverted : 0;
-        return (done, (uint)Math.Max(0, DailySteps.Value.Count - (int)done));
-    }
+    internal static (uint Done, uint Left) DailyExchangeState(PlayerSave s) =>
+        (s.Ext.DailyDay == Today ? s.Ext.DailyConverted : 0, s.Ext.DailyPending);
 
-    public static List<IMessage> DailyExchange(PlayerSave s, DailyTaskExchangeReq q)
+    /// <summary>Convert what the shards pay for; true when something was converted.</summary>
+    public static bool ConvertShards(PlayerSave s)
     {
+        if (!s.TutorialDone) return false;
         var x = s.Ext;
         if (x.DailyDay != Today) { x.DailyDay = Today; x.DailyConverted = 0; }
-        var g = new Field.Grants(); var used = new List<ItemDetail>();
-        int n = 0;
+        uint n = 0;
         while (x.DailyConverted < DailySteps.Value.Count)
         {
             var step = DailySteps.Value[(int)x.DailyConverted];
-            if (!Account.Consume(s, (uint)step.CostItemID, step.CostItemNum, used)) break;
-            x.DailyConverted++; n++;
-            if (!q.ExchangeAll) break;
+            if (!Account.Consume(s, (uint)step.CostItemID, step.CostItemNum, new List<ItemDetail>())) break;
+            x.DailyConverted++; x.DailyPending++; n++;
         }
-        if (n == 0) return new() { new DailyTaskExchangeRsp { Status = StatusCode.ItemNotEnough, TodayConverted = x.DailyConverted } };
+        if (n > 0) Log.Info($"祈りの欠片を祈願石 {n} 個に変換（受け取り待ち {x.DailyPending}）");
+        return n > 0;
+    }
+
+    /// <summary>The moon button: receive the stones waiting (one, or all with exchangeAll).</summary>
+    public static List<IMessage> DailyExchange(PlayerSave s, DailyTaskExchangeReq q)
+    {
+        ConvertShards(s);
+        var x = s.Ext;
+        var (done, _) = DailyExchangeState(s);
+        if (x.DailyPending == 0) return new() { new DailyTaskExchangeRsp { Status = StatusCode.ItemNotEnough, TodayConverted = done } };
+        var n = q.ExchangeAll ? x.DailyPending : 1;
+        x.DailyPending -= n;
+        var g = new Field.Grants();
         Field.Give(s, 125, n, g);
-        foreach (var c in used) g.Pack.Insert(0, c);
-        var rsp = new DailyTaskExchangeRsp { Status = StatusCode.Ok, TodayConverted = x.DailyConverted, ExchangeTimesLeft = (uint)Math.Max(0, DailySteps.Value.Count - (int)x.DailyConverted) };
+        var rsp = new DailyTaskExchangeRsp { Status = StatusCode.Ok, TodayConverted = done, ExchangeTimesLeft = x.DailyPending };
         rsp.Rewards.AddRange(g.Shown);
         return Field.WithPack(rsp, g, s);
     }
@@ -1409,6 +1466,7 @@ public sealed class ExtraSave
     public uint FieldKey { get; set; }
     public uint FieldKeyDungeon { get; set; }
     public Dictionary<uint, uint> FieldGathers { get; set; } = new();
+    public uint FieldGroup { get; set; }
     /// <summary>訓練項目の倍率 (GenericGameAReq 2 [dungeon, ×N] before entering): pending until the entry, then active in it.</summary>
     public uint MultDungeon { get; set; }
     public uint MultPending { get; set; }
@@ -1421,6 +1479,8 @@ public sealed class ExtraSave
     public Dictionary<uint, int> SideDone { get; set; } = new();
     public Dictionary<uint, uint> WishTasks { get; set; } = new();
     public uint DailyConverted { get; set; }
+    /// <summary>祈願石 converted and not received yet (Extras.ConvertShards).</summary>
+    public uint DailyPending { get; set; }
     public List<MailSave> Mails { get; set; } = new();
     public uint NextMailId { get; set; } = 1;
     public Dictionary<uint, ExploreSave> Explores { get; set; } = new();
@@ -1486,6 +1546,9 @@ public sealed class ExtraSave
     /// <summary>アルバイト: the day of the current set (yyyyMMdd at 05:00) and the claimed bonuses of the week ("week:×n" -> count).</summary>
     public string PartTimeDay { get; set; } = "";
     public Dictionary<string, int> PartTimeBonusUsed { get; set; } = new();
+    /// <summary>アルバイト: how many of each multiplier were handed out today, and the one claimed last.</summary>
+    public Dictionary<uint, int> PartTimeGiven { get; set; } = new();
+    public uint PartTimeLast { get; set; }
     [JsonIgnore] public Dictionary<uint, uint> Colorant { get; set; } = new();
     [JsonIgnore] public Dictionary<string, ColorSave> PendingDye { get; set; } = new();
 }

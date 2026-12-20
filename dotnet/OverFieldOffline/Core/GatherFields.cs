@@ -26,6 +26,14 @@ public static class GatherFields
     });
 
     public static bool Is(uint dungeon) => dungeon != 0 && Rooms.Value.ContainsKey(dungeon);
+
+    /// <summary>
+    /// The gather group shown in the field. The client activates only the GatherGroupRoot whose id is currentGatherGroupId
+    /// (GatheringSystem.Init → GatherGroupRoot.InitRoot) and takes the group's limits from GatherRule (1..6: 50 of one kind,
+    /// 15 of the others; 6 = 30 of each). 0.5.2.1 sent 0, which has no root in these fields, so nothing grew there
+    /// (不具合 2026-12-17). Which group the live server chose was not recorded: one at random per entry.
+    /// </summary>
+    public static uint Group(PlayerSave s) => s.Ext.FieldGroup is >= 1 and <= 6 ? s.Ext.FieldGroup : s.Ext.FieldGroup = (uint)Random.Shared.Next(1, 7);
     public static uint Scene(uint dungeon) => Rooms.Value[dungeon].Scene;
     public static uint Limit(uint dungeon) => Rooms.Value[dungeon].Limit;
 
@@ -45,6 +53,7 @@ public static class GatherFields
         if (!Account.Consume(s, key, 1, paid)) return false;
         s.Ext.FieldKey = s.Ext.FieldKeyDungeon = 0;
         s.Ext.FieldGathers.Clear();
+        s.Ext.FieldGroup = (uint)Random.Shared.Next(1, 7);
         return true;
     }
 }

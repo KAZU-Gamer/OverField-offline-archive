@@ -34,6 +34,12 @@ static class Program
             switch (args[0])
             {
                 case "restore": return Restore(cfg);
+                case "collected-library-check": return CollectedLibraryChecks.Run();
+                case "field-map-check": return FieldMapChecks.Run();
+                case "field-map": // field-map [scene]: the 3D map alone
+                    ApplicationConfiguration.Initialize();
+                    Application.Run(new UI.FieldMap3DForm(new ServerHost(), scene: args.Length > 1 ? uint.Parse(args[1]) : 4));
+                    return 0;
                 case "paypatch":
                 {
                     var op = args.Length > 1 ? args[1] : "status";

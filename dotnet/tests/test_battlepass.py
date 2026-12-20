@@ -310,7 +310,7 @@ try:
 finally:
     p.kill(); p.wait()
 
-# ---------------------------------------------------------------- each pass keeps its own missions (ユーザー指定 2026-12-07)
+# ---------------------------------------------------------------- each pass keeps its own missions (仕様 2026-12-07)
 APR = 26031970
 p = start()
 try:
@@ -441,6 +441,88 @@ try:
     left = [m.dailyQuestDayBonusInfo for m in r["_all"].get("QuestNotice", []) if m.HasField("dailyQuestDayBonusInfo")]
     check("アルバイト: claiming the ×20 one gives 150 × 20 = 3000 にゃんコイン (shown and gained)", cr and cr.status == 1 and gained == 3000 and shown.get(109) == 3000, (gained, shown))
     check("アルバイト: ... and 今週の残り ×20 goes 3 -> 2 (QuestNotice.dailyQuestDayBonusInfo)", left and left[-1].bonus1Left == 2 and left[-1].bonus2Left == 5, left)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# claiming brings the next at once, without end: the day's ×20 ×1, ×10 ×2, ×5 ×5, then ×1 (recording 2026-12-03:
+# 500111 ×20 claimed -> 500114 ×5 in progress; DayFiveQuestMaxNum 5, MaxAdd 99999; 不具合 2026-12-20: five a day only)
+part = lambda d: [q for q in d["Quests"] if 500100 < q["Id"] < 500200]
+def edit(f):
+    d = json.load(open(SAVE, encoding="utf-8")); f(d); json.dump(d, open(SAVE, "w", encoding="utf-8"), ensure_ascii=False)
+def fresh(d):
+    d["Quests"] = [q for q in d["Quests"] if not 500100 < q["Id"] < 500200]
+    d["Ext"].update(PartTimeDay="", PartTimeBonusUsed={}, PartTimeGiven={})
+def done(d):
+    for q in part(d):
+        if q["Status"] == 1:
+            q["Status"] = 2
+            for k in q["Conds"]: k["Status"] = 2
+given = []; first = None; ok = True; seen = set()
+edit(fresh)
+for round_ in range(7):
+    p = start()
+    try:
+        c = Client(); md = login(c)["PlayerMainDataRsp"]
+        now = {q.questId: q.bonusTimes for q in md.quest_detail.quests if 500100 < q.questId < 500200 and q.status in (1, 2)}
+        if first is None: first = sorted(now.values(), reverse=True); seen |= set(now)
+        for i in [q.questId for q in md.quest_detail.quests if 500100 < q.questId < 500200 and q.status == 2]:
+            r = c.call(P.new("ClaimQuestRewardReq", questId=i))
+            new = [q for m in r["_all"].get("QuestNotice", []) for q in m.quests if 500100 < q.questId < 500200 and q.status in (1, 2)]
+            ok &= r["ClaimQuestRewardRsp"].status == 1 and len(new) == 1 and new[0].questId != i
+            given += [q.bonusTimes for q in new]; seen |= {q.questId for q in new}
+            ok &= sum(q["Status"] in (1, 2) for q in part(json.load(open(SAVE, encoding="utf-8")))) == 5
+        c.close()
+    finally:
+        p.kill(); p.wait()
+    edit(done)
+check("アルバイト: each of 30 claims brings exactly one new, never the same again, always five open", ok and len(given) == 30, (ok, len(given)))
+check("アルバイト: bonuses of the day: ×20 ×10 ×10 ×5 ×5, then ×5 ×5 ×5, then only ×1", first == [20, 10, 10, 5, 5] and given == [5, 5, 5] + [1] * 27, (first, given))
+LEFT_OUT = {500115, 500118, 500120}  # 家具の製作, 家具加工, リクルート
+check("アルバイト: all 19 come before any comes again, 家具 and リクルート never", len(seen) == 19 and not seen & LEFT_OUT, sorted(seen))
+used = json.load(open(SAVE, encoding="utf-8"))["Ext"]["PartTimeBonusUsed"]
+check("アルバイト: the week's bonuses used: ×20 1, ×10 2, ×5 5", sorted((int(k.split(":")[1]), v) for k, v in used.items()) == [(5, 5), (10, 2), (20, 1)], used)
+
+# the next day: those done but not claimed are gone, their bonuses are not used, five new ones with the same bonuses
+def yesterday(d): fresh(d); d["Quests"] += [{"Id": 500107, "Status": 2, "Bonus": 20, "Conds": [{"Id": 15001071, "Progress": 1, "Status": 2}]}]; d["Ext"].update(PartTimeDay="20000101", PartTimeGiven={"20": 1})
+edit(yesterday); coins = json.load(open(SAVE, encoding="utf-8"))["Items"].get("109", 0)
+p = start()
+try:
+    c = Client(); d = login(c)["PlayerMainDataRsp"].quest_detail
+    pt = [(q.questId, q.bonusTimes, q.status) for q in d.quests if 500100 < q.questId < 500200]
+    check("アルバイト: the next day the one not claimed is ended without its reward, five new ones come",
+          sorted((b for _, b, _ in pt), reverse=True) == [20, 10, 10, 5, 5] and all(st == 1 for *_, st in pt) and json.load(open(SAVE, encoding="utf-8"))["Items"].get("109", 0) == coins, pt)
+    check("アルバイト: ... and its ×20 is still there this week (3)", d.dailyQuestBonusWeekLeft.bonus1Left == 3, d.dailyQuestBonusWeekLeft)
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# 家具 / リクルート of an earlier version: one in progress is replaced (its bonus goes on), a done one can still be claimed
+def left(d):
+    for q, i, st in zip([q for q in part(d) if q["Status"] == 1], (500118, 500120), (1, 2)):
+        q.update(Id=i, Status=st, Conds=[{"Id": 15000001 + (i - 500000) * 10, "Progress": st - 1, "Status": st}])
+edit(left); had = sorted(q["Bonus"] for q in part(json.load(open(SAVE, encoding="utf-8"))))
+p = start()
+try:
+    c = Client(); d = login(c)["PlayerMainDataRsp"].quest_detail
+    pt = {q.questId: (q.bonusTimes, q.status) for q in d.quests if 500100 < q.questId < 500200}
+    check("アルバイト: 家具 in progress is replaced with the same bonuses, リクルート already done stays", 500118 not in pt and pt.get(500120, (0, 0))[1] == 2 and sorted(b for b, _ in pt.values()) == had, (had, pt))
+    r = c.call(P.new("ClaimQuestRewardReq", questId=500120))
+    check("アルバイト: ... and can be claimed", r["ClaimQuestRewardRsp"].status == 1, r["_order"])
+    c.close()
+finally:
+    p.kill(); p.wait()
+
+# a set handed out today by an earlier version (five, two claimed, no counts): filled up to five at login
+def older(d):
+    done(d); d["Ext"].update(PartTimeGiven={})
+    for q in sorted(part(d), key=lambda q: -q["Bonus"])[:2]: q["Status"] = 3
+edit(older)
+p = start()
+try:
+    c = Client(); d = login(c)["PlayerMainDataRsp"].quest_detail
+    pt = sorted((q.bonusTimes for q in d.quests if 500100 < q.questId < 500200 and q.status in (1, 2)), reverse=True)
+    check("アルバイト: a set of an earlier version is filled up to five, the day's bonuses counted", pt == [10, 5, 5, 5, 5], pt)
     c.close()
 finally:
     p.kill(); p.wait()

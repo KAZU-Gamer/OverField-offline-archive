@@ -28,23 +28,38 @@ public static class DropRoll
 
     const int EmptyLastSlotArmor = 28, EmptyLastSlotWeapon = 41; // % (recording)
 
+    static readonly Lazy<Dictionary<int, int>> PlayerMonsterLevels = new(() =>
+        GameData.LoadTable<M.AllLevelDatas>("Level").PlayerLevel.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().MonsterLevel));
+
     static readonly Lazy<Dictionary<int, int>> SceneMinLevels = new(() =>
         GameData.LoadTable<M.AllSceneDatas>("Scene").Scene.Datas.GroupBy(x => x.ID).ToDictionary(g => g.Key, g => g.First().SceneMonsterMinLevel));
 
     /// <summary>
-    /// Monster level the drops follow. Fixed-level dungeons use their MonsterLv. Elsewhere the monsters follow the
-    /// player level, at least the scene's SceneMonsterMinLevel (桜庭 1, 2: 10, 3: 15, 4-6: 20) and at most the world
-    /// level's MonsterLevel (WL1 49 …). Before 2026-12-05 the world-level cap itself was used, so a new account
-    /// (Lv5, WL1) found Lv43-53 equipment (不具合).
+    /// Monster level the drops follow. Fixed-level dungeons use their MonsterLv. In the field, the client's own rule
+    /// (BattleEncounterEntity.CreateMonsterController): min(max(Level.PlayerLevel.MonsterLevel of the player level,
+    /// the scene's SceneMonsterMinLevel), the world level's MonsterLevel via PlayerModel.GetMonsterLevel). PlayerLevel
+    /// MonsterLevel runs ahead of the player level (Lv25 40, Lv30 50, Lv40 75, Lv50 100), so a Lv50 at フィールドLv3
+    /// meets 75 (recording 2026-12-03: drops Lv 70–79). ≤ 0.5.2.2 beta used the player level itself: no drop above 54
+    /// (不具合 2026-12-18). Before 2026-12-05 the world-level cap alone was used (Lv5 found Lv43-53).
     /// </summary>
     public static int PlaceLevel(PlayerSave s)
     {
-        if (s.DungeonId != 0 && Dungeons.Value.TryGetValue((int)s.DungeonId, out var d) && !d.DynamicLevel && d.MonsterLv > 0) return d.MonsterLv;
+        var dungeon = sweeping != 0 ? sweeping : s.DungeonId;
+        if (dungeon != 0 && Dungeons.Value.TryGetValue((int)dungeon, out var d) && !d.DynamicLevel && d.MonsterLv > 0) return d.MonsterLv;
         var row = WorldLevels.Value.FirstOrDefault(w => w.Level == s.WorldLevel);
         var cap = row?.MonsterLevel ?? 39;
         var min = SceneMinLevels.Value.GetValueOrDefault((int)s.SceneId);
-        return Math.Clamp(Math.Max((int)s.Level, min), 1, Math.Max(1, cap));
+        var mine = PlayerMonsterLevels.Value.GetValueOrDefault((int)s.Level, (int)s.Level);
+        return Math.Clamp(Math.Max(mine, min), 1, Math.Max(1, cap));
     }
+
+    /// <summary>
+    /// A sweep (Dungeons.Sweep) is done from the field: its drops follow the swept dungeon's MonsterLv, as a run of it
+    /// would (特訓 220103: 50 -> Lv 44–54). ≤ 0.5.2.2 beta used the field's level there (不具合 2026-12-18).
+    /// </summary>
+    [ThreadStatic] static uint sweeping;
+    public static IDisposable Sweeping(uint dungeon) { var prev = sweeping; sweeping = dungeon; return new Restore(prev); }
+    sealed class Restore(uint prev) : IDisposable { public void Dispose() => sweeping = prev; }
 
     static uint RollLevel(PlayerSave s) => (uint)Math.Clamp(PlaceLevel(s) + Random.Shared.Next(-6, 5), 1, 100);
     static uint P100() => (uint)Random.Shared.Next(0, 101);

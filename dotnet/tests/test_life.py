@@ -92,7 +92,7 @@ try:
 finally:
     stop(p)
 
-# ---------------------------------------------------------------- rod durability and bait (ユーザー指定 2026-12-07)
+# ---------------------------------------------------------------- rod durability and bait (仕様 2026-12-07)
 BAIT = 5021004
 run("grant", str(BAIT), "2")
 def rods(r):
@@ -159,6 +159,85 @@ try:
     req = urllib.request.Request("http://127.0.0.1:18881/pay/openCenter/getPayUrl", data=b"goodsId=1", method="POST")
     body = urllib.request.urlopen(req, timeout=5).read().decode()
     check("getPayUrl: 決済ページを開かない応答（status:true を含まない）", '"status":true' not in body.replace(" ", ""), body)
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- level tasks on the screen (不具合 2026-12-20)
+# The client shows 「帽子サンプルを1回制作(0/5)」 from Quest.completeCount of a quest without ID whose condition is the task
+# (recordings 2026-12-02..04); <= 0.5.2.2 sent no such quest, so every count stayed at 0.
+def task(q): return (q.completeCount, q.status) if q.questId == 0 and len(q.conditions) == 1 else None
+def tasks(qs): return {q.conditions[0].conditionId: task(q) for q in qs if q.questId == 0 and len(q.conditions) == 1 and 100110000 < q.conditions[0].conditionId < 100600000}
+def noticed(r):
+    out = {}
+    for n in r["_all"].get("QuestNotice", []): out.update(tasks(n.quests))
+    return out
+def prof(r): return [(n.lifeProficiency.lifeType, n.lifeProficiency.proficiencyValue) for n in r["_all"].get("LifeProficiencyNotice", [])]
+def achieves(r): return {a.achieveId: a.count for n in r["_all"].get("AchieveNotice", []) for a in n.achieves}
+SPIN, HAT, CLOTH = 5, 5033001, 5032001
+def full_bag(d):
+    d["Items"].update({str(ENERGY): 600, "101": 10**6, "5031001": 900, "5032001": 900, "5032011": 900, "5031006": 900})
+    d["EnergyDay"] = time.strftime("%Y%m%d", time.localtime(time.time() - 5 * 3600)); d["Life"] = {}
+    d["AchieveCounts"] = {"100310101": 0}
+edit_save(full_bag)
+def craft(c, item):
+    for _ in range(40):
+        r = c.call(P.new("SewingReq", Sewing_id=item))
+        if r["SewingRsp"].status != 1: return r
+        if r["SewingRsp"].lifeCommonResult.isSuccess: return r
+    return r
+p = start()
+try:
+    c = Client(); m = login(c).get("PlayerMainDataRsp")
+    ts = tasks(m.quest_detail.quests)
+    check("ログイン: 全生活スキルの Lv1 のミッションがクエストとして届く（0 回・進行中）",
+          {100110101, 100210101, 100310103, 100410101, 100510101} <= set(ts) and all(v == (0, 1) for v in ts.values()) and 100310201 not in ts, ts)
+    r = craft(c, CLOTH)
+    check("素材の加工 1 回: ミッションの回数 1・熟練度 +60 が届く", noticed(r).get(100310101) == (1, 1) and prof(r) == [(SPIN, 60)], (noticed(r), prof(r), r["_order"]))
+    check("熟練度の通知は応答より先、回数の通知は後（記録どおり）",
+          r["_order"].index("LifeProficiencyNotice") < r["_order"].index("SewingRsp") < r["_order"].index("QuestNotice"), r["_order"])
+    check("図鑑の達成の回数も届く", achieves(r).get(150320011) == 1, achieves(r))
+    r = craft(c, HAT)
+    # a sample is 加工 (NewSpinType 1), not 裁縫制作: the recorded account had 5 + 5 samples and 裁縫制作 4/10
+    check("帽子サンプルの制作 1 回: 「帽子サンプル」1 と「素材の加工」2 になる", noticed(r).get(100310101) == (2, 1) and noticed(r).get(100310103) == (1, 1) and 100310102 not in noticed(r) and prof(r) == [(SPIN, 720)], (noticed(r), prof(r)))
+    for _ in range(4): r = craft(c, HAT)
+    check("5 回目で 5/5（完了）", noticed(r).get(100310103) == (5, 3), noticed(r))
+    r = craft(c, HAT)
+    check("上限の後は増えない", 100310103 not in noticed(r) and prof(r) == [(SPIN, 7 * 60 + 5 * 600)], (noticed(r), prof(r)))
+    # a learned skill counts for 「スキルを1回学習する」 (Lv2 of 裁縫) only at that level
+    c.close()
+finally:
+    stop(p)
+edit_save(lambda d: d["Life"]["5"].update(Proficiency=10000))
+p = start()
+try:
+    c = Client(); m = login(c).get("PlayerMainDataRsp")
+    check("ログインし直しても回数が残る", tasks(m.quest_detail.quests).get(100310103) == (5, 3) and tasks(m.quest_detail.quests).get(100310101) == (7, 1), tasks(m.quest_detail.quests))
+    r = c.call(P.new("LifeLeveUpReq", life_type=SPIN)); q = noticed(r)
+    check("レベルアップ: Lv1 のミッションは終了、Lv2 は 0 回から", r["LifeLeveUpRsp"].status == 1 and r["LifeLeveUpRsp"].lifeBaseInfo.level == 2
+          and all(q.get(i, (0, 0))[1] == 3 for i in (100310101, 100310102, 100310103, 100310104)) and all(q.get(i) == (0, 1) for i in (100310201, 100310202, 100310203, 100310204)), (r["_order"], q))
+    r = craft(c, CLOTH)
+    check("Lv2: 加工 1 回で 1/50・熟練度 +60", noticed(r).get(100310201) == (1, 1) and 100310101 not in noticed(r) and prof(r) == [(SPIN, 60)], (noticed(r), prof(r)))
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33100))
+    check("Lv2: スキルの学習 1 回で 1/2・熟練度 +1500（<= 0.5.2.2 は数えなかった）", r["LifeSkillLevelUpRsp"].status == 1 and noticed(r).get(100310204) == (1, 1) and prof(r) == [(SPIN, 1560)], (noticed(r), prof(r)))
+    c.close()
+finally:
+    stop(p)
+# a save of <= 0.5.2.2 at Lv2: the counts of Lv1 were taken over without proficiency, so too few were left for the level
+def old_save(d):
+    d["Life"]["5"].update(Level=2, Proficiency=360, TaskDone={"100310201": 50, "100310202": 10, "100310203": 0, "100310204": 0})
+    d["Life"]["2"] = {"Level": 4, "Proficiency": 0, "Skills": {}, "TaskDone": {}, "Rewarded": []}
+    d["Items"][str(ENERGY)] = 600
+edit_save(old_save)
+p = start()
+try:
+    c = Client(); m = login(c).get("PlayerMainDataRsp"); ts = tasks(m.quest_detail.quests)
+    check("以前のセーブ（Lv2 以降で回数だけ埋まったもの）を熟練度に合わせて直す", ts.get(100310201) == (6, 1) and ts.get(100310202) == (0, 1), (ts.get(100310201), ts.get(100310202)))
+    inst = next((w["Instance"] for w in save()["Weapons"] if w["WeaponId"] == ROD), 0)
+    f = c.call(P.new("FishingReq", fishing_rod_id=inst, fishing_pond_id=1)).get("FishingRsp")
+    got = listen(c, f.fishingEventResult.costTime + 2); q = noticed(got)
+    check("釣り Lv4: 「昼間に釣りを1回する」が昼だけ 1 になる", q.get(100210402, (0, 1)) in ((0, 1), (1, 1)) and "FishingResultNotice" in got["_order"], (q, got["_order"]))
+    check("釣りの結果でも回数の通知が届く", bool(q) == bool(prof(got)), (q, prof(got)))
+    c.close()
 finally:
     stop(p)
 

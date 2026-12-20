@@ -231,7 +231,11 @@ public static class World
         if (req.Rot != null) rsp.DungeonData.Rot = req.Rot;
         rsp.UpdateItem.AddRange(paid);
         rsp.TreasureBoxes.AddRange(Field.DungeonBoxList(s, req.DungeonId));
-        if (GatherFields.Is(req.DungeonId)) for (uint t = 0; t <= 5; t++) rsp.GatherLimits.Add(new GatherLimit { GatherType = t }); // group 0
+        if (GatherFields.Is(req.DungeonId))
+        {
+            rsp.CurrentGatherGroupId = GatherFields.Group(s);
+            for (uint t = 0; t <= 5; t++) rsp.GatherLimits.Add(new GatherLimit { GatherType = t, GatherLimitNum = s.Ext.FieldGathers.GetValueOrDefault(t) });
+        }
         Log.Info($"ダンジョン {req.DungeonId} に入場");
         return new() { rsp };
     }
@@ -333,7 +337,7 @@ public static class World
         Life.DailyRefill(s); // energy (11) is tracked since 2.11: a new account starts with the daily 600
         if (needs.TryGetValue(Energy, out var en) && s.Items.GetValueOrDefault(Energy) < en) return new() { Rsp(StatusCode.EnergyNotEnough) };
         if (needs.Any(n => Account.Payable(s, n.Key) < n.Value)) return new() { Rsp(StatusCode.ItemNotEnough) };
-        // 料理スキル（ユーザー指定 2026-12-07）: 料理の達人＝成功率、加工の達人＝食材（ページ 1）の成功率、焚き火の達人＝バーベキュー台（道具 2）の
+        // 料理スキル（仕様 2026-12-07）: 料理の達人＝成功率、加工の達人＝食材（ページ 1）の成功率、焚き火の達人＝バーベキュー台（道具 2）の
         // 成功率、節約家＝材料を使わない確率、幸運児＝もう 1 つできる確率。食いしん坊（効果時間）はクライアントが付けるバフなので扱わない
         float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, 1, e).P1;
         var rsp = Rsp(StatusCode.Ok);
@@ -361,6 +365,8 @@ public static class World
             quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum, 0));
             quests.AddRange(Account.Progress(s, EAchieveCondition.CookingNum01, (uint)food.GetItemID, requireParam: true));
             quests.AddRange(Account.Progress(s, EAchieveCondition.CookingSuccessNum0, 0));
+            // 「まな板 / グリル / 鍋で料理を1回作る」 (Param = the tool)
+            if (food.NewCookToolType > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.UseTypeCookingNum01, (uint)food.NewCookToolType));
         }
         else quests.AddRange(Account.Progress(s, EAchieveCondition.CookingFailNum0, 0));
         if (used > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)used));
@@ -424,7 +430,9 @@ public static class World
     static List<uint> MiracleScenes()
     {
         var rnd = new Random(int.Parse(Extras.Today));
-        return new uint[] { 1, 2, 3, 4, 5 }.OrderBy(_ => rnd.Next()).Take(2).OrderBy(x => x).ToList();
+        // not 4 (ベハイム・逆): Scene.NewSceneUnlockType UnlockQuest Para1 9001 / ShowPara1 999, the unreleased mark, and
+        // never in the live lists. 0.5.2.2 beta drew it too, so some days only one field could be reached (不具合 2026-12-18).
+        return new uint[] { 1, 2, 3, 5 }.OrderBy(_ => rnd.Next()).Take(2).OrderBy(x => x).ToList();
     }
 
     static List<uint> MiracleMoons(uint scene)
@@ -506,18 +514,25 @@ public static class World
     /// 102 ×1 — so コイン and にゃんコイン in about these ranges, 無償晶石 one time in three.
     /// ≤ 0.5.2: 1000 コイン, the reference server's placeholder, and no にゃんコイン (不具合 2026-12-16).
     /// </summary>
-    public static List<IMessage> SupplyBoxInfo(PlayerSave s) => new() { new SupplyBoxInfoRsp { Status = StatusCode.Ok, NextRewardTime = s.SupplyBoxNext } };
+    public static List<IMessage> SupplyBoxInfo(PlayerSave s) => new() { new SupplyBoxInfoRsp { Status = StatusCode.Ok, NextRewardTime = SupplySent(s) } };
+
+    /// <summary>
+    /// The time is kept in real seconds and sent on the game's clock (+ the clock offset, as Intervals): the client compares it
+    /// with its own clock. 0.5.2.1 sent real seconds, so with a shifted clock (another day, a night channel) the box either
+    /// never came or came early and was refused (不具合 2026-12-17).
+    /// </summary>
+    static long SupplySent(PlayerSave s) => s.SupplyBoxNext == 0 ? 0 : s.SupplyBoxNext + Commerce.OffsetSeconds(s);
 
     public static List<IMessage> SupplyBoxReward(PlayerSave s)
     {
         var now = Commerce.RealNowMs / 1000;
-        if (now < s.SupplyBoxNext) return new() { new SupplyBoxRewardRsp { Status = StatusCode.Fail, NextRewardTime = s.SupplyBoxNext } };
+        if (now < s.SupplyBoxNext) return new() { new SupplyBoxRewardRsp { Status = StatusCode.Fail, NextRewardTime = SupplySent(s) } };
         var g = new Field.Grants();
         Field.Give(s, 101, Random.Shared.Next(130, 221), g);
         if (Random.Shared.Next(3) == 0) Field.Give(s, 102, 1, g);
         Field.Give(s, 109, Random.Shared.Next(140, 501), g);
         s.SupplyBoxNext = now + Random.Shared.Next(10, 31) * 60;
-        var rsp = new SupplyBoxRewardRsp { Status = StatusCode.Ok, NextRewardTime = s.SupplyBoxNext };
+        var rsp = new SupplyBoxRewardRsp { Status = StatusCode.Ok, NextRewardTime = SupplySent(s) };
         rsp.Items.AddRange(g.Shown);
         return Field.WithPack(rsp, g, s);
     }

@@ -75,7 +75,7 @@ public static class WishQuests
         return true;
     }
 
-    /// <summary>PlayerMainDataRsp.dailyTask: the slots and today's exchanges.</summary>
+    /// <summary>PlayerMainDataRsp.dailyTask: the slots, today's conversions and the 祈願石 waiting.</summary>
     public static PlayerDailyTask Pb(PlayerSave s)
     {
         var (done, left) = Extras.DailyExchangeState(s);
@@ -84,13 +84,22 @@ public static class WishQuests
         return d;
     }
 
-    /// <summary>Online over 05:00: the new set (DailyTaskUpdateNotice; the quests themselves go out as a QuestNotice by Flush).</summary>
+    /// <summary>
+    /// Online over 05:00: the new set (DailyTaskUpdateNotice; the quests themselves go out as a QuestNotice by Flush). Also
+    /// when the shards reached the cost of a 祈願石 (Extras.ConvertShards): the same notice, then the shards left.
+    /// </summary>
     public static IEnumerable<IMessage> Changes(PlayerSave s)
     {
-        if (!Refresh(s)) yield break;
+        var fresh = Refresh(s);
+        var converted = Extras.ConvertShards(s);
+        if (!fresh && !converted) yield break;
         var (done, left) = Extras.DailyExchangeState(s);
         var n = new DailyTaskUpdateNotice { Status = StatusCode.Ok, TodayConverted = done, ExchangeTimesLeft = left };
         foreach (var (k, v) in s.Ext.WishTasks) n.Tasks[k] = v;
         yield return n;
+        if (!converted) yield break;
+        var pack = new PackNotice { Status = StatusCode.Ok };
+        pack.Items.Add(Account.BaseDetail(WishShards.Shard, s.Items.GetValueOrDefault(WishShards.Shard)));
+        yield return pack;
     }
 }

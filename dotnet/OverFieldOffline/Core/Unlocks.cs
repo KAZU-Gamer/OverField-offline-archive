@@ -20,6 +20,16 @@ public static class Unlocks
     /// never showed on an offline account). Which trees are shown still follows the server clock (Bless.SetPeriod).
     /// </summary>
     public const uint BlessingTree = 100000045;
+
+    /// <summary>
+    /// Functions in no reward pool that the live accounts have (recordings 2026-12-02/03, Lv50): 祈願の樹 and
+    /// 100000043 ゲームセンター, 100000044 フォトウォール, 100000046 デイリークエスト, 100000047 広場コーデ保存,
+    /// 100000048 連合演算. When the live server gave them was not recorded; here at the end of the tutorial
+    /// (仕様 2026-12-17), older saves past it at login. ≤ 0.5.2.1 gave only 祈願の樹: without 100000046 the
+    /// client skips the moon data (SceneCollectionsSystem.GetSceneMoonData checks IsUnlockFunction(DailyTask)), so no
+    /// 祈願奇跡 showed (不具合 2026-12-17).
+    /// </summary>
+    public static readonly uint[] AfterTutorial = { BlessingTree, 100000043, 100000044, 100000046, 100000047, 100000048 };
     /// <summary>The earliest QuestUnlock of Story.ExtraChapter (spin-offs 1001 and 1001/4 need 101097; 2001/3001 need 101132).</summary>
     public const uint ExtraChapterGate = 101097;
 
@@ -88,7 +98,7 @@ public static class Unlocks
     public static List<uint> CatchUp(PlayerSave s)
     {
         var want = new List<uint>();
-        if (s.TutorialDone) want.Add(BlessingTree);
+        if (s.TutorialDone) want.AddRange(AfterTutorial);
         foreach (var q in s.Quests)
         {
             if (!Done(q)) continue;

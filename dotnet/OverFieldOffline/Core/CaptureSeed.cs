@@ -80,7 +80,7 @@ public static class CaptureSeed
         if (md.PlayerId != 0) s.UserId = (uint)md.PlayerId;
         if (md.PlayerLabel != 0) s.PlayerLabel = md.PlayerLabel; // the UID shown in game (differs from playerId)
         if (!string.IsNullOrEmpty(md.PlayerName) && string.IsNullOrEmpty(s.Name)) s.Name = md.PlayerName;
-        s.Level = Math.Max(1, md.Level); s.Exp = md.Exp; s.WorldLevel = Math.Max(1, md.WorldLevel);
+        s.Level = Math.Max(1, md.Level); s.Exp = md.Exp; s.WorldLevel = md.WorldLevel;
         if (md.SceneId != 0) { s.SceneId = md.SceneId; s.ChannelId = Math.Max(1, md.ChannelId); }
         s.TutorialDone = true; // a recorded account has played the tutorial
         if (md.CreateTime != 0) s.CreateTime = md.CreateTime;
@@ -205,6 +205,7 @@ public static class CaptureSeed
         foreach (var ch in md.QuestDetail?.Chapters ?? new Google.Protobuf.Collections.RepeatedField<Chapter>())
             foreach (var id in ch.RewardedStoryIds) s.RewardedStories.Add(id);
         foreach (var r in All<GetLifeInfoRsp>("GetLifeInfoRsp")) Achievements.SeedLife(s, r);
+        Achievements.SeedTasks(s, md.QuestDetail?.Quests ?? new Google.Protobuf.Collections.RepeatedField<Quest>());
         foreach (var r in All<ShopInfoRsp>("ShopInfoRsp")) Commerce.SeedShop(s, r);
         foreach (var r in All<GetAchieveOneGroupRsp>("GetAchieveOneGroupRsp")) Achievements.SeedGroup(s, r);
         if (Rsp<GetAchieveGroupListRsp>("GetAchieveGroupListRsp") is { } gl) foreach (var g in gl.RewardedGroupIdLst) s.RewardedAchieveGroups.Add(g);
@@ -419,7 +420,7 @@ public static class CaptureSeed
         foreach (var (t, ol) in old.Life)
         {
             if (!fresh.Life.TryGetValue(t, out var fl)) { fresh.Life[t] = ol; continue; }
-            if (ol.Level > fl.Level || (ol.Level == fl.Level && ol.Proficiency > fl.Proficiency)) { fl.Level = ol.Level; fl.Proficiency = ol.Proficiency; fl.TaskDone = ol.TaskDone; }
+            if (ol.Level > fl.Level || (ol.Level == fl.Level && ol.Proficiency > fl.Proficiency)) { fl.Level = ol.Level; fl.Proficiency = ol.Proficiency; fl.TaskDone = ol.TaskDone; fl.TaskPart = ol.TaskPart; }
             foreach (var (k, v) in ol.Skills) if (!fl.Skills.TryGetValue(k, out var fv) || fv.Lv < v.Lv) fl.Skills[k] = v;
             fl.Rewarded.UnionWith(ol.Rewarded);
         }

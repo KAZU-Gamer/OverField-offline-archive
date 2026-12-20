@@ -54,7 +54,7 @@ public static class Life
 
     static uint BuyNum(PlayerSave s) => s.EnergyBuyDay == Today ? s.EnergyBuyNum : 0;
 
-    /// <summary>PlayerEnergyInfoRsp.energyItem: the official answer tags item 11 EBagItemTag_Energy (report C3).</summary>
+    /// <summary>PlayerEnergyInfoRsp.energyItem: the official answer tags item 11 EBagItemTag_Energy.</summary>
     static ItemDetail EnergyDetail(PlayerSave s)
     {
         var d = Account.BaseDetail(Energy, s.Items.GetValueOrDefault(Energy));
@@ -124,7 +124,7 @@ public static class Life
         DailyRefill(s);
         var level = FishingLevel(s);
         var (costItem, cost) = CastCost(level);
-        // 釣り竿（公式は weaponId、テストは instance）: 耐久 0 で自動釣りが終わったあと、もう一度始めると最大に戻る（ユーザー指定 2026-12-07）
+        // 釣り竿（公式は weaponId、テストは instance）: 耐久 0 で自動釣りが終わったあと、もう一度始めると最大に戻る（仕様 2026-12-07）
         var rod = FindRod(s, req.FishingRodId);
         var pre = new List<IMessage>();
         if (rod != null && RodDurability(rod) == 0)
@@ -146,7 +146,7 @@ public static class Life
             return new() { new FishingRsp { Status = costItem == Energy ? StatusCode.EnergyNotEnough : StatusCode.ItemNotEnough } };
         }
         var rnd = Random.Shared;
-        // 釣りスキル（ユーザー指定 2026-12-07）: 釣りの達人＝待ち時間の短縮、リコ＝掛かる確率、モリー＝もう 1 匹、小型・中型・大型魚の達人＝その大きさの魚が出やすい
+        // 釣りスキル（仕様 2026-12-07）: 釣りの達人＝待ち時間の短縮、リコ＝掛かる確率、モリー＝もう 1 匹、小型・中型・大型魚の達人＝その大きさの魚が出やすい
         float Sk(ELifeSpellEffectType e) => Achievements.SkillEffect(s, (int)LifeType.Fishing, e).P1;
         var waitSec = fixedWait ?? (int)Math.Max(3, Math.Round(rnd.Next(3, 21) * (1 - Math.Min(0.9f, Sk(ELifeSpellEffectType.ReduceFishingTime)))));
         var result = new FishingEventResult { CostTime = (uint)waitSec };
@@ -178,7 +178,7 @@ public static class Life
                 result.FishInfos.Add(new FishData { ID = (uint)fish.ID, Length = (float)Math.Round(min + rnd.NextDouble() * (max - min), 1) });
             }
         }
-        // 竿の耐久: 釣れたら 1、「耐久-5」のイベント（NewFishEventType 0, Param1 -5）ごとに 5（ユーザー指定 2026-12-07）。
+        // 竿の耐久: 釣れたら 1、「耐久-5」のイベント（NewFishEventType 0, Param1 -5）ごとに 5（仕様 2026-12-07）。
         // costEndurance は公式でもエネルギーとは別の値（記録 2026-12-03: 30 / 10、エネルギーは 1 ずつ）なので、竿の消費を入れる
         uint wear = fish != null ? 1u : 0u;
         foreach (var ev in result.FishingEventList)
@@ -266,7 +266,8 @@ public static class Life
         if (costItem == Energy) quests.AddRange(Account.Progress(s, EAchieveCondition.UseEnergy, 0, (uint)cost));
         var notice = new FishingResultNotice { Status = StatusCode.Ok };
         notice.Items.AddRange(spent);
-        var before = s.Life.GetValueOrDefault((int)LifeType.Fishing)?.Proficiency ?? 0;
+        // 「昼間に / 夜に釣りを1回する」 (Param 1 / 2, game time): also without a catch
+        quests.AddRange(Account.Progress(s, EAchieveCondition.FishingWhereTimesNum12, GardenEnv.IsDay(s) ? 1u : 2u));
         if (fish != null)
         {
             Field.Give(s, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), count, g);
@@ -275,6 +276,8 @@ public static class Life
             // 釣り依頼 401401..401464: 「〇〇を N 匹釣る」 (FishingSpecialTimesNum12, Param = the fish item). ≤ 0.5.2 never
             // counted it, so none of the 64 requests could be finished (不具合 2026-12-14)
             quests.AddRange(Account.Progress(s, EAchieveCondition.FishingSpecialTimesNum12, (uint)(fish.ItemID != 0 ? fish.ItemID : fish.ID), (uint)count, requireParam: true));
+            // 「小型 / 中型の魚を1回釣る」 (Param = the size)
+            if (fish.NewSizeType > 0) quests.AddRange(Account.Progress(s, EAchieveCondition.FishingSizeTypeTimesNum12, (uint)fish.NewSizeType));
             Log.Info($"釣り結果: {GameData.ItemName(fish.ItemID != 0 ? fish.ItemID : fish.ID)}");
         }
         else
@@ -282,10 +285,6 @@ public static class Life
             quests.AddRange(Account.Progress(s, EAchieveCondition.FishingFail1, 0));
             Log.Info("釣り結果: 何も釣れなかった");
         }
-        var o = Field.WithPack(notice, g, s, quests);
-        var life = s.Life.GetValueOrDefault((int)LifeType.Fishing);
-        if (life != null && life.Proficiency != before)
-            o.Add(new LifeProficiencyNotice { Status = StatusCode.Ok, LifeProficiency = new LifeProficiency { LifeType = LifeType.Fishing, ProficiencyValue = life.Proficiency } });
-        return o;
+        return Field.WithPack(notice, g, s, quests); // the proficiency and the task counts follow in Handlers.Flush
     }
 }

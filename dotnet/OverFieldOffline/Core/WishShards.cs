@@ -44,7 +44,9 @@ public static class WishShards
     /// <summary>Called by Account.Progress for every counted action.</summary>
     public static void OnEvent(PlayerSave s, EAchieveCondition type, uint amount)
     {
-        if (amount == 0) return;
+        // not in the tutorial: the reward notice opens the client's wish guide over it. 0.5.2.1 paid there too, e.g. for
+        // the first battles and chests before the exit windmill (不具合 2026-12-17). Same rule as WishQuests.
+        if (amount == 0 || !s.TutorialDone) return;
         foreach (var (cond, t, count) in Rows.Value)
         {
             if (t != type) continue;

@@ -99,6 +99,7 @@ try:
     check("finishing again: no second box", not r["FlagBattleStateUpdateRsp"].HasField("dynamicTreasureBoxBaseInfo"))
     r = c.call(P.new("TreasureBoxOpenReq", boxType=1, treasureBoxIndex=box, loc_type=0))
     check("the mission box opens with contents", r["TreasureBoxOpenRsp"].status == 1 and len(r["TreasureBoxOpenRsp"].items) > 0)
+    mission_coins = sum(x.mainItem.baseItem.num for x in r["TreasureBoxOpenRsp"].items if x.mainItem.itemId == 101)
 
     # ---------------- scenic spot (quest 100074: FinishMission 1002 = Scenic 1002)
     c.call(P.new("AcceptQuestReq", questId=100074))
@@ -366,8 +367,8 @@ try:
     r = login(c)
     sv = save()
     items_before, items_after = before["Items"], sv["Items"]
-    # box 3001 (無償晶石 50, コイン 300) unopened + the mission box opened but not picked up (コイン 100)
-    check("relogin: what was left in present boxes is in the bag (無償晶石 +50, コイン +400)", items_after.get("102", 0) - items_before.get("102", 0) == 50 and items_after.get("101", 0) - items_before.get("101", 0) == 400, (items_before.get("102"), items_after.get("102"), items_before.get("101"), items_after.get("101")))
+    # box 3001 (無償晶石 50, コイン 300) unopened + the mission box opened but not picked up (its coins: by フィールドLv)
+    check("relogin: what was left in present boxes is in the bag (無償晶石 +50, コイン 300 + the mission box's)", items_after.get("102", 0) - items_before.get("102", 0) == 50 and items_after.get("101", 0) - items_before.get("101", 0) == 300 + mission_coins, (items_before.get("102"), items_after.get("102"), items_before.get("101"), items_after.get("101")))
     check("... and no present box is left in the save", not any(k.startswith("dyn:") for k in sv["Field"]["Boxes"]))
     sd = r["SceneDataNotice"].data
     # missions are listed for the field they belong to (不具合 2026-12-14: every field's missions made the counts 18/6)

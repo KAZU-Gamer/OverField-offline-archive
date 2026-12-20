@@ -230,7 +230,7 @@ public static class Dungeons
         bool training = Field.PaidChest(req.DungeonId) != null;
         for (int i = 0; i < mult; i++)
         {
-            if (training) items.AddRange(DropRoll.Apply(s, Field.TrainingContents(s, c.ShowRewardID)));
+            if (training) using (DropRoll.Sweeping(req.DungeonId)) items.AddRange(DropRoll.Apply(s, Field.TrainingContents(s, c.ShowRewardID)));
             else foreach (var (id, n) in Field.Roll(s, c.ShowRewardID != 0 ? c.ShowRewardID : c.RewardID)) items.Add(new ItemCount { Id = id, Num = n });
         }
         if (items.Count == 0)

@@ -339,7 +339,12 @@ public static class Handlers
         }
         if (sv.PendingNotices.Count > 0)
         {
-            foreach (var n in sv.PendingNotices) o.Add(OutMsg.Of(n));
+            // 祈りの欠片 (MoonQuestGamePlayRewardNotice) goes first, before the response and the PackNotice that adds the
+            // shards, as the live server sends it (recording 2026-12-03: notice, CookingFoodRsp, PackNotice). The client
+            // plays the gain from the count it still has; after the PackNotice there was nothing to show (不具合 2026-12-17).
+            int first = 0;
+            foreach (var n in sv.PendingNotices.OfType<MoonQuestGamePlayRewardNotice>()) o.Insert(first++, OutMsg.Of(n));
+            foreach (var n in sv.PendingNotices.Where(n => n is not MoonQuestGamePlayRewardNotice)) o.Add(OutMsg.Of(n));
             sv.PendingNotices.Clear();
         }
         if (sv.LevelDirty)
@@ -362,9 +367,12 @@ public static class Handlers
             sv.PendingFlagRemove.Clear();
         }
         World.SyncExploration(sv);
+        var (lifeFirst, lifeLast) = Achievements.LifeNotices(sv); // 生活スキル: 熟練度・図鑑の達成・レベルのミッションの回数
+        o.InsertRange(0, lifeFirst.Select(OutMsg.Of));
+        o.AddRange(lifeLast.Select(OutMsg.Of));
         if (Laplace.Changes(sv) is { } badge) o.Add(OutMsg.Of(badge));
-        foreach (var m in WishQuests.Changes(sv)) o.Add(OutMsg.Of(m)); // 祈願クエスト: 05:00 を越えたら新しい 4 つ
-        PartTime.Refresh(sv); // アルバイト: 05:00 を越えたら・解放されたら新しい 5 つ（QuestNotice は下の PendingQuests で送る）
+        foreach (var m in WishQuests.Changes(sv)) o.Add(OutMsg.Of(m)); // 祈願クエスト: 05:00 を越えたら新しい 4 つ・祈願石への変換
+        if (PartTime.Changes(sv) is { } jobs) o.Add(OutMsg.Of(jobs)); // アルバイト: 受け取ったら次の 1 つ、05:00 を越えたら・解放されたら新しい 5 つ
         if (Config != null) foreach (var m in BattlePass.Changes(Config, sv)) o.Add(OutMsg.Of(m)); // 通行証のミッション
         if (sv.PendingQuests.Count > 0)
         {
@@ -487,6 +495,7 @@ public static class Handlers
         if (!s.Store.ReplayOnly)
         {
             Account.EnsureInitialized(sv);
+            FieldTravel.RecoverOnLogin(sv);
             sv.ChannelId = Garden.ResolveChannel(s.Cfg, sv, sv.SceneId, sv.ChannelId);
             Garden.ApplyChannelClock(s.Cfg, sv);
         }
@@ -543,6 +552,8 @@ public static class Handlers
             Safe(() => Field.FixAreaScenes(sv)); // 桜庭・夜 landmarks saved under scene 6 (≤ 0.5.2)
             Safe(() => Commerce.MigrateShopAddItems(sv, new List<ItemDetail>())); // ショップ購入品の付属品（≤ 0.5.2 は付かなかった）
             sv.Items.Remove(0); // ≤ 0.5.2 put an item 0 in the bag for a character MASTER purchase
+            Safe(() => Extras.FixWorldLevel(sv));
+            Safe(() => Extras.CatchUpCharBp(sv)); // MASTER bought with ≤ 0.5.2 but left locked
             Safe(() => Equipment.CatchUpInscriptions(sv)); // 以前の版で重複入手したチップのレベル (≤ 0.5.2 は Lv1 のまま)
             Safe(() => Extras.GrantChallengeQuests(sv)); // 究極チャレンジのクエスト（saves at the level before the quests existed）
             Safe(() => Account.GrantDefaultOrnaments(sv)); // スタミナの回復、パックのログイン日数 (2.31)
@@ -550,7 +561,9 @@ public static class Handlers
             Safe(() => Commerce.MigrateGachaDuplicates(sv, s.Store.HasCapture ? CaptureSeed.RecordedOwned(s.Store.Replay) : new HashSet<uint>())); // v0.4.9 以前の募集の補填 (2.32)
             BattlePass.OnLogin(sv); // 通行証: the client takes the pass of the clock given at login; missions count there only
             if (WishQuests.Refresh(sv)) sv.PendingQuests.RemoveWhere(WishQuests.IsWish); // 祈願クエスト（日課）: the main data below carries them
+            Extras.ConvertShards(sv); // 祈りの欠片 saved up with ≤ 0.5.2.2 beta3
             if (PartTime.Refresh(sv)) sv.PendingQuests.RemoveWhere(PartTime.IsPartTime); // アルバイト: the main data below carries them
+            Safe(() => Achievements.RepairLife(sv)); // 生活スキルのミッションの回数（≤ 0.5.2.2）
             s.Store.Persist();
             sv.PendingFlagAdd.Clear(); sv.PendingFlagRemove.Clear(); // the scene data below carries the current flags
             rsp.PlayerId = sv.UserId;
@@ -577,6 +590,7 @@ public static class Handlers
             rsp.QuestDetail = new QuestDetail { RandomQuestBonusLeft = new RandomQuestBonus(), DailyQuestBonusWeekLeft = PartTime.BonusLeft(sv), DailyQuestBonusDayLeft = PartTime.BonusLeft(sv) };
             foreach (var q in sv.Quests) rsp.QuestDetail.Quests.Add(Account.QuestPb(q));
             rsp.QuestDetail.Quests.AddRange(BattlePass.Quests(sv)); // 通行証のミッション（quest ID なし・activityId 付き）
+            rsp.QuestDetail.Quests.AddRange(Achievements.TaskQuests(sv)); // 生活スキルのミッション（quest ID なし、回数は completeCount）
             rsp.QuestDetail.Chapters.AddRange(Growth.Chapters(sv)); // story rewards already received
             rsp.PlayerBuffs.Add(Extras.LifeBuffs(sv)); // 料理のバフ（残り時間のあるもの）
             rsp.PlayerBuffs.Add(Extras.GlobalBuffs(sv)); // 女装の魂・薔薇の心など（残り時間のあるもの）
@@ -696,6 +710,7 @@ public static class Handlers
             o.AddRange(Followups(s, "ChangeSceneChannelReq", "ChangeSceneChannelRsp"));
             return o;
         }
+        FieldTravel.ApplyPending(sv, req);
         var prevScene = sv.SceneId;
         var scene = req.SceneId != 0 ? req.SceneId : sv.SceneId;
         var requested = req.ChannelLabel != 0 ? req.ChannelLabel : req.TargetPlayerLabel;
@@ -711,26 +726,27 @@ public static class Handlers
         sv.ChannelId = channel;
         if (scene != prevScene)
         {
+            FieldMapPosition.Reset(sv);
             var pos = Account.FromPb(req.Pos);
             if (pos != null && (pos.X != 0 || pos.Y != 0 || pos.Z != 0)) { sv.Pos = pos; sv.Rot = Account.FromPb(req.Rot); }
             else Account.SetBorn(sv, scene);
         }
-        var changed = Account.Progress(sv, EAchieveCondition.GoSomeScene, scene);
+        bool transit = FieldTravel.InTransit(sv);
+        var changed = transit ? new List<QuestSave>() : Account.Progress(sv, EAchieveCondition.GoSomeScene, scene);
         if (switched) // another channel of the same field; ≤ 0.5.2 not counted (不具合 2026-12-16)
         {
             changed.AddRange(Account.Progress(sv, EAchieveCondition.ChangeChannelNum, 0));
             changed.AddRange(Account.ProgressCondition(sv, WishQuests.ChannelCondition));
         }
-        var passUnlock = BattlePass.EnsureUnlocked(sv);
-        bool clock = Garden.ApplyChannelClock(s.Cfg, sv);
+        var passUnlock = transit ? null : BattlePass.EnsureUnlocked(sv);
+        bool clock = !transit && Garden.ApplyChannelClock(s.Cfg, sv);
         s.Store.Persist();
         var outList = new List<OutMsg>();
         if (clock) outList.Add(ClockUpdate(sv)); // must arrive before the scene loads its stage
         // back in ガーデン・ロータ the 探索バッグ is emptied into the bag (recording: PackNotice isClearTempPack right after the request)
-        if (Garden.IsHome(scene) && Laplace.ClearNotice(sv) is { } clear) outList.Add(OutMsg.Of(clear));
+        if (!transit && Garden.IsHome(scene) && Laplace.ClearNotice(sv) is { } clear) outList.Add(OutMsg.Of(clear));
         // サブクエスト: offered on entering a field, before the answer (recording 2026-12-03: FlagUnlockAddNotice, QuestNotice, Rsp)
-        var side = SideQuests.Offer(sv, scene);
-        if (side.Quests.Count > 0)
+        if (!transit && SideQuests.Offer(sv, scene) is { Quests.Count: > 0 } side)
         {
             if (side.Flags.Count > 0) { var fn = new FlagUnlockAddNotice { Status = StatusCode.Ok }; fn.FlagIds.AddRange(side.Flags); outList.Add(OutMsg.Of(fn)); }
             outList.Add(QuestNotice(side.Quests));
@@ -751,14 +767,18 @@ public static class Handlers
     static List<OutMsg>? SceneRecord(GateSession s, Packet p, IMessage r)
     {
         var ch = ((PlayerSceneRecordReq)r).Data?.CharRecorderDataLst.LastOrDefault();
+        OutMsg? travel = null;
         // inside a dungeon the coordinates belong to the dungeon scene: keep the field position
-        if (ch?.Pos != null && (ch.Pos.X != 0 || ch.Pos.Z != 0) && s.Save.DungeonId == 0)
+        if (ch?.Pos != null && (ch.Pos.X != 0 || ch.Pos.Z != 0) && s.Save.DungeonId == 0
+            && FieldTravel.Observe(s.Save, Account.FromPb(ch.Pos)!, out travel))
         {
             s.Save.Pos = Account.FromPb(ch.Pos);
+            FieldMapPosition.Record(s.Save);
             if (ch.Rot != null) s.Save.Rot = Account.FromPb(ch.Rot);
             s.MarkDirty();
         }
         var o = Out(new PlayerSceneRecordRsp { Status = StatusCode.Ok });
+        if (travel != null) o.Add(travel.Value);
         // the weather of ガーデン・ロータ turned (same schedule as the forecast): push it
         if (Garden.IsHome(s.Save.SceneId) && GardenEnv.Changed(s.Save, ref s.LastWeather) is { } w) o.Add(OutMsg.Of(w));
         return o;
@@ -793,7 +813,7 @@ public static class Handlers
         {
             var got = new List<ItemDetail>();
             Account.GrantRewardPool(sv, Account.TutorialRewardPool, got);
-            var unlock = Account.TutorialUnlockFunctions.Append(Unlocks.BlessingTree).Where(x => !sv.UnlockFunctions.Contains(x)).ToList();
+            var unlock = Account.TutorialUnlockFunctions.Concat(Unlocks.AfterTutorial).Where(x => !sv.UnlockFunctions.Contains(x)).ToList();
             sv.UnlockFunctions.AddRange(unlock);
             foreach (var x in unlock) { sv.Items[x] = 1; got.Add(Account.BaseDetail(x, 1)); } // function items are bag items too
             if (got.Count > 0) { var pack = new PackNotice { Status = StatusCode.Ok }; pack.Items.AddRange(got); outList.Add(OutMsg.Of(pack)); }

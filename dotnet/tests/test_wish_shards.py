@@ -65,6 +65,17 @@ def big(c):  # a 祈願奇跡 of today: the first moon of the first field marked
     return big.id
 
 run("status")
+# ---------------- in the tutorial nothing: the notice would open the wish guide before the tutorial ends
+sv = save(); sv["TutorialDone"] = False; write(sv)
+p = start()
+try:
+    c = Client(); login(c)
+    r = c.call(P.new("GatherReq", gatherItem={"Index": 7, "Reward": 200000101, "isLucky": False}), wait=1.5)
+    check("tutorial: a gather gives no shards and no MoonQuestGamePlayRewardNotice", "MoonQuestGamePlayRewardNotice" not in r["_all"] and pack124(r) == 0, r["_order"])
+    c.close()
+finally:
+    p.terminate(); p.wait()
+sv = save(); sv["TutorialDone"] = True; write(sv)  # the rest is past the tutorial
 p = start()
 try:
     c = Client(); login(c)
@@ -74,6 +85,8 @@ try:
     check("gather -> MoonQuestGamePlayRewardNotice with 祈りの欠片 ×5", len(mq) == 1 and mq[0].rewards[0].mainItem.itemId == 124 and mq[0].rewards[0].mainItem.baseItem.num == 5, (mq, r["_order"]))
     check("... its id is 1100 + the MoonQuest row (20010006..11 = gather tools -> 1105..1110)", len(mq) == 1 and 1105 <= mq[0].id <= 1110, mq[0].id if mq else None)
     check("... and the bag gets them (PackNotice 124)", pack124(r) > 0, r["_order"])
+    od = r["_order"]
+    check("... the notice comes first, then GatherRsp and the PackNotice, as live (0.5.2.1: last, no gain shown)", od.index("MoonQuestGamePlayRewardNotice") < od.index("GatherRsp") < len(od) - 1 - od[::-1].index("PackNotice"), od)
     # ---------------- 祈願奇跡 (tutorial page 2): once a day
     r = c.call(P.new("EmotionMoonInteractReq", emotionMoonId=big(c)))
     check("祈願奇跡: interacted, shards given", r["EmotionMoonInteractRsp"].status == 1 and pack124(r) > 0, r["_order"])
@@ -101,6 +114,26 @@ try:
     check("... moon 11001001 can be collected again", r["CollectMoonRsp"].status == 1 and pack124(r) + sum(x.mainItem.baseItem.num for x in r["CollectMoonRsp"].rewards) >= 5, r["_order"])
     r = c.call(P.new("EmotionMoonInteractReq", emotionMoonId=big(c)))
     check("... and the 祈願奇跡 gives shards again", pack124(r) > 0, r["_order"])
+    c.close()
+finally:
+    p.terminate(); p.wait()
+
+# ---------------- 祈願石: converted by the server when the shards reach the cost, received with the moon button
+# (recording 2026-12-03: 60 -> DailyTaskUpdateNotice {todayConverted 1, exchangeTimesLeft +1}, PackNotice 124 = 0; 不具合 2026-12-19)
+sv = save(); sv["Items"]["124"] = 55; sv["Items"]["125"] = 0
+sv["Ext"].update(DailyConverted=0, DailyPending=2, DailyDay="20000101"); write(sv)  # two left over from an earlier day
+p = start()
+try:
+    c = Client(); m = login(c)["PlayerMainDataRsp"].daily_task
+    check("login: the stones left over are still waiting, today's conversions are 0", m.exchange_times_left == 2 and m.today_converted == 0, m)
+    r = c.call(P.new("GatherReq", gatherItem={"Index": 8, "Reward": 200000101, "isLucky": False}), wait=1.5)
+    u = r.get("DailyTaskUpdateNotice")
+    check("55 + 5 shards -> DailyTaskUpdateNotice (converted 1, waiting 3)", u is not None and u.today_converted == 1 and u.exchange_times_left == 3 and len(u.tasks) == 4, r["_order"])
+    last = [i.mainItem.baseItem.num for n in r["_all"]["PackNotice"] for i in n.items if i.mainItem.itemId == 124]
+    check("... the shards: 60, then 0 after the notice", last == [60, 0] and r["_order"].index("DailyTaskUpdateNotice") < len(r["_order"]) - 1 - r["_order"][::-1].index("PackNotice"), (last, r["_order"]))
+    r = c.call(P.new("DailyTaskExchangeReq", exchange_all=True)); x = r["DailyTaskExchangeRsp"]
+    check("the moon button gives all three, none waiting", x.status == 1 and x.rewards[0].mainItem.baseItem.num == 3 and x.exchange_times_left == 0 and save()["Items"]["125"] == 3, x)
+    check("... and does not touch the shards", not [i for n in r["_all"]["PackNotice"] for i in n.items if i.mainItem.itemId == 124], r["_order"])
     c.close()
 finally:
     p.terminate(); p.wait()
