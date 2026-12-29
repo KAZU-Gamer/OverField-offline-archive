@@ -121,5 +121,81 @@ try:
 finally:
     p.terminate(); p.wait()
 
+# ---------------- 不具合 2026-12-20: a past period (2026-02-13) must not shut what is out on the real date:
+# フェス前夜 200131 (TimeUnlock 2026-04-29) -> 200133 opens 星願学園 (Scene 1003) -> 3 % there opens 第八章 (StoryChapter 10008)
+GAME = r"C:\Program Files (x86)\Steam\steamapps\common\OverField"
+import datetime, glob, shutil
+YOO = r"launcher_Data\yoo\DefaultPackage"
+NAME = b"assets_development_excel_scripts_pbstaticconfigure_resbundle_pbstaticconfigure.bundle"
+bundle = None
+for mf in sorted(glob.glob(os.path.join(GAME, YOO, "ManifestFiles", "PackageManifest_DefaultPackage_*.bytes")), reverse=True):
+    d = open(mf, "rb").read(); i = d.find(NAME)
+    h = d[i + len(NAME) + 6:i + len(NAME) + 38].decode("ascii", "replace") if i > 0 else ""
+    src = os.path.join(GAME, YOO, "CacheFiles", h[:2], h, "__data")
+    if i > 0 and os.path.isfile(src):
+        for s in (mf, src):
+            # the official copy when a server is running on the real game right now
+            real = s + ".offline_orig" if os.path.isfile(s + ".offline_orig") else s
+            dst = os.path.join(home, os.path.relpath(s, GAME)); os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy(real, dst)
+        bundle = os.path.join(home, os.path.relpath(src, GAME)); break
+
+def story_dates(path):
+    """TimeUnlock dates of the Story table in the bundle, and everything else in the bundle's tables."""
+    import UnityPy
+    story, rest = None, {}
+    for o in UnityPy.load(path).objects:
+        if o.type.name != "TextAsset": continue
+        x = o.read(); raw = x.m_Script.encode("utf-8", "surrogateescape")
+        if x.m_Name == "Story": story = raw
+        else: rest[x.m_Name] = raw
+    import re
+    return sorted(set(m.decode() for m in re.findall(rb"20\d\d-\d\d-\d\d \d\d:\d\d:\d\d", story or b""))), rest, story
+
+sv = save()
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] != 200131]
+past = int((datetime.datetime(2026, 2, 13, 12) - datetime.datetime.now()).total_seconds() * 1000)
+sv["ClockOffsetMs"] = past
+write(sv)
+official = open(bundle, "rb").read() if bundle else None
+p = subprocess.Popen([EXE, "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); wait_port(11001)
+try:
+    c = Client()
+    m = login(c)["PlayerMainDataRsp"]
+    qs = {q.questId: q.status for q in m.quest_detail.quests}
+    check("past period 2026-02-13: the game clock is the picked one", abs(m.player_time_offset - past / 1000) < 120, m.player_time_offset)
+    check("past period: フェス前夜 200131 (out 2026-04-29) listed all the same", qs.get(200131) == 1, qs.get(200131))
+    if bundle:
+        run_bytes = open(bundle, "rb").read()
+        check("running: the cached table file keeps its size", len(run_bytes) == len(official) and run_bytes != official)
+        try:
+            dates, rest, story = story_dates(bundle)
+            o = os.path.join(home, "official.bundle"); open(o, "wb").write(official)
+            dates0, rest0, story0 = story_dates(o)
+            check("running: every release date in the Story table is in 2020, the official ones in 2026", len(dates) > 0 and all(x < "2021" for x in dates) and all(x > "2026" for x in dates0), (dates, dates0))
+            check("running: nothing else in Story changed", len(story) == len(story0) and story == story0.replace(b"2026-", b"2020-"))
+            check("running: the other tables are the same but FireworksParty", [k for k in rest0 if rest[k] != rest0[k]] == ["FireworksParty"] and rest.keys() == rest0.keys(), [k for k in rest0 if rest.get(k) != rest0[k]])
+        except ImportError: print("SKIP table contents (UnityPy not installed)")
+    c.close()
+    open(os.path.join(home, "data", "stop"), "w").close(); p.wait(timeout=20)
+finally:
+    if p.poll() is None: p.kill(); p.wait()
+if bundle: check("stopped: the table is the official one again", open(bundle, "rb").read() == official and not os.path.exists(bundle + ".offline_orig"))
+else: print("SKIP cached table (no game)")
+
+# フェス前夜 finished, 第七章 finished: the field can be entered, its exploration counts, 第八章 can be started
+sv = save()
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] not in (200131, 200132, 200133)] + [{"Id": q, "Status": 3, "Conds": []} for q in (200131, 200132, 200133, 108113)]
+write(sv)
+p = start()
+try:
+    c = Client(); login(c)
+    r = c.call(P.new("ChangeSceneChannelReq", scene_id=1003), wait=1.5)
+    check("星願学園 (1003) can be entered", r.get("ChangeSceneChannelRsp") is not None and r["ChangeSceneChannelRsp"].status == 1 and save()["SceneId"] == 1003, r["_order"])
+    r = c.call(P.new("AcceptQuestReq", questId=1000901, questType=1), wait=1.5)
+    check("第八章 (story 1000901) starts quest 109011", any(q["Id"] == 109011 and q["Status"] == 1 for q in save()["Quests"]), (r["_order"], r.get("AcceptQuestRsp")))
+    c.close()
+finally:
+    p.terminate(); p.wait()
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

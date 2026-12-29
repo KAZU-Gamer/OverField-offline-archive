@@ -278,6 +278,160 @@ if os.path.isdir(GAME):
 else:
     print("SKIP paypatch (ゲーム未インストール)")
 
+# ---------------------------------------------------------------- life skill study (不具合 2026-12-20)
+# recording 2026-12-03: while studying the OLD level + startStudyTime, at the end LifeSkillLevelUpNotice (new level, -1, the
+# ability item) and its PackNotice. The client reckons the time left with its own clock (real + PlayerTimeOffset).
+ATK, DEF, HP = 130100105, 130100205, 130100310
+def skills_of(m): return {k.skillId: (k.lv, k.startStudyTime) for k in m}
+DAY = 86400
+def study(d):
+    d["ClockOffsetMs"] = -300 * DAY * 1000; d["ChannelClockOffsetMs"] = None
+    d["Life"] = {"5": {"Level": 3, "Proficiency": 0, "Skills": {"33200": {"Lv": 2, "Start": 0, "Until": 0}, "33500": {"Lv": 1, "Start": 0, "Until": 0}}}}
+    for i in (ATK, DEF, HP): d["Items"].pop(str(i), None)
+    d["Items"].update({"102": 100000, "101": 10**7, "5000007": 500, "5000008": 500, "5000009": 500, "5000006": 500, "5013023": 2, str(ENERGY): 600})
+edit_save(study)
+p = start()
+try:
+    c = Client(); r = login(c); off = r["PlayerMainDataRsp"].playerTimeOffset if hasattr(r["PlayerMainDataRsp"], "playerTimeOffset") else r["PlayerMainDataRsp"].player_time_offset
+    check("過去の期間: クライアントの時計は約 300 日前", abs(off + 300 * DAY) < 5, off)
+    it = save()["Items"]
+    check("ログイン: 習得済みのレベルの能力アップを補う（HP ×2・防御 ×1）", it.get(str(HP)) == 2 and it.get(str(DEF)) == 1 and str(ATK) not in it, {k: v for k, v in it.items() if k.startswith("1301")})
+    now = int(time.time()) + off
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33100)); m = r["LifeSkillLevelUpRsp"]; sk = skills_of(m.lifeSkills.lifeSkillInfo)
+    check("習得中: 元のレベル（0）と開始時刻、そのスキルだけ", m.status == 1 and list(sk) == [33100] and sk[33100][0] == 0 and len(m.items) == 0, (m.status, sk))
+    check("習得中: 開始時刻はクライアントの時計（残り時間が 30 分になる）", abs(sk[33100][1] - now) <= 5, sk[33100][1] - now)
+    check("習得中は能力アップを渡さない", str(ATK) not in save()["Items"], save()["Items"].get(str(ATK)))
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33100))
+    check("習得中にもう一度は SkillAlreadyStudy", r["LifeSkillLevelUpRsp"].status != 1, r["LifeSkillLevelUpRsp"].status)
+    b = c.call(P.new("ItemUseReq", itemId=5013023, num=1)).get("PlayerBuffNotice")
+    ends = [x.endTime for y in b.player_buffs for x in y.buffLst] if b else []
+    check("料理のバフの終了時刻もクライアントの時計", len(ends) == 1 and abs(ends[0] - (int(time.time()) + off) - 900) <= 5, ends)
+    # back to the present while playing: the times are sent again on the new clock
+    urllib.request.urlopen("http://127.0.0.1:18881/offline/period", timeout=5).read()
+    r = c.call(P.new("GetLifeInfoReq", life_type=1), wait=1.5); g = r.get("GetLifeSkillRsp")
+    check("期間を変えると習得中のスキルを新しい時計で送り直す", g and g.life_type == SPIN and abs(skills_of(g.skillInfo)[33100][1] - time.time()) < 30, (g, r["_order"]))
+    pb = r["_all"].get("PlayerBuffNotice", [])
+    check("期間を変えるとバフも送り直す", pb and abs(pb[0].player_buffs[0].buffLst[0].endTime - time.time() - 900) < 30, r["_order"])
+    c0 = save()["Items"]["102"]
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33100, is_force_study=True)); m = r["LifeSkillLevelUpRsp"]; paid = c0 - save()["Items"]["102"]
+    check("即時完了: 残り 30 分弱で無償晶石 145〜150、新しいレベル、攻撃力 +5", m.status == 1 and 145 <= paid <= 150 and skills_of(m.lifeSkills.lifeSkillInfo) == {33100: (1, -1)}
+          and [x.mainItem.itemId for x in m.items] == [ATK] and items_of(r).get(ATK) == 1, (m, paid))
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33300)); check("別のスキルの習得を開始", r["LifeSkillLevelUpRsp"].status == 1, r["LifeSkillLevelUpRsp"].status)
+    c.close()
+finally:
+    stop(p)
+def soon(d):
+    k = d["Life"]["5"]["Skills"]["33300"]; k["Until"] = int(time.time()) + 12; k["Start"] = k["Until"] - 1800
+    d["Items"]["102"] = 0; d["Items"]["108"] = 0
+edit_save(soon)
+p = start()
+try:
+    c = Client(); login(c)
+    g = c.call(P.new("GetLifeSkillReq", life_type=SPIN)); 
+    check("ログイン直後はまだ習得中", skills_of(g["GetLifeSkillRsp"].skillInfo)[33300][0] == 0, g["GetLifeSkillRsp"])
+    c0 = c.call(P.new("LifeSkillLevelUpReq", life_type=SPIN, skill_id=33300, is_force_study=True))["LifeSkillLevelUpRsp"].status
+    time.sleep(max(0, save()["Life"]["5"]["Skills"]["33300"]["Until"] - time.time()) + 1)
+    r = c.call(P.new("GetLifeSkillReq", life_type=SPIN)); n = r.get("LifeSkillLevelUpNotice")
+    if c0 != 1:
+        check("習得の完了: LifeSkillLevelUpNotice（新しいレベル・-1・能力アップ）と PackNotice", n and skills_of(n.lifeSkills[0].lifeSkillInfo) == {33300: (1, -1)}
+              and [x.mainItem.itemId for x in n.items] == [ATK] and items_of(r).get(ATK) == 2, (n, r["_order"]))
+    else: check("晶石 0 では即時完了できない", False, c0)
+    check("完了の通知は 1 回だけ", "LifeSkillLevelUpNotice" not in c.call(P.new("GetLifeSkillReq", life_type=SPIN)), "twice")
+    c.close()
+finally:
+    stop(p)
+
+# ---------------------------------------------------------------- failure, 節約マスター, 倹約の達人
+PIN, RUBBER, SCRAP = 5052010, 5031111, 3003  # 手芸: ゴムバンド ×3 + 鉄片 ×8, energy 20
+def crafts(c, name, field, item, tries, rsp):
+    out = {}
+    for _ in range(tries):
+        a = save()["Items"]; m = c.call(P.new(name, **{field: item})).get(rsp); z = save()["Items"]
+        if not m or m.status != 1: break
+        res = m.lifeCommonResult
+        out.setdefault(res.isSuccess, ({k: a.get(str(k), 0) - z.get(str(k), 0) for k in (RUBBER, SCRAP, ENERGY)}, [(x.itemId, x.num) for x in res.skillReturnItems], [(x.mainItem.itemId, x.mainItem.baseItem.num) for x in res.resultItems]))
+        if len(out) == 2: break
+    return out
+def bag(d, sk):
+    d["EnergyDay"] = time.strftime("%Y%m%d", time.localtime(time.time() - 5 * 3600))
+    d["Items"].update({str(ENERGY): 600, str(RUBBER): 900, str(SCRAP): 900, "5031001": 900})
+    d["Life"] = {k: {"Level": 1, "Proficiency": 0, "Skills": {i: {"Lv": 10, "Start": 0, "Until": 0} for i in v}} for k, v in sk.items()}
+FURN, LOG = 5041001, 20300002  # 制作: ×9, energy 50, 90 %
+edit_save(lambda d: (bag(d, {"4": []}), d["Items"].update({str(LOG): 900})))
+p = start()
+try:
+    c = Client(); login(c); o = crafts(c, "HandicraftReq", "handicraft_id", PIN, 28, "HandicraftRsp")
+    check("手芸の失敗: 材料の一部（3→2・8→5）が戻り、品は手に入らず、エネルギーは全部使う",
+          o.get(False) == ({RUBBER: 1, SCRAP: 3, ENERGY: 20}, [(RUBBER, 2), (SCRAP, 5)], []), o)
+    for _ in range(8):  # 90 % success, 12 tries per refill of energy
+        c.close(); stop(p); edit_save(lambda d: d["Items"].update({str(ENERGY): 600, str(LOG): 900})); p = start(); c = Client(); login(c)
+        m = None
+        for _ in range(12):
+            a0 = save()["Items"][str(LOG)]; m = c.call(P.new("MakePropReq", make_id=FURN)).get("MakePropRsp")
+            if not m or m.status != 1 or not m.lifeCommonResult.isSuccess: break
+        if m and m.status == 1 and not m.lifeCommonResult.isSuccess: break
+    check("制作の失敗: 材料の 3 分の 2（9→6）が戻り、品は手に入らない", m and m.status == 1 and not m.lifeCommonResult.isSuccess and not m.lifeCommonResult.resultItems
+          and [(x.itemId, x.num) for x in m.lifeCommonResult.skillReturnItems] == [(LOG, 6)] and a0 - save()["Items"][str(LOG)] == 3, m)
+    check("手芸の成功: 材料は全部使う", o.get(True) == ({RUBBER: 3, SCRAP: 8, ENERGY: 20}, [], [(PIN, 1)]), o)
+    c.close()
+finally:
+    stop(p)
+edit_save(lambda d: bag(d, {"4": ["35300", "35400"], "5": ["33300", "33400"]}))
+p = start()
+try:
+    c = Client(); login(c); o = crafts(c, "HandicraftReq", "handicraft_id", PIN, 28, "HandicraftRsp")
+    check("節約マスター Lv10（20%）: 必要数が 3・7 に減る。成功ならエネルギー 10 回復", o.get(True) == ({RUBBER: 3, SCRAP: 7, ENERGY: 10}, [], [(PIN, 1)]), o)
+    check("失敗のときはエネルギーを回復しない", o.get(False, ({ENERGY: 20},))[0][ENERGY] == 20, o)
+    got = None
+    for _ in range(60):
+        res = c.call(P.new("SewingReq", Sewing_id=CLOTH))["SewingRsp"].lifeCommonResult
+        if res.isSuccess and res.skillReturnItems: got = [(x.itemId, x.num) for x in res.skillReturnItems]; break
+    for _ in range(60):
+        a0 = save()["Items"]["5031001"]; m = c.call(P.new("SewingReq", Sewing_id=5032003))["SewingRsp"]
+        if m.status != 1 or not m.lifeCommonResult.isSuccess: break
+    check("裁縫の失敗: 材料の 3 分の 2（8→5）が戻り、品は手に入らない", m.status == 1 and not m.lifeCommonResult.isSuccess and not m.lifeCommonResult.resultItems and [(x.itemId, x.num) for x in m.lifeCommonResult.skillReturnItems] == [(5031001, 5)]
+          and a0 - save()["Items"]["5031001"] == 3, m)
+    check("倹約の達人 Lv10: 成功時に材料が 1 つずつ戻る（使った 3 つまで）", got == [(5031001, 1)] * 3, got)
+    c.close()
+finally:
+    stop(p)
+
+# a failed dish is 暗黒料理 (Text_Production_Cooking_FailGet 「料理失敗！入手：」, 依頼 401612 「暗黒料理を作ろう」 = 14010612 ×10)
+DARK = 5013000
+COOKING = (5013066, [5023033, 5011012, 5012006, 5011001, 5012001])  # 65 %, energy 30
+def cook_bag(d):
+    bag(d, {}); d["Items"].pop(str(DARK), None)
+    d["Quests"] = [q for q in d["Quests"] if q["Id"] != 401612] + [{"Id": 401612, "Status": 1, "Conds": [{"Id": 14010612, "Progress": 0, "Status": 1}]}]
+    for i in COOK_NEED: d["Items"][str(i)] = 900
+COOK, COOK_NEED = COOKING
+def dark_quest(): return next((k["Progress"] for q in save()["Quests"] if q["Id"] == 401612 for k in q["Conds"]), None)
+edit_save(cook_bag)
+p = start()
+try:
+    c = Client(); login(c); m = None
+    for _ in range(80):
+        r = c.call(P.new("CookingFoodReq", food_id=COOK)); m = r["CookingFoodRsp"]
+        if m.status != 1 or not m.lifeCommonResult.isSuccess: break
+    check("料理の失敗: 暗黒料理 1 つ・依頼「暗黒料理を作ろう」が 1/10", m.status == 1 and not m.lifeCommonResult.isSuccess and [(x.mainItem.itemId, x.mainItem.baseItem.num) for x in m.lifeCommonResult.resultItems] == [(DARK, 1)]
+          and save()["Items"].get(str(DARK)) == 1 and dark_quest() == 1, (m, dark_quest()))
+    c.close()
+finally:
+    stop(p)
+
+# a camp fire burns BonfireTime (1050: 180 s), then RemoveCampFireNotice (recording 2026-12-03)
+def fire(d): d.setdefault("Ext", {})["CampFires"] = [{"Id": 7, "Scene": d["SceneId"], "Pos": {"X": 1, "Y": 2, "Z": 3}, "Rot": {"Y": 4}, "Time": int(time.time()) - 168, "Action": 1050}]
+edit_save(fire)
+p = start()
+try:
+    c = Client(); login(c)
+    check("焚き火: 180 秒たつまでは残る", len(save()["Ext"]["CampFires"]) == 1, save()["Ext"]["CampFires"])
+    time.sleep(max(0, save()["Ext"]["CampFires"][0]["Time"] + 181 - time.time()))
+    r = c.call(P.new("GetLifeSkillReq", life_type=SPIN)); n = r.get("RemoveCampFireNotice")
+    check("焚き火: 180 秒で消えて通知が届く", n and list(n.campFireId) == [7], (n, r["_order"]))
+    c.close()
+finally:
+    stop(p)
+
 ok = sum(results)
 print(f"\n{ok}/{len(results)} passed" + (" -> ALL PASS" if ok == len(results) else " -> FAILURES"))
 sys.exit(0 if ok == len(results) else 1)

@@ -141,6 +141,10 @@ public static class Garden
 
     static uint Points(uint itemId) => GameData.HomeItems.TryGetValue((int)itemId, out var h) ? (uint)Math.Max(1, h.HomeItemPointNum) : 1;
 
+    /// <summary>The furniture that stands in the player's present channel (SceneGardenData).</summary>
+    public static IEnumerable<FurnitureSave> PlacedHere(PlayerSave s) => !IsHome(s.SceneId) ? Array.Empty<FurnitureSave>()
+        : IsMyChannel(s, s.ChannelId) ? s.MyFurniture : s.OpenChannelFurniture.TryGetValue(s.ChannelId, out var one) ? new[] { one } : Array.Empty<FurnitureSave>();
+
     public static SceneGardenData GardenData(PlayerSave s, uint channel, string name)
     {
         var g = new SceneGardenData { GardenName = IsMyChannel(s, channel) ? name : "", LeftLikeNum = LikesLeft(s) };
@@ -185,8 +189,26 @@ public static class Garden
     public static GardenBaseInfo BaseInfo(AppConfig cfg, PlayerSave s) => new()
     {
         LikesNum = s.GardenLikes, AccessNum = s.GardenAccess,
-        FurnitureNum = (uint)Points(s.MyFurniture), FurnitureLimitNum = PointLimit(cfg, s), IsOpen = true,
+        FurnitureNum = (uint)Points(s.MyFurniture), FurnitureLimitNum = PointLimit(cfg, s), IsOpen = !s.Ext.GardenClosed,
+        Password = s.Ext.GardenPassword, PasswordExpireTime = s.Ext.GardenClosed ? s.Ext.GardenPasswordExpire + Commerce.OffsetSeconds(s) : 0,
     };
+
+    /// <summary>
+    /// SwitchGardenStatusReq: open / close the own garden. Closed: the answer carries the password asked for and its end,
+    /// GlobalConfig GardenPasswordExpireTime (259200 s) from now (recording 2026-12-03: exactly +259200); opened: neither.
+    /// </summary>
+    public static List<IMessage> SwitchStatus(PlayerSave s, SwitchGardenStatusReq q)
+    {
+        var x = s.Ext;
+        x.GardenClosed = !q.IsOpen;
+        x.GardenPassword = q.IsOpen ? "" : q.Password;
+        x.GardenPasswordExpire = q.IsOpen ? 0 : DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Life.ConfigInt("GardenPasswordExpireTime", 259200);
+        return new()
+        {
+            new SwitchGardenStatusRsp { Status = StatusCode.Ok, IsOpen = q.IsOpen, Password = x.GardenPassword, PasswordExpireTime = q.IsOpen ? 0 : x.GardenPasswordExpire + Commerce.OffsetSeconds(s) },
+        };
+    }
+
 
     /// <summary>
     /// Furniture point limit: GlobalConfig HomeItemPointMax (50000) + the making skill 収納の達人 (MakeItemMaxPointAdd,

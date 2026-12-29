@@ -240,14 +240,59 @@ public static class FireworksPatch
         var check = Read(outBytes) ?? throw new InvalidDataException("再構成したバンドルを読めません");
         if (Find(check, repl) != pos || check.Blocks.Sum(x => (long)x.U) != b.Blocks.Sum(x => (long)x.U))
             throw new InvalidDataException("再構成したバンドルの検証に失敗");
+        var (hash, bak) = Save(f, orig, outBytes);
+        Applied = true;
+        return $"花火大会の表 {hash} にクリスマス（{Christmas}）・午年（{HorseYear}）の演出を追加しました（元ファイルは {bak}）";
+    }
+
+    /// <summary>Backs the file up (once: a later rewrite of the same file keeps the official copy) and writes the new bytes.</summary>
+    static (string Hash, string Backup) Save(string f, byte[] orig, byte[] changed)
+    {
         var hash = Path.GetFileName(Path.GetDirectoryName(f)!);
         Directory.CreateDirectory(PayPatch.BackupDir);
         var bak = Path.Combine(PayPatch.BackupDir, hash + ".__data");
-        if (!File.Exists(bak)) File.WriteAllBytes(bak, orig);
-        if (!File.Exists(f + LocalSuffix)) File.WriteAllBytes(f + LocalSuffix, orig);
-        File.WriteAllBytes(f, outBytes);
-        Applied = true;
-        return $"花火大会の表 {hash} にクリスマス（{Christmas}）・午年（{HorseYear}）の演出を追加しました（元ファイルは {bak}）";
+        if (!File.Exists(bak)) File.WriteAllBytes(bak, File.Exists(f + LocalSuffix) ? File.ReadAllBytes(f + LocalSuffix) : orig);
+        if (!File.Exists(f + LocalSuffix)) File.Copy(bak, f + LocalSuffix);
+        File.WriteAllBytes(f, changed);
+        return (hash, bak);
+    }
+
+    // ------------------------------------------------------------------ 物語の解放日時 (Story)
+    /// <summary>
+    /// The Story table with its release dates (TimeUnlock: 第五章 2026-01-01, 第六章 2026-01-22, spin-offs up to フェス前夜
+    /// 2026-04-29) moved from 2026 to 2020, same length. The client compares them with the in-game clock
+    /// (StoryModel.IsChapterUnlock, UIPlotTasksSystem.ShowExtraQuestInfo), so a past period picked for a banner shut
+    /// chapters and spin-offs that are out on the real date: フェス前夜, with it 星願学園 (Scene 1003, quest 200133) and 第八章
+    /// (field 1003 at 3 %) (不具合 2026-12-20).
+    /// </summary>
+    static byte[] OpenStory(byte[] table)
+    {
+        var o = (byte[])table.Clone();
+        byte[] from = Encoding.ASCII.GetBytes("2026-"), to = Encoding.ASCII.GetBytes("2020-");
+        for (int i = 0; i + 19 <= o.Length; i++)
+            if (o.AsSpan(i, 5).SequenceEqual(from) && o[i + 10] == ' ' && o[i + 13] == ':' && o[i + 16] == ':') to.CopyTo(o, i);
+        return o;
+    }
+
+    /// <summary>Removes the release dates of the story from the cached table (after <see cref="Apply"/>, same file and backup).</summary>
+    public static string ApplyStory(string gameDir)
+    {
+        const string Hint = "（過去の期間を選んでいる間、その日時より後に公開された章・外伝は開きません。「現在に戻す」で開きます）";
+        var f = FindBundle(gameDir);
+        if (f == null) return "物語の表が見つからないため変更しません" + Hint;
+        var cur = File.ReadAllBytes(f);
+        var b = Read(cur) ?? throw new InvalidDataException("表のバンドルを読めません");
+        var table = GameData.TableBytes("Story");
+        var repl = OpenStory(table);
+        if (Find(b, repl) >= 0) return "物語の表: 章・外伝の解放日時は変更済み";
+        long pos = Find(b, table);
+        if (pos < 0) return "物語の表が想定と違うため変更しません" + Hint;
+        var outBytes = Rewrite(b, pos, repl) ?? throw new InvalidDataException("再圧縮後のサイズが元を超えるため変更しません");
+        var check = Read(outBytes) ?? throw new InvalidDataException("再構成したバンドルを読めません");
+        if (Find(check, repl) != pos || check.Blocks.Sum(x => (long)x.U) != b.Blocks.Sum(x => (long)x.U))
+            throw new InvalidDataException("再構成したバンドルの検証に失敗");
+        Save(f, cur, outBytes);
+        return "物語の表: 過去の期間を選んでいても、公開済みの章・外伝が開くようにしました（停止すると公式に戻ります）";
     }
 
     /// <summary>For tests: rewrite a bundle file at any path (no backup).</summary>

@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>OverFieldOffline</AssemblyName>
     <RootNamespace>OverFieldOffline</RootNamespace>
-    <Version>0.5.2.3</Version>
+    <Version>0.5.3</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -40,6 +40,8 @@
     <EmbeddedResource Include="Resources\names_ja.json" LogicalName="names_ja.json" />
     <EmbeddedResource Include="Resources\scene_boxes.json" LogicalName="scene_boxes.json" />
     <EmbeddedResource Include="Resources\dungeon_born.json" LogicalName="dungeon_born.json" />
+    <EmbeddedResource Include="Resources\chairs.json" LogicalName="chairs.json" />
+    <EmbeddedResource Include="Resources\vehicles.json" LogicalName="vehicles.json" />
     <EmbeddedResource Include="Resources\dungeon_boxes.json" LogicalName="dungeon_boxes.json" />
     <EmbeddedResource Include="Resources\laplace_rewards.json" LogicalName="laplace_rewards.json" />
     <EmbeddedResource Include="Resources\swirlnoise2.rgb" LogicalName="swirlnoise2.rgb" />

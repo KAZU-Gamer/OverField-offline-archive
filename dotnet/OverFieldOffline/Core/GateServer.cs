@@ -48,6 +48,7 @@ public sealed class GateSession
     public int Id { get; } = Interlocked.Increment(ref _next);
     public AppConfig Cfg => _server.Cfg;
     public Store Store => _server.Store;
+    public Companions? Companions => _server.Companions;
     public PlayerSave Save => _server.Store.Save;
     public uint ScSeq { get; private set; }
     public uint UserId { get; set; }
@@ -173,6 +174,8 @@ public sealed class GateServer
     public Store Store { get; }
     public int Port { get; }
     public PacketLog? PacketLog { get; }
+    /// <summary>The second character beside the player (game port only).</summary>
+    public Companions? Companions { get; set; }
     readonly HashSet<string> _unhandled = new();
     TcpListener? _listener;
     public readonly List<GateSession> Sessions = new();

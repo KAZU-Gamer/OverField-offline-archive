@@ -80,7 +80,10 @@ public static class Unlocks
     {
         var added = new List<uint>();
         if (!s.UnlockFunctions.Contains(ExtraChapter)) return added;
-        var nowUtc8 = Commerce.Now(s).ToUniversalTime().AddHours(8);
+        // a past period picked for a banner does not take back what is out on the real date (不具合 2026-12-20; the client's own
+        // check: FireworksPatch.ApplyStory)
+        var now = Commerce.Now(s);
+        var nowUtc8 = (now > DateTime.Now ? now : DateTime.Now).ToUniversalTime().AddHours(8);
         foreach (var x in SpinOffs.Value)
         {
             var id = (uint)x.QuestID;

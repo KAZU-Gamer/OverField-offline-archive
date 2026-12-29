@@ -432,7 +432,13 @@ public static class Account
     /// <summary>Roll a RewardPool (RewardPool -> groups -> RewardItemPool items with min/max counts).</summary>
     public static void GrantRewardPool(PlayerSave s, int poolId, List<ItemDetail> changes)
     {
-        if (!GameData.RewardPools.TryGetValue(poolId, out var pool)) return;
+        foreach (var (id, n) in RollRewardPool(s, poolId)) Grant(s, id, n, changes);
+    }
+
+    /// <summary>What a RewardPool gives, without giving it (attachments of a mail).</summary>
+    public static IEnumerable<(uint Id, long Num)> RollRewardPool(PlayerSave s, int poolId)
+    {
+        if (!GameData.RewardPools.TryGetValue(poolId, out var pool)) yield break;
         foreach (var g in pool.RewardPoolGroup)
         {
             if (!GameData.RewardItemPools.TryGetValue(g.RewardPoolGroupID, out var ip)) continue;
@@ -441,7 +447,7 @@ public static class Account
                 if (it.MinLevelLimit > 0 && s.Level < it.MinLevelLimit) continue;
                 if (it.MaxLevelLimit > 0 && s.Level > it.MaxLevelLimit) continue;
                 var n = Random.Shared.Next(Math.Max(1, it.ItemMinCount), Math.Max(it.ItemMinCount, it.ItemMaxCount) + 1);
-                Grant(s, (uint)it.ItemID, n, changes);
+                yield return ((uint)it.ItemID, n);
             }
         }
     }
@@ -807,12 +813,31 @@ public static class Account
 
     static SceneCharacterOutfitPreset SceneOutfit(CharSave c, PlayerSave? s = null)
     {
+        return SceneOutfitOf(WornPreset(c), s);
+    }
+
+    /// <summary>What the character wears now: the preset in use with the worn hat, hair and clothes.</summary>
+    public static OutfitPreset WornPreset(CharSave c)
+    {
         var p = OutfitPresetOf(c, InUseOutfitIndex(c));
+        p.Hat = c.Hat; p.Hair = c.Hair; p.Clothes = c.Cloth;
+        return p;
+    }
+
+    /// <summary>What the character comes with (Character.HatID / HairID / ClothID / OrnID).</summary>
+    public static OutfitPreset InitialPreset(uint charId) =>
+        GameData.Characters.TryGetValue((int)charId, out var cfg)
+            ? DefaultPreset(new CharSave { Id = charId, Hat = (uint)cfg.HatID, Hair = (uint)cfg.HairID, Cloth = (uint)cfg.ClothID }, 0)
+            : new OutfitPreset { OutfitHideInfo = new OutfitHideInfo() };
+
+    /// <summary>An outfit for the scene; without a save the original colours.</summary>
+    public static SceneCharacterOutfitPreset SceneOutfitOf(OutfitPreset p, PlayerSave? s)
+    {
         OutfitDyeScheme? D(uint item, uint idx) => item != 0 ? DyeScheme(s, item, idx) : null;
         return new SceneCharacterOutfitPreset
         {
-            Hat = c.Hat, Hair = c.Hair, Clothes = c.Cloth, Ornament = p.Ornament, HideInfo = p.OutfitHideInfo?.Clone() ?? new OutfitHideInfo(),
-            HatDyeScheme = D(c.Hat, p.HatDyeSchemeIndex), HairDyeScheme = D(c.Hair, p.HairDyeSchemeIndex), ClothDyeScheme = D(c.Cloth, p.ClothesDyeSchemeIndex),
+            Hat = p.Hat, Hair = p.Hair, Clothes = p.Clothes, Ornament = p.Ornament, HideInfo = p.OutfitHideInfo?.Clone() ?? new OutfitHideInfo(),
+            HatDyeScheme = D(p.Hat, p.HatDyeSchemeIndex), HairDyeScheme = D(p.Hair, p.HairDyeSchemeIndex), ClothDyeScheme = D(p.Clothes, p.ClothesDyeSchemeIndex),
             OrnDyeScheme = D(p.Ornament, p.OrnamentDyeSchemeIndex),
             PendTop = p.PendTop, PendChest = p.PendChest, PendPelvis = p.PendPelvis, PendUpFace = p.PendUpFace, PendDownFace = p.PendDownFace,
             PendLeftHand = p.PendLeftHand, PendRightHand = p.PendRightHand, PendLeftFoot = p.PendLeftFoot, PendRightFoot = p.PendRightFoot,
@@ -925,6 +950,19 @@ public static class Account
         c.InUseOutfit = req.UsePresetIndex;
         Wear(c, OutfitPresetOf(c, req.UsePresetIndex));
         return new() { new OutfitPresetSwitchRsp { Status = StatusCode.Ok, CharId = req.CharId, UsePresetIndex = req.UsePresetIndex }, FashionNotice(s, name) };
+    }
+
+    /// <summary>OutfitHideSwitchReq: hide the hair ornament / braid of the preset in use (OnOutfitHideSwitchRsp sets the look from the answer's hideInfo).</summary>
+    public static List<Google.Protobuf.IMessage> OutfitHide(PlayerSave s, string name, OutfitHideSwitchReq req)
+    {
+        var c = s.Characters.FirstOrDefault(x => x.Id == req.CharId);
+        if (c == null) return new() { new OutfitHideSwitchRsp { Status = StatusCode.CfgNotFound, CharId = req.CharId, HideInfo = new OutfitHideInfo() } };
+        var hide = req.HideInfo?.Clone() ?? new OutfitHideInfo();
+        var p = OutfitPresetOf(c, InUseOutfitIndex(c));
+        p.Hat = c.Hat; p.Hair = c.Hair; p.Clothes = c.Cloth;
+        p.OutfitHideInfo = hide;
+        c.OutfitPresets[p.PresetIndex] = ToB64(p);
+        return new() { new OutfitHideSwitchRsp { Status = StatusCode.Ok, CharId = req.CharId, HideInfo = hide.Clone() }, FashionNotice(s, name) };
     }
 
     static void Wear(CharSave c, OutfitPreset p) { c.Hat = p.Hat; c.Hair = p.Hair; c.Cloth = p.Clothes; }

@@ -221,6 +221,28 @@ public static class Extras
     internal static bool Roll(float p) => p > 0 && Random.Shared.NextDouble() < p;
 
     /// <summary>
+    /// 節約マスター / 節約家 「必要な素材を X% 減少させる」: the number needed itself is smaller, ceil(count × (1 - rate)), for 制作
+    /// only (not 加工), as the client shows it (ProductionListSystem.GetCanCookCount / GetCanMakeCount / …). ≤ 0.5.2.3 read
+    /// the rate as the chance of using no material at all.
+    /// </summary>
+    internal static long Reduced(long count, float rate) => rate <= 0 ? count : Math.Max(1, (long)Math.Ceiling((1f - rate) * count));
+
+    /// <summary>
+    /// A failed 制作 / 手芸 / 裁縫 gives part of the recipe's materials back (仕様 2026-12-20), listed in skillReturnItems: recording 2026-12-03 (手芸 5052010, twice
+    /// the same) 3 → 2 and 8 → 5 returned, the energy not. Two thirds, rounded down: the rule is an estimate from these.
+    /// </summary>
+    internal static void ReturnOnFail(PlayerSave s, IEnumerable<KeyValuePair<uint, long>> mats, LifeCommonResult res, List<ItemDetail> changes)
+    {
+        foreach (var (item, n) in mats)
+        {
+            var back = n * 2 / 3;
+            if (back <= 0) continue;
+            Account.Grant(s, item, back, changes);
+            res.SkillReturnItems.Add(new BaseItem { ItemId = item, Num = back });
+        }
+    }
+
+    /// <summary>
     /// Same flow as cooking: check level, energy (item 11) and materials, use them, roll the success rate, give the
     /// product, then count the life conditions (they raise proficiency and the life achievements).
     /// </summary>
@@ -235,43 +257,46 @@ public static class Extras
         var needs = new Dictionary<uint, long>();
         void Need(uint item, long n) { if (item != 0 && n > 0) needs[item] = needs.GetValueOrDefault(item) + n; }
         Need(r.Energy, r.EnergyNum);
-        foreach (var (i, n) in r.Needs) Need(i, n);
+        var fx = SkillKinds[life];
+        float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, life, e).P1;
+        var reduce = r.Process ? 0 : Fx(fx.Reduce);
+        foreach (var (i, n) in r.Needs) Need(i, Reduced(n, reduce));
         Life.DailyRefill(s);
         if (needs.TryGetValue(11, out var en) && s.Items.GetValueOrDefault(11u) < en) return (StatusCode.EnergyNotEnough, res, g, quests);
         if (needs.Any(n => Account.Payable(s, n.Key) < n.Value)) return (StatusCode.ItemNotEnough, res, g, quests);
         // 生産スキル（仕様 2026-12-07: 習得したスキルの効果が実際に出る）: 成功率・加工の成功率・材料の節約・材料の返却・エネルギーの回復
-        var fx = SkillKinds[life];
-        float Fx(ELifeSpellEffectType e) => Achievements.SkillEffect(s, life, e).P1;
-        bool saved = Roll(Fx(fx.Reduce));
         var used = new List<ItemDetail>();
-        foreach (var (i, n) in needs)
-        {
-            if (saved && i != 11) { res.SkillReturnItems.Add(new BaseItem { ItemId = i, Num = n }); continue; }
-            Account.Consume(s, i, n, used);
-        }
-        if (saved) { res.IsLuckyReturn = true; Log.Info($"{k.Label}: スキルで材料を使わなかった"); }
+        foreach (var (i, n) in needs) Account.Consume(s, i, n, used);
         var rateAdd = Fx(r.Process ? fx.ProcessRate : fx.SuccessRate);
         bool ok = r.Rate <= 0 || Random.Shared.NextDouble() < r.Rate + rateAdd;
         res.IsSuccess = ok;
         var energyUsed = needs.GetValueOrDefault(11u);
-        if (fx.Restore != ELifeSpellEffectType.None && Fx(fx.Restore) is var back and > 0 && energyUsed > 0)
+        // 「成功すると、エネルギーが回復する」: a failure costs all of it, and it is not in skillReturnItems (recording 2026-12-03)
+        if (ok && fx.Restore != ELifeSpellEffectType.None && Fx(fx.Restore) is var back and > 0 && energyUsed > 0)
         {
             var n = Math.Min(energyUsed, (long)Math.Round(back));
             Account.Grant(s, 11, n, used);
-            res.SkillReturnItems.Add(new BaseItem { ItemId = 11, Num = n });
         }
-        if (!saved && fx.Return != ELifeSpellEffectType.None && Achievements.SkillEffect(s, life, fx.Return) is var (rp, rn) && Roll(rp))
+        // 倹約の達人 「制作成功時に X% の確率で N つのランダム素材を返却」: N picks of one, each its own entry (recording 2026-12-03, a 加工)
+        if (ok && fx.Return != ELifeSpellEffectType.None && Achievements.SkillEffect(s, life, fx.Return) is var (rp, rn) && Roll(rp))
         {
             var mats = needs.Where(x => x.Key != 11).ToList();
             if (mats.Count > 0)
             {
-                var (item, cnt) = mats[Random.Shared.Next(mats.Count)];
-                var n = Math.Min(cnt, Math.Max(1, (long)Math.Round(rn)));
-                Account.Grant(s, item, n, used);
-                res.SkillReturnItems.Add(new BaseItem { ItemId = item, Num = n });
-                res.IsLuckyReturn = true;
+                var left = mats.SelectMany(x => Enumerable.Repeat(x.Key, (int)Math.Min(x.Value, 100))).ToList();
+                for (int i = Math.Max(1, (int)Math.Round(rn)); i > 0 && left.Count > 0; i--)
+                {
+                    int at = Random.Shared.Next(left.Count);
+                    Account.Grant(s, left[at], 1, used);
+                    res.SkillReturnItems.Add(new BaseItem { ItemId = left[at], Num = 1 });
+                    left.RemoveAt(at);
+                }
             }
         }
+        // 「手芸失敗！入手：」 has a list, 「制作失敗」 / 「裁縫失敗」 have none (Text_Production_*_FailGet: 手工艺失败获得了 / 制造失败 / 纺织失败)
+        // Part of the recipe's materials comes back for all three (仕様 2026-12-20; the share is from a recorded 手芸). What a failed 手芸 gives is in no table
+        // (one recorded recipe gave 鉄片 ×1, itself a material of that recipe), so nothing is given (仕様 2026-12-20).
+        if (!ok) ReturnOnFail(s, needs.Where(x => x.Key != 11), res, used);
         if (ok)
         {
             Field.Give(s, r.Product, 1, g);
@@ -418,7 +443,7 @@ public static class Extras
                 Account.Consume(s, q.ItemId, num, used);
                 var gb = StartGlobalBuff(s, ab.Buff, ab.Seconds * num);
                 foreach (var c in used) g.Pack.Insert(0, c);
-                Log.Info($"アイテム使用 {GameData.ItemName((int)q.ItemId)}×{num}：効果は {DateTimeOffset.FromUnixTimeSeconds(gb.EndTime).ToLocalTime():yyyy-MM-dd HH:mm} まで");
+                Log.Info($"アイテム使用 {GameData.ItemName((int)q.ItemId)}×{num}：効果は {DateTimeOffset.FromUnixTimeSeconds(gb).ToLocalTime():yyyy-MM-dd HH:mm} まで");
                 var ao = Field.WithPack(new ItemUseRsp { Status = StatusCode.Ok }, g, s);
                 ao.Add(new PlayerBuffNotice { Status = StatusCode.Ok, PlayerBuffs = { GlobalBuffs(s) } });
                 return ao;
@@ -455,8 +480,11 @@ public static class Extras
         var add = Achievements.SkillEffect(s, (int)LifeType.Cooking, ELifeSpellEffectType.FoodTimeAdd).P1;
         var end = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)(a.FoodEffectTypeParam * (1 + (double)add) + 1e-6);
         s.Ext.FoodBuffs[(uint)a.BuffID] = end;
-        return new Buff { BuffId = (uint)a.BuffID, EndTime = end };
+        return BuffPb(s, (uint)a.BuffID, end);
     }
+
+    /// <summary>The end is kept in real time and sent on the clock the client compares it with (a past period / channel date).</summary>
+    static Buff BuffPb(PlayerSave s, uint id, long end) => new() { BuffId = id, EndTime = end + Commerce.OffsetSeconds(s) };
 
     /// <summary>
     /// Agentia item -> GlobalBuff (NewGlobalBuffDefineType 1 FashionBecomeFemale 481 女装の魂, 2 FashionBecomeMale 491 薔薇の心,
@@ -474,12 +502,11 @@ public static class Extras
     }
 
     /// <summary>A global buff runs on from its current end when used again.</summary>
-    static Buff StartGlobalBuff(PlayerSave s, uint id, long seconds)
+    static long StartGlobalBuff(PlayerSave s, uint id, long seconds)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var from = s.Ext.GlobalBuffs.TryGetValue(id, out var end) && end > now ? end : now;
-        s.Ext.GlobalBuffs[id] = from + seconds;
-        return new Buff { BuffId = id, EndTime = from + seconds };
+        return s.Ext.GlobalBuffs[id] = from + seconds;
     }
 
     /// <summary>The global buffs still running (PlayerLoginRsp.playerBuffs GLOBAL, PlayerBuffNotice).</summary>
@@ -488,7 +515,7 @@ public static class Extras
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach (var k in s.Ext.GlobalBuffs.Where(x => x.Value <= now).Select(x => x.Key).ToList()) s.Ext.GlobalBuffs.Remove(k);
         var p = new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Global };
-        foreach (var (id, end) in s.Ext.GlobalBuffs.OrderBy(x => x.Key)) p.BuffLst.Add(new Buff { BuffId = id, EndTime = end });
+        foreach (var (id, end) in s.Ext.GlobalBuffs.OrderBy(x => x.Key)) p.BuffLst.Add(BuffPb(s, id, end));
         return p;
     }
 
@@ -498,7 +525,7 @@ public static class Extras
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach (var k in s.Ext.FoodBuffs.Where(x => x.Value <= now).Select(x => x.Key).ToList()) s.Ext.FoodBuffs.Remove(k);
         var p = new PlayerBuff { SystemType = PlayerBuff.Types.BuffSystemType.Life };
-        foreach (var (id, end) in s.Ext.FoodBuffs) p.BuffLst.Add(new Buff { BuffId = id, EndTime = end });
+        foreach (var (id, end) in s.Ext.FoodBuffs) p.BuffLst.Add(BuffPb(s, id, end));
         return p;
     }
 
@@ -769,12 +796,27 @@ public static class Extras
         if (s.WorldLevel == 1 && !s.Ext.WorldLevels.Contains(1)) { s.WorldLevel = 0; Log.Info("フィールドLvを 0 に戻しました（未解放の 1 だったため）"); }
     }
 
+    /// <summary>The conditions of every フィールドLv; the count stops at the goal (recording 2026-12-03, Lv50: 25, 1, 30, 1, 35 …).</summary>
+    static List<Pb.Achieve> WorldAchieves(PlayerSave s) => WorldLevelRows.Value.SelectMany(w => w.WorldLevelInfo).Select(i => new Pb.Achieve
+    {
+        AchieveId = (uint)i.AchieveID,
+        Count = (ulong)Math.Clamp(WorldAchieveCount(s, (uint)i.AchieveID), 0, Math.Max(1, GameData.Achieves.GetValueOrDefault(i.AchieveID)?.CountParam ?? 1)),
+    }).ToList();
+
+    /// <summary>Those that changed since the client asked (WorldLevelAchieveListReq, once after logging in).</summary>
+    public static List<Pb.Achieve> WorldAchieveChanges(PlayerSave s)
+    {
+        if (s.SentWorldAchieves is not { } sent) return new();
+        var l = WorldAchieves(s).Where(a => sent.GetValueOrDefault(a.AchieveId) != a.Count).ToList();
+        foreach (var a in l) sent[a.AchieveId] = a.Count;
+        return l;
+    }
+
     public static List<IMessage> WorldLevelList(PlayerSave s)
     {
         var rsp = new WorldLevelAchieveListRsp { Status = StatusCode.Ok };
-        foreach (var w in WorldLevelRows.Value)
-            foreach (var i in w.WorldLevelInfo)
-                rsp.Achieves.Add(new Pb.Achieve { AchieveId = (uint)i.AchieveID, Count = (ulong)Math.Max(0, WorldAchieveCount(s, (uint)i.AchieveID)) });
+        rsp.Achieves.AddRange(WorldAchieves(s));
+        s.SentWorldAchieves = rsp.Achieves.GroupBy(a => a.AchieveId).ToDictionary(g => g.Key, g => g.First().Count);
         rsp.UnlockWorldLevels.AddRange(UnlockedWorldLevels(s));
         return new() { rsp };
     }
@@ -1066,6 +1108,19 @@ public static class Extras
 
     static bool HasAttachment(MailBriefData d) => d.Reward.Count > 0 || d.Items.Count > 0;
 
+    /// <summary>A mail of the Mail table (title, sender and text come from modelId) with attachments; unread. Kept 30 days like the recorded ones.</summary>
+    public static MailBriefData SendMail(PlayerSave s, uint model, IEnumerable<BaseItem> items)
+    {
+        var d = new MailBriefData
+        {
+            MailId = s.Ext.NextMailId++, ModelId = model, ContentType = MailContentType.TextId, OverdueDay = 30,
+            SendTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + Commerce.OffsetSeconds(s),
+        };
+        d.Items.AddRange(items);
+        s.Ext.Mails.Add(new MailSave { Raw = Account.ToB64(d), State = (int)MailState.Unread });
+        return d;
+    }
+
     public static List<IMessage> GetMails(Store store)
     {
         var rsp = new GetMailsRsp { Status = StatusCode.Ok };
@@ -1201,7 +1256,26 @@ public static class Extras
     public const uint CampFireItem = 2050; // recording: one 2050 used per camp fire
 
     public static IEnumerable<CampFire> CampFires(PlayerSave s) =>
-        s.Ext.CampFires.Where(f => f.Scene == s.SceneId).Select(f => new CampFire { Id = f.Id, PlayerId = s.UserId, Pos = Account.ToPb(f.Pos), Rot = Account.ToPb(f.Rot), PlaceTime = f.Time, ActionId = f.Action });
+        s.Ext.CampFires.Where(f => f.Scene == s.SceneId && Burning(f)).Select(f => new CampFire { Id = f.Id, PlayerId = s.UserId, Pos = Account.ToPb(f.Pos), Rot = Account.ToPb(f.Rot), PlaceTime = f.Time + Commerce.OffsetSeconds(s), ActionId = f.Action });
+
+    /// <summary>GlobalConfig BonfireTime: seconds a camp fire burns, by its action.</summary>
+    static bool Burning(CampFireSave f) =>
+        DateTimeOffset.UtcNow.ToUnixTimeSeconds() < f.Time + f.Action switch { 1051 => 300, 1052 => 480, _ => 180 };
+
+    /// <summary>Burnt-out fires: RemoveCampFireNotice, 180 s after placing a 1050 (recording 2026-12-03). ≤ 0.5.2.3 left them.</summary>
+    public static RemoveCampFireNotice? CampFireChanges(PlayerSave s)
+    {
+        var gone = s.Ext.CampFires.Where(f => !Burning(f)).ToList();
+        if (gone.Count == 0) return null;
+        s.Ext.CampFires.RemoveAll(gone.Contains);
+        var n = new RemoveCampFireNotice { Status = StatusCode.Ok };
+        n.CampFireId.AddRange(gone.Where(f => f.Scene == s.SceneId).Select(f => f.Id));
+        return n.CampFireId.Count > 0 ? n : null;
+    }
+
+    /// <summary>「焚き火付近」: Life_Cooking_Fire_Radius 5 m from a burning fire (positions are in 1/100 m).</summary>
+    public static bool NearCampFire(PlayerSave s) => s.Pos is { } p && s.Ext.CampFires.Any(f => f.Scene == s.SceneId && Burning(f) && f.Pos is { } q
+        && Math.Pow(p.X - q.X, 2) + Math.Pow(p.Y - q.Y, 2) + Math.Pow(p.Z - q.Z, 2) <= 500d * 500d);
 
     /// <summary>One camp fire per player: a new one replaces the previous.</summary>
     public static List<IMessage> PlaceCampFire(PlayerSave s, PlaceCampFireReq q)
@@ -1277,7 +1351,9 @@ public static class Extras
         if (!s.Outfits.Contains(q.OutfitId) || !x.Colorant.TryGetValue(q.OutfitId, out var colorant)) return new() { new OutfitDyeRsp { Status = StatusCode.BadReq, OutfitId = q.OutfitId } };
         // a slot not opened (GenericGameAReq 5 or OutfitDyeUnlockIndexReq) cannot be dyed (2.31)
         if (!DyeSlotOpen(s, q.OutfitId, q.SchemeIndex)) return new() { new OutfitDyeRsp { Status = StatusCode.OutfitSchemeIndexNotUnlock, OutfitId = q.OutfitId } };
-        bool specify = q.SpecifyColor is { } sc0 && (sc0.Red | sc0.Green | sc0.Blue) != 0;
+        // UIFashionSystem.GetFashionColor sends specifyColor only when a colour was asked for (null for a roll), so its
+        // presence tells it; 0,0,0 is black. ≤ 0.5.2.3 took black for "not given" and rolled (不具合 2026-12-23).
+        bool specify = q.SpecifyColor != null;
         var (cItem, cNum) = GameData.ConfigItem("Fashion_Customize_Color_Price", Account.FreeCrystal, 100);
         if (specify && Account.Payable(s, cItem) < cNum) return new() { new OutfitDyeRsp { Status = StatusCode.ItemNotEnough, OutfitId = q.OutfitId } };
         var used = new List<ItemDetail>();
@@ -1298,7 +1374,7 @@ public static class Extras
         // totalGuaranteeDyeNum counts the random rolls; at 5 the next roll is the chosen swatch and the count starts
         // again. The chosen swatch coming by luck does not reset it (recording 2026-12-03: the count went 3 -> 4 on a roll).
         ColorSave c;
-        if (q.SpecifyColor is { } sc && (sc.Red | sc.Green | sc.Blue) != 0) c = new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue };
+        if (q.SpecifyColor is { } sc) c = new ColorSave { Pos = pos, R = sc.Red, G = sc.Green, B = sc.Blue };
         else if (DyeSwirl.FixedColor(colorant) is { } f) c = new ColorSave { Pos = pos, R = f.R, G = f.G, B = f.B };
         else
         {
@@ -1483,6 +1559,10 @@ public sealed class ExtraSave
     public uint DailyPending { get; set; }
     public List<MailSave> Mails { get; set; } = new();
     public uint NextMailId { get; set; } = 1;
+    /// <summary>The own garden is closed to others (SwitchGardenStatusReq); its password and the real time (s) that ends.</summary>
+    public bool GardenClosed { get; set; }
+    public string GardenPassword { get; set; } = "";
+    public long GardenPasswordExpire { get; set; }
     public Dictionary<uint, ExploreSave> Explores { get; set; } = new();
     public Dictionary<uint, SchemeSave> Schemes { get; set; } = new();
     public Dictionary<uint, PlacedSave> Placed { get; set; } = new();

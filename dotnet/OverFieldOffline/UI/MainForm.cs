@@ -58,8 +58,11 @@ public sealed class MainForm : Form
                                      BuildSlotRow());
         var status = Group("状態", Row(_stHosts), Row(_stSdk), Row(_stPatch), Row(_stData), Row(_stServer));
 
+        var btnCompanion = new Button { Text = "同行キャラ...", AutoSize = true, Height = 34 };
+        CompanionForm? companion = null;
+        btnCompanion.Click += (_, _) => { if (companion is { IsDisposed: false }) companion.Activate(); else (companion = new CompanionForm(_host)).Show(this); };
         var play = Group("サービス終了後：オフラインで遊ぶ",
-            Row(_btnPlay, Hint("ローカルサーバーを起動し、このツールからゲームを起動します。\n※ Steam の「プレイ」ではなく、必ずこのボタンから起動してください。")));
+            Row(_btnPlay, Hint("ローカルサーバーを起動し、このツールからゲームを起動します。\n※ Steam の「プレイ」ではなく、必ずこのボタンから起動してください。"), btnCompanion));
         var cap = Group("サービス終了前：自分のアカウントを記録する（推奨）",
             Row(_btnCapture, Hint("実サーバーとの通信を中継しながら記録します。ゲーム内で各メニューを\n一通り開いた後、ゲームを終了して「サーバー停止」を押すと取り込まれます。")));
 

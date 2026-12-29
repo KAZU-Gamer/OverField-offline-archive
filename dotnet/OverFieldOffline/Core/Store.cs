@@ -322,6 +322,8 @@ public sealed class PlayerSave
     /// <summary>Achievement progress (Achieve.ID -> count) for achievements, life achievements and life level tasks.</summary>
     public Dictionary<uint, long> AchieveCounts { get; set; } = new();
     public HashSet<uint> RewardedAchieves { get; set; } = new();
+    /// <summary>When an achievement of the achievement screen was reached (Achieve.ID -> Unix seconds on the game's clock).</summary>
+    public Dictionary<uint, long> AchieveFinished { get; set; } = new();
     public HashSet<uint> RewardedAchieveGroups { get; set; } = new();
     public SeedBaseline? Baseline { get; set; }
     public List<QuestSave> Quests { get; set; } = new();
@@ -405,7 +407,13 @@ public sealed class PlayerSave
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingQuests { get; set; } = new();
     /// <summary>Life skills: changed level tasks / life achievements (Achieve.ID) and life types with new proficiency (Achievements.LifeNotices).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingLifeTasks { get; set; } = new();
+    /// <summary>The clock (PlayerTimeOffset) the times of running studies and buffs were last sent on.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public long? SentClock { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingLifeAchieves { get; set; } = new();
+    /// <summary>Counts of the achievement screen and the characters that changed, those just reached, and the フィールドLv conditions as last sent (Achievements.LifeNotices).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingAchieves { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public HashSet<uint> PendingAchieveFinish { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public Dictionary<uint, ulong>? SentWorldAchieves { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public HashSet<int> PendingLifeTypes { get; set; } = new();
 
     static uint NewUid() => (uint)Random.Shared.Next(100_000_000, 999_999_999);
@@ -633,6 +641,7 @@ public sealed class Store
         foreach (var p in SavedProps) p.SetValue(s, p.GetValue(old));
         s.PendingPack.Clear(); s.PendingUnlocks.Clear(); s.PendingNotices.Clear(); s.PendingQuests.Clear();
         s.PendingLifeTasks.Clear(); s.PendingLifeAchieves.Clear(); s.PendingLifeTypes.Clear();
+        s.PendingAchieves.Clear(); s.PendingAchieveFinish.Clear();
         s.PendingFlagAdd.Clear(); s.PendingFlagRemove.Clear();
         s.LevelDirty = false; s.TempPickup = false;
     }

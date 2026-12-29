@@ -1559,7 +1559,7 @@ public static class Field
             {
                 // every riddle has NewGainRewardType = TreasureBox: the reward comes in a RiddleTreasureBox (id = RewardPoolID)
                 if (cfg.NewGainRewardType == 1 && RiddleBoxIds.Value.Contains(cfg.RewardPoolID))
-                    box = NewDynamicBox(s, (uint)cfg.RewardPoolID, Roll(s, cfg.RewardPoolID).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList());
+                    box = NewDynamicBox(s, (uint)cfg.RewardPoolID, StageBoxContents(s, cfg.RewardPoolID));
                 else GivePool(s, cfg.RewardPoolID, g);
             }
             quests.AddRange(Account.Progress(s, EAchieveCondition.FinishRiddle, req.RiddleId));
@@ -1586,10 +1586,14 @@ public static class Field
     static uint ChallengeStar(uint id, uint useTimeMs) =>
         ChallengeCfg.Value.TryGetValue(id, out var c) ? Stars(c.StarTimer1, c.StarTimer2, c.StarTimer3, useTimeMs) : 0;
 
-    /// <summary>Box 2001 as recorded (riddles and challenges alike): player exp 175 and 102 ×10; the reward pool if it exists.</summary>
-    static List<ItemCount> ChallengeBoxContents(PlayerSave s)
+    /// <summary>
+    /// Box 2001 as recorded (2026-12-03, riddles 902003 / 802001 / 802003 and challenges 602004 / 502003 alike): player exp
+    /// 175 and 102 ×10. Its RewardPool is not in the client's table. ≤ 0.5.2.3 took the RewardItemPool with the same
+    /// number, which is something else (エナジードリンクL ×10; 不具合 2026-12-27).
+    /// </summary>
+    static List<ItemCount> StageBoxContents(PlayerSave s, int pool)
     {
-        var l = Roll(s, (int)ChallengeBox).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList();
+        var l = GameData.RewardPools.ContainsKey(pool) ? Roll(s, pool).Select(x => new ItemCount { Id = x.Item, Num = x.Num }).ToList() : new();
         return l.Count > 0 ? l : new() { new ItemCount { Id = Account.ExpItem, Num = 175 }, new ItemCount { Id = 102, Num = 10 } };
     }
 
@@ -1610,7 +1614,7 @@ public static class Field
         {
             c.Star = Math.Max(c.Star, ChallengeStar(req.ChallengeId, req.UseTime));
             // recording 2026-12-03: the first clear of 602004 / 502003 put box 2001 (exp 175 + 102 ×10) next to the player
-            if (firstClear) box = NewDynamicBox(s, ChallengeBox, ChallengeBoxContents(s));
+            if (firstClear) box = NewDynamicBox(s, ChallengeBox, StageBoxContents(s, (int)ChallengeBox));
         }
         var rsp = new ChallengeStateUpdateRsp { Status = StatusCode.Ok, ChallengeData = new ChallengeData { ChallengeId = req.ChallengeId, State = (BattleState)c.State, UseTime = c.UseTime, Star = c.Star }, DynamicTreasureBoxBaseInfo = box };
         return WithPack(rsp, new Grants(), s, quests);

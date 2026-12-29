@@ -45,7 +45,10 @@ public static class Handlers
             if (q.Expression != 0) Account.Progress(s.Save, EAchieveCondition.Emotion, q.Expression);
             return Out(new SendChatMsgRsp { Status = StatusCode.Ok, Text = q.Text });
         }),
-        ["SendActionReq"] = Gen((s, p, r) => SendAction(s.Save, ((SendActionReq)r).ActionId)),
+        ["SendActionReq"] = Gen((s, p, r) => { var id = ((SendActionReq)r).ActionId; s.Companions?.OnUserAction(id); return SendAction(s.Save, id); }),
+        // 2 人の動作: the player joins the companion (Companion.cs)
+        ["MultipleActionAcceptReq"] = Gen((s, p, r) => Out(new MultipleActionAcceptRsp { Status = s.Companions?.OnAccept((MultipleActionAcceptReq)r) == true ? StatusCode.Ok : StatusCode.Fail })),
+        ["OtherPlayerInfoReq"] = Gen((s, p, r) => s.Companions?.Info((OtherPlayerInfoReq)r) is { } info ? Out(info) : null),
         ["GachaListReq"] = Gen((s, p, r) => Out(Commerce.GachaList(s.Save))),
         ["GachaReq"] = Gen((s, p, r) => Out(Commerce.Gacha(s.Save, (GachaReq)r))),
         // answers that depend on the request: the recorded answer to the same list type / character, else empty
@@ -152,7 +155,16 @@ public static class Handlers
         ["BossRushQuestRewardReq"] = Gen((s, p, r) => Out(Dungeons.BossRushQuestReward(s.Save, (BossRushQuestRewardReq)r))),
         ["ChallengeFriendRankReq"] = Gen((s, p, r) => Out(Dungeons.ChallengeFriendRank(s.Save))),
         // the live server echoes the seat (recorded SceneSitChairRsp of other players)
-        ["SceneSitChairReq"] = Gen((s, p, r) => { var q = (SceneSitChairReq)r; return Out(new SceneSitChairRsp { Status = StatusCode.Ok, PlayerId = (uint)s.Save.UserId, ChairId = q.ChairId, SeatId = q.SeatId, IsSit = q.IsSit }); }),
+        ["SceneSitChairReq"] = Gen((s, p, r) => { var q = (SceneSitChairReq)r; s.Companions?.OnUserSit(q); return Out(new SceneSitChairRsp { Status = StatusCode.Ok, PlayerId = (uint)s.Save.UserId, ChairId = q.ChairId, SeatId = q.SeatId, IsSit = q.IsSit }); }),
+        // the same for a seat of a vehicle: VehicleEntity.UpdateSceneSitVehicleRspCallback seats the player from the answer
+        ["SceneSitVehicleReq"] = Gen((s, p, r) => { var q = (SceneSitVehicleReq)r; s.Companions?.OnUserRide(q); return Out(new SceneSitVehicleRsp { Status = StatusCode.Ok, PlayerId = (uint)s.Save.UserId, ChairId = q.ChairId, SeatId = q.SeatId, IsSit = q.IsSit }); }),
+        // 楽譜の演奏: MusicalInstrumentSystem.OnPlayMusicNoteRsp starts the score of the answer at start_time (note 0 = stop). The
+        // client compares it with TimeTool.GetSystemMillTimeStamp: the PC's clock in ms, without the period offset.
+        ["PlayMusicNoteReq"] = Gen((s, p, r) => { var q = (PlayMusicNoteReq)r; return Out(new PlayMusicNoteRsp { Status = StatusCode.Ok, PlayerId = s.Save.UserId, MusicNoteId = q.MusicNoteId, StartTime = q.MusicNoteId == 0 ? 0 : Commerce.RealNowMs }); }),
+        // ハイタッチなどの 2 人の動作: waits for a partner (ClapResultNotice), the companion when there is one
+        ["ClapReq"] = Gen((s, p, r) => { var q = (ClapReq)r; s.Companions?.OnClap(q); return Out(new ClapRsp { Status = StatusCode.Ok, MovementId = q.MovementId, IsCancel = q.IsCancel }); }),
+        ["SwitchGardenStatusReq"] = Gen((s, p, r) => Out(Garden.SwitchStatus(s.Save, (SwitchGardenStatusReq)r))),
+        ["OutfitHideSwitchReq"] = Gen((s, p, r) => Out(Account.OutfitHide(s.Save, NameOf(s, null), (OutfitHideSwitchReq)r))),
         ["PlayerAbilityListReq"] = Gen((s, p, r) =>
         {
             var rsp = new PlayerAbilityListRsp { Status = StatusCode.Ok };
@@ -191,7 +203,7 @@ public static class Handlers
         ["CharacterEquipUpdateReq"] = Gen((s, p, r) => Out(Equipment.EquipUpdate(s.Save, (CharacterEquipUpdateReq)r))),
         ["CharacterEquipPresetSwitchReq"] = Gen((s, p, r) => Out(Equipment.PresetSwitch(s.Save, (CharacterEquipPresetSwitchReq)r))),
         ["UpdateCharacterAppearanceReq"] = Gen((s, p, r) => Out(Equipment.UpdateAppearance(s.Save, (UpdateCharacterAppearanceReq)r))),
-        ["CharacterGatherWeaponUpdateReq"] = Gen((s, p, r) => Out(Equipment.GatherWeaponUpdate(s.Save, (CharacterGatherWeaponUpdateReq)r))),
+        ["CharacterGatherWeaponUpdateReq"] = Gen((s, p, r) => { var q = (CharacterGatherWeaponUpdateReq)r; s.Companions?.OnUserTool(q); return Out(Equipment.GatherWeaponUpdate(s.Save, q)); }),
         ["LockEquipReq"] = Gen((s, p, r) => Out(Equipment.Lock(s.Save, (LockEquipReq)r))),
         ["GetWeaponReq"] = Gen((s, p, r) => Out(Equipment.GetWeapons(s.Save, (GetWeaponReq)r))),
         ["GetArmorReq"] = Gen((s, p, r) => Out(Equipment.GetArmors(s.Save, (GetArmorReq)r))),
@@ -367,9 +379,12 @@ public static class Handlers
             sv.PendingFlagRemove.Clear();
         }
         World.SyncExploration(sv);
+        // level, star, items owned: not while only positions come in
+        if (o.Any(m => m.Name is not (nameof(PlayerSceneRecordRsp) or nameof(PlayerPingRsp) or nameof(PlayerSceneSyncDataNotice)))) Achievements.Refresh(sv);
         var (lifeFirst, lifeLast) = Achievements.LifeNotices(sv); // 生活スキル: 熟練度・図鑑の達成・レベルのミッションの回数
         o.InsertRange(0, lifeFirst.Select(OutMsg.Of));
         o.AddRange(lifeLast.Select(OutMsg.Of));
+        if (Extras.CampFireChanges(sv) is { } fire) o.Add(OutMsg.Of(fire)); // 燃え尽きた焚き火
         if (Laplace.Changes(sv) is { } badge) o.Add(OutMsg.Of(badge));
         foreach (var m in WishQuests.Changes(sv)) o.Add(OutMsg.Of(m)); // 祈願クエスト: 05:00 を越えたら新しい 4 つ・祈願石への変換
         if (PartTime.Changes(sv) is { } jobs) o.Add(OutMsg.Of(jobs)); // アルバイト: 受け取ったら次の 1 つ、05:00 を越えたら・解放されたら新しい 5 つ
@@ -583,6 +598,7 @@ public static class Handlers
             // this answer's unlockFunctions, so no separate notice
             foreach (var id in Unlocks.CatchUp(sv)) sv.PendingUnlocks.Remove(id);
             World.RestoreScenicFlags(sv); // 景勝地のマーカー（≤ 0.5.2 は達成後に消していた）
+            Achievements.RestoreAbility(sv); // 生活スキルの能力アップ（≤ 0.5.2.3 は渡していなかった）
             World.CatchUpScenicPhotos(sv); // 写真 of scenic spots finished before the fix (they open the 文献 collectibles)
             rsp.UnlockFunctions.Clear();
             rsp.UnlockFunctions.AddRange(sv.UnlockFunctions);
@@ -625,7 +641,7 @@ public static class Handlers
             Safe(() => outList.AddRange(Activities.LoginNotices(sv).Select(OutMsg.Of).ToList())); // マンスリーパスの毎日の報酬
             Safe(() => outList.Add(OutMsg.Of(Activities.GiftNotice(sv)))); // パック (ActivityGift)
             s.Store.Persist();
-            outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, rsp.PlayerName)));
+            outList.Add(OutMsg.Of(SceneNotice(s, rsp.PlayerName)));
             outList.Add(OutMsg.Of(BattlePass.InfoNotice(s.Cfg, sv)));
         }
         else outList.AddRange(Followups(s, "PlayerMainDataReq", "PlayerMainDataRsp"));
@@ -691,7 +707,7 @@ public static class Handlers
         var sv = s.Save;
         var o = Out(World.DungeonExit(sv));
         o.Add(OutMsg.Of(new ChangeSceneChannelRsp { Status = StatusCode.Ok, SceneId = sv.SceneId, ChannelId = sv.ChannelId }));
-        o.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, NameOf(s, null))));
+        o.Add(OutMsg.Of(SceneNotice(s, NameOf(s, null))));
         return o;
     }
 
@@ -754,13 +770,21 @@ public static class Handlers
             s.Store.Persist();
         }
         outList.AddRange(Out(new ChangeSceneChannelRsp { Status = StatusCode.Ok, SceneId = scene, ChannelId = channel })); // the live answer has no channel_label (SceneDataNotice carries it)
-        outList.Add(OutMsg.Of(Garden.SceneData(s.Cfg, sv, NameOf(s, null))));
+        outList.Add(OutMsg.Of(SceneNotice(s, NameOf(s, null))));
         if (changed.Count > 0) outList.Add(QuestNotice(changed));
         if (passUnlock != null) outList.Add(OutMsg.Of(passUnlock));
         Flush(sv, outList);
         s.Store.Persist();
         Log.Info($"シーン {scene} チャンネル {channel}{(Garden.IsHome(scene) ? (Garden.IsMyChannel(sv, channel) ? "（マイチャンネル）" : Garden.IsNoFurnitureChannel(s.Cfg, channel) ? $"（オープンチャンネル {Garden.BaseChannel(s.Cfg, channel)}）" : "（オープンチャンネル）") : "")}");
         return outList;
+    }
+
+    /// <summary>The scene the player enters, with the companion when one is out.</summary>
+    static SceneDataNotice SceneNotice(GateSession s, string name)
+    {
+        var n = Garden.SceneData(s.Cfg, s.Save, name);
+        s.Companions?.AddTo(n.Data, s);
+        return n;
     }
 
     /// <summary>Remember the latest position so the next login starts where you left off.</summary>
@@ -777,6 +801,7 @@ public static class Handlers
             if (ch.Rot != null) s.Save.Rot = Account.FromPb(ch.Rot);
             s.MarkDirty();
         }
+        if (ch != null && s.Save.DungeonId == 0) s.Companions?.OnRecord(ch);
         var o = Out(new PlayerSceneRecordRsp { Status = StatusCode.Ok });
         if (travel != null) o.Add(travel.Value);
         // the weather of ガーデン・ロータ turned (same schedule as the forecast): push it

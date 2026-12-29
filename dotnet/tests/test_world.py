@@ -155,6 +155,10 @@ try:
     c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004))
     r = c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004, battle_state=1, use_time=36573)); ch = r["ChallengeStateUpdateRsp"]
     check("challenge 602004 in 36.6 s: 2 stars and box 2001 on the first clear", ch.challenge_data.star == 2 and ch.dynamicTreasureBoxBaseInfo.boxId == 2001, ch)
+    bx = ch.dynamicTreasureBoxBaseInfo.index; c.call(P.new("TreasureBoxOpenReq", boxType=1, treasureBoxIndex=bx, loc_type=0))
+    t = c.call(P.new("TreasureBoxPickupReq", boxType=1, boxIndex=bx, pickIndex=-1, loc_type=0))["TreasureBoxPickupRsp"]
+    got = [(x.mainItem.itemId, x.mainItem.baseItem.num) for x in t.items]
+    check("its contents: exp 175 and 102 x10 as recorded", got == [(1, 175), (102, 10)], got)
     r = c.call(P.new("ChallengeStateUpdateReq", challenge_id=602004, battle_state=1, use_time=36000))
     check("second clear: no box", not r["ChallengeStateUpdateRsp"].HasField("dynamicTreasureBoxBaseInfo"), r["ChallengeStateUpdateRsp"])
     r = c.call(P.new("AcceptQuestReq", questId=1000301, questType=1))

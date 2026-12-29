@@ -36,6 +36,14 @@ static class Program
                 case "restore": return Restore(cfg);
                 case "collected-library-check": return CollectedLibraryChecks.Run();
                 case "field-map-check": return FieldMapChecks.Run();
+                case "companion-check": return Companion.Check(); // heights of the ground against the starting points of the fields
+                case "companion": // companion [serve]: the window of the companion alone; serve: with the server
+                    ApplicationConfiguration.Initialize();
+                    var companionHost = new ServerHost();
+                    if (args.Length > 1 && args[1] == "serve") companionHost.Start(cfg, ServerMode.Offline);
+                    Application.Run(new UI.CompanionForm(companionHost));
+                    companionHost.Stop();
+                    return 0;
                 case "field-map": // field-map [scene]: the 3D map alone
                     ApplicationConfiguration.Initialize();
                     Application.Run(new UI.FieldMap3DForm(new ServerHost(), scene: args.Length > 1 ? uint.Parse(args[1]) : 4));

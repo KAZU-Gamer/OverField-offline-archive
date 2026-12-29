@@ -171,6 +171,11 @@ public static class Life
             {
                 // 大きさの達人: その大きさ（NewSizeType 1 小 / 2 中 / 3 大）の魚の重みを 1 + 効果値に
                 var w = cand.Select(f => 1.0 + f.NewSizeType switch { 1 => Sk(ELifeSpellEffectType.FishingSmallRateAdd), 2 => Sk(ELifeSpellEffectType.FishingMediumRateAdd), 3 => Sk(ELifeSpellEffectType.FishingLargeRateAdd), _ => 0 }).ToList();
+                // 「品質が高い餌箱ほど、高レベルの魚を釣り上げる確率が高くなります」; each fish names its grade (「N級の餌箱を使うとより入手しやすく
+                // なる」 = needed level 1-2 → 1 … 9-10 → 5; the four pieces of junk name none). How much is not in the data: ×3 (estimate)
+                if (bait is >= 5021001 and <= 5021005)
+                    for (int i = 0; i < cand.Count; i++)
+                        if (cand[i].ID is not (>= 5022001 and <= 5022004) && (cand[i].NeedLevel + 1) / 2 == bait - 5021000) w[i] *= 3;
                 var pick = rnd.NextDouble() * w.Sum();
                 fish = cand[^1];
                 for (int i = 0; i < cand.Count; i++) { if (pick < w[i]) { fish = cand[i]; break; } pick -= w[i]; }

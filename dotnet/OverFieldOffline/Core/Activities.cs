@@ -141,8 +141,11 @@ public static class Activities
         return new() { MonthNotice(s), p };
     }
 
+    /// <summary>The end on the clock the client compares it with (a past period / channel date).</summary>
+    static long MonthCardSent(PlayerSave s) => s.Ext.MonthCardOverdue == 0 ? 0 : s.Ext.MonthCardOverdue + Commerce.OffsetSeconds(s);
+
     static MonthCardNotice MonthNotice(PlayerSave s) =>
-        new() { Status = StatusCode.Ok, OverDueTime = s.Ext.MonthCardOverdue, IsRewardToday = s.Ext.MonthCardRewardDay == Today };
+        new() { Status = StatusCode.Ok, OverDueTime = MonthCardSent(s), IsRewardToday = s.Ext.MonthCardRewardDay == Today };
 
     public static List<IMessage> MonthCardReward(PlayerSave s)
     {
@@ -156,7 +159,7 @@ public static class Activities
     /// <summary>MainData: monthCardOverDueTime (seconds: DateTimeUtils.ServerTimeStamp2DateTime) and the days rewarded.</summary>
     public static void FillMainData(PlayerSave s, PlayerMainDataRsp rsp)
     {
-        rsp.MonthCardOverDueTime = s.Ext.MonthCardOverdue;
+        rsp.MonthCardOverDueTime = MonthCardSent(s);
         rsp.MonthCardRewardDays = s.Ext.MonthCardRewardDays;
         rsp.RewardLevels.Clear();
         rsp.RewardLevels.AddRange(s.Ext.RewardLevels.OrderBy(x => x));

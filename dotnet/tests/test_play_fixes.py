@@ -693,5 +693,41 @@ with open(os.path.join(rec2, "packets.jsonl"), "w") as f:
 im = run("import", rec2)
 check("import of a recording made on another gate port (46010): imported from that port", im.returncode == 0 and "PlayerLoginRsp" in json.dumps(json.load(open(rp))), im.returncode)
 
+# ---- 不具合 2026-12-27: the client asks for the achievements and the フィールドLv conditions once after logging in; a level
+# gained later has to be sent (AchieveNotice), and the date it was reached (AchieveFinishNotice)
+os.remove(rp)  # the recording imported above would be replayed instead
+sv = save(); sv["Level"], sv["Exp"] = 24, 4200  # 100 short of Lv25
+sv["Quests"] = [q for q in sv["Quests"] if q["Id"] != 900101]
+sv["UnlockFunctions"] = [f for f in sv["UnlockFunctions"] if f != 100000032]; sv["Items"].pop("100000032", None)
+F = sv["Field"]; F["Dungeons"].pop("950001", None); F["RemovedFlags"] = [x for x in F.get("RemovedFlags", []) if x != 15401]; F["Riddles"] = {}
+sv["AchieveCounts"] = {k: v for k, v in sv["AchieveCounts"].items() if not k.startswith("6007")}; sv["AchieveFinished"] = {}
+write(sv)
+p = start()
+try:
+    c = Client(); r = login(c)
+    counts = lambda r: {a.achieveId: a.count for n in r["_all"].get("AchieveNotice", []) for a in n.achieves}
+    g = c.call(P.new("GetAchieveOneGroupReq", groupId=60070000))["GetAchieveOneGroupRsp"].currentGroupAchieveInfo
+    lst, fin = {a.achieveId: a.count for a in g.achieveLst}, {a.achieveId: a.finishTime for a in g.finishAchieveLst}
+    check("探求の旅 at Lv24: counts stop at the goal, the reached ones have a date (<= 0.5.2.3: 0001/01/01)", lst.get(60070007) == 8 and lst.get(60070024) == 24 and set(fin) == {60070000 + n for n in range(1, 24)} and min(fin.values()) > 1.7e9, (lst, fin))
+    w = {a.achieveId: a.count for a in c.call(P.new("WorldLevelAchieveListReq"))["WorldLevelAchieveListRsp"].achieves}
+    check("フィールドLv conditions at Lv24: 24 of 25, dungeon 0", w.get(16000201) == 24 and w.get(16000202) == 0, w)
+    scene(c, 1)
+    bx = c.call(P.new("RiddleStateUpdateReq", riddle_id=100001, battle_state=1, is_win=True))["RiddleStateUpdateRsp"].dynamicTreasureBoxBaseInfo.index
+    c.call(P.new("TreasureBoxOpenReq", boxType=1, treasureBoxIndex=bx, loc_type=0))
+    r = c.call(P.new("TreasureBoxPickupReq", boxType=1, boxIndex=bx, pickIndex=-1, loc_type=0)); n = counts(r)
+    done = [x.finishInfo.achieveId for x in r["_all"].get("AchieveFinishNotice", [])]
+    check("Lv25 while playing: リーダーランク counted at once on the achievement screen, with its date", save()["Level"] == 25 and n.get(60070024) == 25 and [x for x in done if x // 10000 == 6007] == [60070024], (r["_order"], n, done))
+    check("... and on the フィールドLv screen (<= 0.5.2.3: only after the next login)", n.get(16000201) == 25 and n.get(16000301) == 25, n)
+    fl = [f for x in r["_all"].get("FlagUnlockAddNotice", []) for f in x.flagIds]; qs = [q.questId for x in r["_all"].get("QuestNotice", []) for q in x.quests]
+    check("... with the quest 900101, its entrance 15401 and ワールドレベル解放", 900101 in qs and 15401 in fl and "PlayerUnlockFunctionNotice" in r, (qs, fl, r["_order"]))
+    r = c.call(P.new("GetAchieveOneGroupReq", groupId=60070000)); check("nothing is sent twice", "AchieveNotice" not in r and "AchieveFinishNotice" not in r, r["_order"])
+    c.call(P.new("DungeonEnterReq", char1=101001, dungeon_id=950001)); r = c.call(P.new("DungeonFinishReq"))
+    check("950001 cleared: its フィールドLv condition is sent as well", counts(r).get(16000202) == 1, (r["_order"], counts(r)))
+    c.call(P.new("DungeonExitReq")); u = c.call(P.new("UnlockWorldLevelReq", world_level=1)).get("UnlockWorldLevelRsp")
+    check("フィールドLv 1 can be unlocked in the same session", u and u.status == 1, u)
+    c.close()
+finally:
+    p.terminate(); p.wait()
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

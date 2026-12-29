@@ -47,16 +47,16 @@ try:
 
     # ------------------------------------------------------------ crafting
     e0 = save()["Items"].get(str(ENERGY), 0)
-    ok = 0; made = 0; mk0 = save()["Items"].get(str(MAKE), 0)
+    ok = 0; made = 0; lost = 0; mk0 = save()["Items"].get(str(MAKE), 0)
     for _ in range(3):
         r = c.call(P.new("MakePropReq", make_id=MAKE)); m = r.get("MakePropRsp")
         if m and m.status == 1:
-            ok += 1
+            ok += 1; lost += not m.lifeCommonResult.isSuccess
             if m.lifeCommonResult.isSuccess: made += sum(x.mainItem.baseItem.num for x in m.lifeCommonResult.resultItems if x.mainItem.itemId == MAKE) or 1
     sv = save()
     check("制作: 3 回とも OK（成功・失敗は確率）", ok == 3, ok)
-    check("制作: エネルギー 50×3 と素材 9×3 を消費", sv["Items"].get(str(ENERGY), 0) == e0 - 150 and sv["Items"].get(str(MAKE_MAT)) == 100 - 27,
-          (e0, sv["Items"].get(str(ENERGY)), sv["Items"].get(str(MAKE_MAT))))
+    check("制作: エネルギー 50×3 と素材 9×3 を消費（失敗した分は 6 ずつ戻る）", sv["Items"].get(str(ENERGY), 0) == e0 - 150 and sv["Items"].get(str(MAKE_MAT)) == 100 - 27 + 6 * lost,
+          (lost, e0, sv["Items"].get(str(ENERGY)), sv["Items"].get(str(MAKE_MAT))))
     check("制作: 成功した分だけ品が増える", sv["Items"].get(str(MAKE), 0) - mk0 == made, (mk0, made, sv["Items"].get(str(MAKE), 0)))
     m = c.call(P.new("MakePropReq", make_id=1)).get("MakePropRsp")
     check("制作: 存在しないレシピは失敗", m and m.status != 1, m and m.status)
@@ -591,11 +591,15 @@ edit_save(lambda d: learn(d, 3, 34500, 10))  # 制作 ワークライフバラ�
 p = start()
 try:
     c = Client(); login(c)
-    e0 = save()["Items"].get(str(ENERGY), 0)
-    m = c.call(P.new("MakePropReq", make_id=MAKE)).get("MakePropRsp")
-    back = {b.itemId: b.num for b in m.lifeCommonResult.skillReturnItems} if m else {}
-    check("制作スキル（ワークライフバランス Lv10）: エネルギー 50 のうち 10 が戻る（skillReturnItems）",
-          m and m.status == 1 and back.get(ENERGY) == 10 and save()["Items"].get(str(ENERGY), 0) == e0 - 40, (back, e0, save()["Items"].get(str(ENERGY))))
+    # 「制作成功後にエネルギーを10回復」: a failure costs all of it (仕様 2026-12-20)
+    seen = {}
+    for _ in range(12):
+        e0 = save()["Items"].get(str(ENERGY), 0)
+        m = c.call(P.new("MakePropReq", make_id=MAKE)).get("MakePropRsp")
+        if not m or m.status != 1: break
+        seen[m.lifeCommonResult.isSuccess] = e0 - save()["Items"].get(str(ENERGY), 0)
+        if True in seen: break
+    check("制作スキル（ワークライフバランス Lv10）: 成功するとエネルギー 50 のうち 10 が戻る", seen.get(True) == 40 and seen.get(False, 50) == 50, seen)
     c.close()
 finally:
     stop(p)
@@ -604,7 +608,7 @@ p = start()
 try:
     c = Client(); login(c)
     m = c.call(P.new("MakePropReq", make_id=MAKE)).get("MakePropRsp")
-    check("制作スキル: 習得していなければ何も戻らない", m and m.status == 1 and len(m.lifeCommonResult.skillReturnItems) == 0, m and list(m.lifeCommonResult.skillReturnItems))
+    check("制作スキル: 習得していなければ何も戻らない", m and m.status == 1 and (len(m.lifeCommonResult.skillReturnItems) == 0 or not m.lifeCommonResult.isSuccess), m and list(m.lifeCommonResult.skillReturnItems))
     c.close()
 finally:
     stop(p)
@@ -623,7 +627,7 @@ for skills, dur, limit, likes in (([(1, 30300, 0), (3, 34200, 0), (3, 34300, 0)]
     try:
         c = Client(); r = login(c)
         lb = [b for x in r["PlayerMainDataRsp"].player_buffs if x.systemType == 2 for b in x.buffLst] if "PlayerMainDataRsp" in r else None
-        t0 = int(time.time())
+        t0 = int(time.time()) + r["PlayerMainDataRsp"].player_time_offset  # the client's clock (an open channel has its own date)
         u = c.call(P.new("ItemUseReq", itemId=FOOD, num=1))
         bn = u.get("PlayerBuffNotice")
         bl = [(b.buffId, b.endTime - t0) for x in bn.player_buffs for b in x.buffLst if x.systemType == 2] if bn else []

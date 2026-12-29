@@ -63,6 +63,7 @@ public static class WishQuests
     {
         var x = s.Ext;
         if (!s.TutorialDone || (x.WishDay == Extras.Today && x.WishTasks.Count > 0)) return false;
+        MailUnclaimed(s);
         s.Quests.RemoveAll(q => IsWish(q.Id));
         var fields = Fields(s);
         var pick = Pool.Value.Where(p => p.Field == 0 || fields.Contains(p.Field)).OrderBy(_ => Random.Shared.Next()).Take(Slots).ToList();
@@ -73,6 +74,22 @@ public static class WishQuests
         x.WishDay = Extras.Today;
         Log.Info("祈願クエスト（日課）を更新：" + string.Join("、", x.WishTasks.Values));
         return true;
+    }
+
+    /// <summary>
+    /// Yesterday's wish quests done but not claimed: their rewards come by mail. GlobalConfig DailyTaskRewardMailId (3202) =
+    /// Mail 20 「祈願クエスト報酬」「あなたは昨日の祈願報酬を受け取るのを忘れていたようで…」. ≤ 0.5.2.3 dropped them.
+    /// </summary>
+    static void MailUnclaimed(PlayerSave s)
+    {
+        var items = new Dictionary<uint, long>();
+        var done = s.Quests.Where(q => IsWish(q.Id) && q.Status != (int)QuestStatus.Finish && (q.Status == (int)QuestStatus.Completed || Account.Done(q))).ToList();
+        foreach (var q in done)
+            foreach (var pool in new[] { GameData.Quests[(int)q.Id].Reward, GameData.Quests[(int)q.Id].FirstReward })
+                if (pool != 0) foreach (var (id, n) in Account.RollRewardPool(s, pool)) items[id] = items.GetValueOrDefault(id) + n;
+        if (items.Count == 0) return;
+        Extras.SendMail(s, (uint)Life.ConfigInt("DailyTaskRewardMailId", 20), items.Select(i => new BaseItem { ItemId = i.Key, Num = i.Value }));
+        Log.Info($"受け取っていない祈願クエスト {done.Count} 件の報酬をメールで送りました");
     }
 
     /// <summary>PlayerMainDataRsp.dailyTask: the slots, today's conversions and the 祈願石 waiting.</summary>
@@ -90,7 +107,10 @@ public static class WishQuests
     /// </summary>
     public static IEnumerable<IMessage> Changes(PlayerSave s)
     {
+        var mails = s.Ext.Mails.Count;
         var fresh = Refresh(s);
+        foreach (var m in s.Ext.Mails.Skip(mails).ToList())
+            if (Account.FromB64<MailBriefData>(m.Raw) is { } mail) yield return new ReceiveMailNotice { Status = StatusCode.Ok, Mail = mail };
         var converted = Extras.ConvertShards(s);
         if (!fresh && !converted) yield break;
         var (done, left) = Extras.DailyExchangeState(s);

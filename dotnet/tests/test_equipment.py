@@ -198,9 +198,9 @@ try:
         r = c.call(P.new("GetLifeInfoReq", life_type=t), wait=0.5)
         x = r.get("GetLifeInfoRsp"); lv[t] = (x.status, x.lifeBaseInfo.level) if x else None
     check("GetLifeInfo: six life types answered Lv1", all(v == (1, 1) for v in lv.values()), lv)
-    r = c.call(P.new("LifeSkillLevelUpReq", life_type=1, skill_id=30100, is_force_study=True))
+    r = c.call(P.new("LifeSkillLevelUpReq", life_type=1, skill_id=30100))
     rsp = r.get("LifeSkillLevelUpRsp")
-    check("LifeSkillLevelUp: cooking skill 30100 Lv1", rsp is not None and rsp.status == 1 and any(k.skillId == 30100 and k.lv == 1 for k in rsp.lifeSkills.lifeSkillInfo), rsp)
+    check("LifeSkillLevelUp: cooking skill 30100 starts its study (the old level + start)", rsp is not None and rsp.status == 1 and any(k.skillId == 30100 and k.lv == 0 and k.startStudyTime > 0 for k in rsp.lifeSkills.lifeSkillInfo), rsp)
     r = c.call(P.new("LifeLeveUpReq", life_type=1))
     check("LifeLeveUp: without proficiency = ProficiencyNotEnough (not a blind Ok)", r.get("LifeLeveUpRsp") and r["LifeLeveUpRsp"].status != 1, r.get("LifeLeveUpRsp"))
 

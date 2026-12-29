@@ -415,6 +415,7 @@ public static class CaptureSeed
         fresh.ObtainedIds.UnionWith(old.ObtainedIds);
         fresh.RewardedStories.UnionWith(old.RewardedStories);
         fresh.RewardedAchieves.UnionWith(old.RewardedAchieves);
+        foreach (var (k, v) in old.AchieveFinished) fresh.AchieveFinished.TryAdd(k, v);
         fresh.RewardedAchieveGroups.UnionWith(old.RewardedAchieveGroups);
         foreach (var (k, v) in old.AchieveCounts) fresh.AchieveCounts[k] = Math.Max(fresh.AchieveCounts.GetValueOrDefault(k), v);
         foreach (var (t, ol) in old.Life)

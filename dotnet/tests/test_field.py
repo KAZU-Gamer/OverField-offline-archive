@@ -197,7 +197,7 @@ try:
     check("riddle solved: reward comes in a RiddleTreasureBox (id = RewardPoolID 2001)", rr.status == 1 and rr.riddle_data.isWin and rr.HasField("dynamicTreasureBoxBaseInfo") and bx.boxId == 2001 and "PackNotice" not in r, rr)
     c.call(P.new("TreasureBoxOpenReq", boxType=1, treasureBoxIndex=bx.index, loc_type=0))
     r = c.call(P.new("TreasureBoxPickupReq", boxType=1, boxIndex=bx.index, pickIndex=-1, loc_type=0))
-    check("riddle box pays RewardPool 2001 on pickup", "PackNotice" in r and len(r["TreasureBoxPickupRsp"].items) > 0, r["_order"])
+    check("riddle box pays exp 175 and 102 x10 as recorded (<= 0.5.2.3: エナジードリンクL x10)", ids(r["TreasureBoxPickupRsp"].items) == [(1, 175), (102, 10)] and "PackNotice" in r, (ids(r["TreasureBoxPickupRsp"].items), r["_order"]))
     r = c.call(P.new("RiddleStateUpdateReq", riddle_id=100001, battle_state=1, is_win=True))
     check("riddle reward not paid twice (no second box)", "PackNotice" not in r and not r["RiddleStateUpdateRsp"].HasField("dynamicTreasureBoxBaseInfo"))
     c.close()

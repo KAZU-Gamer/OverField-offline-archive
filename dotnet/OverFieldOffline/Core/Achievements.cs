@@ -96,6 +96,7 @@ public static class Achievements
         public readonly Dictionary<int, List<M.AchieveConfigure>> ByType = new();
         public readonly Dictionary<uint, (uint Group, int Reward)> Group = new();
         public readonly Dictionary<uint, List<uint>> GroupMembers = new();
+        public readonly HashSet<uint> Character = new();
         public readonly Dictionary<uint, (int Life, uint Proficiency, uint Limit, uint Level)> LifeTask = new();
         public readonly Dictionary<uint, int> LifeReward = new(); // achieve -> life type
         public readonly Dictionary<int, HashSet<uint>> LifeAchieves = new();
@@ -130,7 +131,7 @@ public static class Achievements
         // character achievements (Character.CharacterAchieve: level, star, ascension, battles with / as chief); before 2.32
         // they were not tracked, so 「一緒に100回バトルしよう」 stayed at 0 (不具合 2026-12-09)
         foreach (var row in GameData.LoadTable<M.AllCharacterDatas>("Character").CharacterAchieve.Datas)
-            foreach (var i in row.AchieveInfo) tracked.Add((uint)i.AchieveID);
+            foreach (var i in row.AchieveInfo) { tracked.Add((uint)i.AchieveID); ix.Character.Add((uint)i.AchieveID); }
         foreach (var id in tracked)
             if (GameData.Achieves.TryGetValue((int)id, out var a))
             {
@@ -156,7 +157,12 @@ public static class Achievements
             if (after == before) continue;
             s.AchieveCounts[id] = after;
             if (Idx.Value.LifeTask.TryGetValue(id, out var t)) LifeTaskProgress(s, a, t, after - before);
-            if (Idx.Value.LifeReward.ContainsKey(id) && before < Math.Max(1, a.CountParam)) s.PendingLifeAchieves.Add(id);
+            var goal = Math.Max(1, a.CountParam);
+            if (before >= goal) continue; // the live server stops counting there
+            if (Idx.Value.LifeReward.ContainsKey(id)) s.PendingLifeAchieves.Add(id);
+            bool screen = Idx.Value.Group.ContainsKey(id);
+            if (screen || Idx.Value.Character.Contains(id)) s.PendingAchieves.Add(id);
+            if (screen && after >= goal && s.AchieveFinished.TryAdd(id, RealSec + Commerce.OffsetSeconds(s))) s.PendingAchieveFinish.Add(id);
         }
     }
 
@@ -210,6 +216,7 @@ public static class Achievements
     public static IEnumerable<Quest> TaskQuests(PlayerSave s)
     {
         s.PendingLifeTasks.Clear(); s.PendingLifeTypes.Clear(); s.PendingLifeAchieves.Clear();
+        s.PendingAchieves.Clear(); s.PendingAchieveFinish.Clear(); s.SentWorldAchieves = null; // the client asks for these after logging in
         return Idx.Value.LifeTask.Where(x => x.Value.Level <= Math.Max(1, Life(s, x.Value.Life).Level)).OrderBy(x => x.Key).Select(x => TaskQuest(s, x.Key)).ToList();
     }
 
@@ -219,12 +226,20 @@ public static class Achievements
         var first = new List<IMessage>(); var last = new List<IMessage>();
         foreach (var t in s.PendingLifeTypes.OrderBy(x => x))
             first.Add(new LifeProficiencyNotice { Status = StatusCode.Ok, LifeProficiency = new LifeProficiency { LifeType = (LifeType)t, ProficiencyValue = Life(s, t).Proficiency } });
-        if (s.PendingLifeAchieves.Count > 0)
+        // The client asks for the achievement groups, and for the conditions of フィールドLv, only once after logging in and
+        // then counts on AchieveNotice (ConditionSystem.OnUpdateAchievement; recording 2026-12-03: 6004xxxx, 4402xxxx, …).
+        // ≤ 0.5.2.3 sent the life ones only: リーダーランク stood still on both screens until the next login (不具合 2026-12-27)
+        var changed = s.PendingAchieves.Concat(s.PendingLifeAchieves).Distinct().OrderBy(x => x).Select(id => AchieveOne(s, id)).Concat(Extras.WorldAchieveChanges(s)).ToList();
+        if (changed.Count > 0)
         {
             var n = new AchieveNotice { Status = StatusCode.Ok };
-            n.Achieves.AddRange(s.PendingLifeAchieves.OrderBy(x => x).Select(id => AchieveOne(s, id)));
+            n.Achieves.AddRange(changed);
             last.Add(n);
         }
+        // the date shown under 達成済み (ConditionSystem.OnAchieveFinishNotice)
+        foreach (var id in s.PendingAchieveFinish.OrderBy(x => x))
+            last.Add(new AchieveFinishNotice { Status = StatusCode.Ok, FinishInfo = new FinishAchieveInfo { AchieveId = id, FinishTime = s.AchieveFinished.GetValueOrDefault(id) } });
+        s.PendingAchieves.Clear(); s.PendingAchieveFinish.Clear();
         if (s.PendingLifeTasks.Count > 0)
         {
             var n = new QuestNotice { Status = StatusCode.Ok };
@@ -232,6 +247,7 @@ public static class Achievements
             last.Add(n);
         }
         s.PendingLifeTypes.Clear(); s.PendingLifeAchieves.Clear(); s.PendingLifeTasks.Clear();
+        StudyNotices(s, last);
         return (first, last);
     }
 
@@ -333,7 +349,13 @@ public static class Achievements
         var members = Idx.Value.GroupMembers.GetValueOrDefault(req.GroupId) ?? new();
         info.RewardedAchieveIdLst.AddRange(members.Where(s.RewardedAchieves.Contains));
         foreach (var id in members.Where(id => s.AchieveCounts.GetValueOrDefault(id) > 0))
-            info.AchieveLst.Add(new Achieve { AchieveId = id, Count = (ulong)Math.Max(0, s.AchieveCounts[id]) });
+            info.AchieveLst.Add(AchieveOne(s, id));
+        foreach (var id in members.Where(id => Reached(s, id)))
+        {
+            // reached with ≤ 0.5.2.3, which kept no date (the screen showed 0001/01/01): the day of the first login since
+            if (!s.AchieveFinished.TryGetValue(id, out var at)) s.AchieveFinished[id] = at = RealSec + Commerce.OffsetSeconds(s);
+            info.FinishAchieveLst.Add(new FinishAchieveInfo { AchieveId = id, FinishTime = at });
+        }
         return new() { new GetAchieveOneGroupRsp { Status = StatusCode.Ok, CurrentGroupAchieveInfo = info, IsReward = s.RewardedAchieveGroups.Contains(req.GroupId) } };
     }
 
@@ -372,9 +394,107 @@ public static class Achievements
 
     static IEnumerable<SingleLifeSkillInfo> Skills(PlayerSave s, int type)
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        foreach (var (id, k) in Life(s, type).Skills.Where(x => x.Value.Lv > 0).OrderBy(x => x.Key))
-            yield return new SingleLifeSkillInfo { SkillId = id, Lv = k.Lv, StartStudyTime = k.Until == 0 || now >= k.Until ? -1 : k.Start };
+        foreach (var (id, k) in Life(s, type).Skills.Where(x => x.Value.Lv > 0).OrderBy(x => x.Key)) yield return SkillPb(s, id, k);
+    }
+
+    static long RealSec => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    static bool Studying(LifeSkillSave k) => k.Until != 0 && RealSec < k.Until;
+
+    /// <summary>
+    /// A skill as the live server sends it (recording 2026-12-03, 33200): while studying the level is still the OLD one
+    /// and startStudyTime is set; when finished the new level with -1. The client takes the time left from the next level's
+    /// NeedTime and its own clock (ProductionMakeSpellData.get_CD = start + NeedTime - now), so the start is sent on that
+    /// clock: with a past period or channel date the time left was hundreds of days (不具合 2026-12-20).
+    /// </summary>
+    static SingleLifeSkillInfo SkillPb(PlayerSave s, uint id, LifeSkillSave k) => Studying(k)
+        ? new() { SkillId = id, Lv = k.Lv - 1, StartStudyTime = k.Start + Commerce.OffsetSeconds(s) }
+        : new() { SkillId = id, Lv = k.Lv, StartStudyTime = -1 };
+
+    // ---- 「キャラ攻撃力+5 / HP+10 / 防御力+5」 of the skill texts: one ability item per level learned. The recorded bag
+    // (2026-12-03: 130100105 ×20, 130100205 ×21, 130100310 ×25) is exactly the sum of the recorded skill levels.
+    const uint AbilityAttack = 130100105, AbilityDefense = 130100205, AbilityHp = 130100310;
+    static readonly Dictionary<(int Life, uint Skill), uint> AbilityOf = new()
+    {
+        [(1, 30100)] = AbilityAttack, [(1, 30200)] = AbilityHp, [(1, 30300)] = AbilityDefense, [(1, 30400)] = AbilityDefense, [(1, 30500)] = AbilityHp, [(1, 30600)] = AbilityHp,
+        [(2, 30100)] = AbilityAttack, [(2, 30200)] = AbilityHp, [(2, 30300)] = AbilityDefense, [(2, 30400)] = AbilityAttack, [(2, 30500)] = AbilityHp, [(2, 30600)] = AbilityDefense,
+        [(3, 34100)] = AbilityAttack, [(3, 34200)] = AbilityHp, [(3, 34300)] = AbilityDefense, [(3, 34400)] = AbilityDefense, [(3, 34500)] = AbilityHp,
+        [(4, 35100)] = AbilityAttack, [(4, 35200)] = AbilityHp, [(4, 35300)] = AbilityDefense, [(4, 35400)] = AbilityDefense, [(4, 35500)] = AbilityHp,
+        [(5, 33100)] = AbilityAttack, [(5, 33200)] = AbilityHp, [(5, 33300)] = AbilityAttack, [(5, 33400)] = AbilityHp, [(5, 33500)] = AbilityDefense,
+    };
+
+    /// <summary>The study of a level is over: its ability item. Adds the shown reward and the new total.</summary>
+    static void GiveAbility(PlayerSave s, int type, uint skill, ICollection<ItemDetail> shown, ICollection<ItemDetail> pack)
+    {
+        if (!AbilityOf.TryGetValue((type, skill), out var item)) return;
+        s.ObtainedIds.Add(item);
+        s.Items[item] = s.Items.GetValueOrDefault(item) + 1;
+        shown.Add(Account.BaseDetail(item, 1));
+        pack.Add(Account.BaseDetail(item, s.Items[item]));
+    }
+
+    /// <summary>
+    /// At log-in: studies that ended while away are closed, and the ability items are brought up to the levels learned
+    /// (≤ 0.5.2.3 never gave them). They come only from the skills, so the count can be compared with the levels.
+    /// </summary>
+    public static void RestoreAbility(PlayerSave s)
+    {
+        var want = new Dictionary<uint, long>();
+        foreach (var (type, l) in s.Life)
+            foreach (var (id, k) in l.Skills)
+            {
+                if (k.Until != 0 && !Studying(k)) k.Until = 0;
+                long lv = k.Until != 0 ? (long)k.Lv - 1 : k.Lv;
+                if (lv > 0 && AbilityOf.TryGetValue((type, id), out var item)) want[item] = want.GetValueOrDefault(item) + lv;
+            }
+        foreach (var (item, n) in want)
+        {
+            var have = s.Items.GetValueOrDefault(item);
+            if (have >= n) continue;
+            s.Items[item] = n; s.ObtainedIds.Add(item);
+            Log.Info($"生活スキルの能力アップ {GameData.ItemName((int)item)} を {have} → {n} に補正");
+        }
+    }
+
+    /// <summary>
+    /// Studies that just ended: LifeSkillLevelUpNotice (new level, the ability item) then its PackNotice, as recorded.
+    /// When the clock sent to the game moved, the running studies are sent again on the new clock.
+    /// </summary>
+    static void StudyNotices(PlayerSave s, List<IMessage> last)
+    {
+        var n = new LifeSkillLevelUpNotice { Status = StatusCode.Ok };
+        var pack = new List<ItemDetail>();
+        foreach (var (type, l) in s.Life.OrderBy(x => x.Key))
+        {
+            var done = l.Skills.Where(x => x.Value.Until != 0 && !Studying(x.Value)).OrderBy(x => x.Key).ToList();
+            if (done.Count == 0) continue;
+            var ls = new LifeSkill { LifeType = (LifeType)type };
+            foreach (var (id, k) in done)
+            {
+                k.Until = 0;
+                ls.LifeSkillInfo.Add(SkillPb(s, id, k));
+                GiveAbility(s, type, id, n.Items, pack);
+                Log.Info($"生活スキル {type} の技能 {id} の習得が完了（Lv{k.Lv}）");
+            }
+            n.LifeSkills.Add(ls);
+        }
+        if (n.LifeSkills.Count > 0)
+        {
+            last.Add(n);
+            if (pack.Count > 0) { var p = new PackNotice { Status = StatusCode.Ok }; p.Items.AddRange(pack); last.Add(p); }
+        }
+        var clock = Commerce.OffsetSeconds(s);
+        if (s.SentClock is { } was && Math.Abs(was - clock) > 1)
+        {
+            foreach (var (type, l) in s.Life.Where(x => x.Value.Skills.Values.Any(Studying)).OrderBy(x => x.Key))
+            {
+                var r = new GetLifeSkillRsp { Status = StatusCode.Ok, LifeType = (LifeType)type };
+                r.SkillInfo.AddRange(Skills(s, type));
+                last.Add(r);
+            }
+            foreach (var b in new[] { Extras.LifeBuffs(s), Extras.GlobalBuffs(s) })
+                if (b.BuffLst.Count > 0) last.Add(new PlayerBuffNotice { Status = StatusCode.Ok, PlayerBuffs = { b } });
+        }
+        s.SentClock = clock;
     }
 
     static LifeAchieve AchievePb(PlayerSave s, int type)
@@ -444,10 +564,9 @@ public static class Achievements
     public static (float P1, float P2) SkillEffect(PlayerSave s, int life, ELifeSpellEffectType effect)
     {
         if (!Lifes.Value.TryGetValue(life, out var d) || s.Life.GetValueOrDefault(life) is not { } l) return (0, 0);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach (var (id, k) in l.Skills)
         {
-            var lv = k.Until != 0 && now < k.Until ? (long)k.Lv - 1 : k.Lv;
+            var lv = Studying(k) ? (long)k.Lv - 1 : k.Lv;
             if (lv <= 0) continue;
             var spell = d.Spells.FirstOrDefault(r => Int(r, "ID") == id);
             var row = spell == null ? null : Rep(spell, n => n.EndsWith("SpellItems")).FirstOrDefault(r => Int(r, "Level") == lv);
@@ -468,41 +587,63 @@ public static class Achievements
         [4] = EAchieveCondition.AccumulativeHandicraftSkill, [5] = EAchieveCondition.AccumulativeSpinSkill,
     };
 
-    /// <summary>LifeSkillLevelUpReq: XxxSpell level rows (Need…Level, NeedCurrency, Xxx NeedItem, NeedTime of study).</summary>
+    /// <summary>
+    /// 即時完了: ClearCDByItemConfig 「102:5」 = 無償晶石 ×5 per minute left, rounded as the client's dialog does
+    /// (UILifeInfoSystem.OnMakeSkillButton: (int)(seconds / 60 × 5 + 0.5)). ≤ 0.5.2.3 took nothing.
+    /// </summary>
+    static long AccelerateCost(long seconds) => seconds <= 0 ? 0 : (long)(seconds / 60f * GameData.ConfigItem("ClearCDByItemConfig", 102, 5).Item2 + 0.5f);
+
+    /// <summary>
+    /// LifeSkillLevelUpReq: XxxSpell level rows (Need…Level, NeedCurrency, Xxx NeedItem, NeedTime of study). The answer
+    /// carries only that skill (recording 2026-12-03); isForceStudy finishes the running study for 無償晶石.
+    /// </summary>
     public static List<IMessage> LifeSkillLevelUp(PlayerSave s, LifeSkillLevelUpReq req)
     {
         int t = TypeOf(req.LifeType);
-        LifeSkillLevelUpRsp Rsp(StatusCode st) => new() { Status = st, IsForceStudy = req.IsForceStudy, LifeSkills = new LifeSkill { LifeType = req.LifeType, LifeSkillInfo = { Skills(s, t) } } };
+        LifeSkillLevelUpRsp Rsp(StatusCode st) => new() { Status = st, IsForceStudy = req.IsForceStudy, LifeSkills = new LifeSkill { LifeType = req.LifeType, LifeSkillInfo = { Skills(s, t).Where(x => x.SkillId == req.SkillId) } } };
         if (!Lifes.Value.TryGetValue(t, out var d)) return new() { Rsp(StatusCode.BadReq) };
         var spell = d.Spells.FirstOrDefault(r => Int(r, "ID") == req.SkillId);
         if (spell == null) return new() { Rsp(StatusCode.PlayerLifeSkillNotExist) };
         var levels = Rep(spell, n => n.EndsWith("SpellItems")).ToList();
         var l = Life(s, t);
         if (!l.Skills.TryGetValue(req.SkillId, out var k)) l.Skills[req.SkillId] = k = new LifeSkillSave();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (k.Until != 0 && now < k.Until)
+        var now = RealSec;
+        if (Studying(k))
         {
             if (!req.IsForceStudy) return new() { Rsp(StatusCode.SkillAlreadyStudy) };
-            k.Until = 0; // finish the running study at once
-            return new() { Rsp(StatusCode.Ok) };
+            var pay = AccelerateCost(k.Until - now);
+            var paid = new List<ItemDetail>();
+            if (!Account.Consume(s, Account.FreeCrystal, pay, paid)) return new() { Rsp(StatusCode.ItemNotEnough) };
+            return Finish(paid, pay);
         }
+        List<IMessage> Finish(List<ItemDetail> pack, long pay)
+        {
+            k.Until = 0;
+            var r = Rsp(StatusCode.Ok);
+            GiveAbility(s, t, req.SkillId, r.Items, pack);
+            Log.Info($"生活スキル {t} の技能 {req.SkillId} を Lv{k.Lv} に（{(pay > 0 ? $"無償晶石 ×{pay} で" : "")}習得完了）");
+            return WithPack(r, pack);
+        }
+        if (k.Until != 0) return new() { Rsp(StatusCode.SkillAlreadyStudy) }; // just ended: the notice follows this answer
         var row = levels.FirstOrDefault(r => Int(r, "Level") == k.Lv + 1);
         if (row == null) return new() { Rsp(StatusCode.LifeSkillMaxLv) };
         if (IntLike(row, n => n.StartsWith("Need") && n.EndsWith("Level")) > l.Level) return new() { Rsp(StatusCode.LifeLvNotEnough) };
         var costs = new List<(uint Id, long Num)> { ((uint)Int(row, "NeedCurrencyID"), Int(row, "NeedCurrencyCount")) };
         costs.AddRange(Rep(row, n => n.EndsWith("NeedItem")).Select(n => ((uint)Int(n, "NeedItemID"), Int(n, "NeedItemCount"))));
         var need = costs.Where(c => c.Id != 0 && c.Num > 0).GroupBy(c => c.Id).Select(g => (Id: g.Key, Num: g.Sum(x => x.Num))).ToList();
-        if (need.Any(c => Account.Payable(s, c.Id) < c.Num)) return new() { Rsp(StatusCode.ItemNotEnough) };
+        var time = Int(row, "NeedTime");
+        var force = req.IsForceStudy ? AccelerateCost(time) : 0;
+        if (need.Any(c => Account.Payable(s, c.Id) < c.Num + (c.Id == Account.FreeCrystal ? force : 0))
+            || force > 0 && Account.Payable(s, Account.FreeCrystal) < force) return new() { Rsp(StatusCode.ItemNotEnough) };
         var changes = new List<ItemDetail>();
         foreach (var c in need) Account.Consume(s, c.Id, c.Num, changes);
+        Account.Consume(s, Account.FreeCrystal, force, changes);
         k.Lv++;
-        var time = Int(row, "NeedTime");
         k.Start = now; k.Until = req.IsForceStudy || time <= 0 ? 0 : now + time;
-        var rsp = Rsp(StatusCode.Ok);
-        rsp.Items.AddRange(changes);
         if (SkillLearned.TryGetValue(t, out var cond)) Account.Progress(s, cond, 0); // 「スキルを1回学習する」 (counted when the study starts: estimate)
-        Log.Info($"生活スキル {t} の技能 {req.SkillId} を Lv{k.Lv} に（習得 {(k.Until == 0 ? "完了" : $"{time} 秒")}）");
-        return WithPack(rsp, changes);
+        if (k.Until == 0) return Finish(changes, force);
+        Log.Info($"生活スキル {t} の技能 {req.SkillId} の Lv{k.Lv} を習得開始（{time} 秒）");
+        return WithPack(Rsp(StatusCode.Ok), changes);
     }
 
     /// <summary>
@@ -559,7 +700,13 @@ public static class Achievements
         var l = Life(s, t);
         if (r.LifeBaseInfo != null) { l.Level = Math.Max(1, r.LifeBaseInfo.Level); l.Proficiency = r.LifeBaseInfo.ProficiencyValue; }
         foreach (var k in r.LifeSkill?.LifeSkillInfo ?? new Google.Protobuf.Collections.RepeatedField<SingleLifeSkillInfo>())
-            l.Skills[k.SkillId] = new LifeSkillSave { Lv = k.Lv, Start = k.StartStudyTime > 0 ? k.StartStudyTime : 0 };
+        {
+            // a running study is recorded with the old level and its start
+            var sk = l.Skills[k.SkillId] = new LifeSkillSave { Lv = k.Lv, Start = k.StartStudyTime > 0 ? k.StartStudyTime : 0 };
+            if (sk.Start == 0 || !Lifes.Value.TryGetValue(t, out var d) || d.Spells.FirstOrDefault(x => Int(x, "ID") == k.SkillId) is not { } spell) continue;
+            if (Rep(spell, n => n.EndsWith("SpellItems")).FirstOrDefault(x => Int(x, "Level") == k.Lv + 1) is not { } next) continue;
+            sk.Lv++; sk.Until = sk.Start + Int(next, "NeedTime");
+        }
         foreach (var a in r.LifeAchieve?.LifeAchieve_ ?? new Google.Protobuf.Collections.RepeatedField<Achieve>())
         {
             s.AchieveCounts[a.AchieveId] = Math.Max(s.AchieveCounts.GetValueOrDefault(a.AchieveId), (long)a.Count);
@@ -581,6 +728,7 @@ public static class Achievements
         var g = r.CurrentGroupAchieveInfo; if (g == null) return;
         foreach (var a in g.AchieveLst) s.AchieveCounts[a.AchieveId] = Math.Max(s.AchieveCounts.GetValueOrDefault(a.AchieveId), (long)a.Count);
         foreach (var id in g.RewardedAchieveIdLst) s.RewardedAchieves.Add(id);
+        foreach (var f in g.FinishAchieveLst) s.AchieveFinished.TryAdd(f.AchieveId, f.FinishTime);
         if (r.IsReward) s.RewardedAchieveGroups.Add(g.GroupId);
     }
 }

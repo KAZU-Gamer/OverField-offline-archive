@@ -36,8 +36,20 @@ public static class GameData
     public static readonly List<int> UnlockFunctionIds;
     public static readonly Dictionary<int, string> ItemNames = new();
     public static readonly Dictionary<int, string> CharacterNames = new();
+    /// <summary>Names of the actions (Expression table), by expression ID.</summary>
+    public static readonly Dictionary<uint, string> ExpressionNames = new();
 
     public static T LoadTable<T>(string name) where T : IMessage<T>, new() => Load<T>(name);
+
+    /// <summary>The bytes of a table as the client has them (PBStaticConfigure TextAsset).</summary>
+    public static byte[] TableBytes(string name)
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"tables.{name}.bytes")
+                      ?? throw new InvalidDataException("table missing: " + name);
+        using var m = new MemoryStream();
+        s.CopyTo(m);
+        return m.ToArray();
+    }
 
     /// <summary>
     /// Characters the game hands out: in a gacha pool, a reward pool, a shop pool or a ガチャマシン pool (29 of 36).
@@ -120,6 +132,7 @@ public static class GameData
         var doc = JsonDocument.Parse(ns);
         foreach (var p in doc.RootElement.GetProperty("item").EnumerateObject()) ItemNames[int.Parse(p.Name)] = p.Value.GetString() ?? "";
         foreach (var p in doc.RootElement.GetProperty("character").EnumerateObject()) CharacterNames[int.Parse(p.Name)] = p.Value.GetString() ?? "";
+        foreach (var p in doc.RootElement.GetProperty("expression").EnumerateObject()) ExpressionNames[uint.Parse(p.Name)] = p.Value.GetString() ?? "";
     }
 
     // ------------------------------------------------------------ ガーデン・ロータ event stages (SceneTheme)
